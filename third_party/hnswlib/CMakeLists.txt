@@ -1,0 +1,12 @@
+
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -march=native")
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(-ftree-vectorize COMPILER_SUPPORTS_VECTORIZE)
+if (COMPILER_SUPPORTS_VECTORIZE)
+    add_compile_options(-ftree-vectorize)
+endif()
+add_compile_options(-FPIC)
+#include_directories(include)
+add_library(hnswlib INTERFACE)
+target_include_directories(hnswlib INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+#add_library(hsnwlib::hnswlib ALIAS hnswlib)
