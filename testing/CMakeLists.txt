@@ -1,3 +1,6 @@
+add_executable(test_hardware test_hardware.cu)
+add_test(NAME test_hardware COMMAND test_hardware)
+
 add_executable(test_file_vector_reader test_file_vector_reader.cpp ${SOURCE_FILES})
 add_test(NAME test_file_vector_reader COMMAND test_file_vector_reader --base /home/xuyifei/ann_data/bigann1b/base.1B.u8bin --vector_type uint8 -m 10000)
 
@@ -7,8 +10,73 @@ add_test(NAME test_kmeans COMMAND test_kmeans --base /home/xuyifei/ann_data/sift
 add_executable(test_compute_utils test_compute_utils.cu ${SOURCE_FILES})
 add_test(NAME test_compute_utils COMMAND test_compute_utils)
 
+
 add_executable(test_pq test_pq.cu ${SOURCE_FILES})
-add_test(NAME test_pq COMMAND test_pq -b /home/xuyifei/ann_data/sift10m/sift10m_base.fbin -q /home/xuyifei/ann_data/sift10m/sift10m_query.fbin --base_vector_type float --distType l2 --byte_per_vec 32 --index_prefix /home/xuyifei/projects/bi_index/test_data/sift10m)
+set_target_properties(test_pq PROPERTIES
+        CUDA_SEPARABLE_COMPILATION ON
+        CUDA_NVCC_FLAGS "${CUDA_NVCC_FLAGS} --ptxas-options=-v --resource-usage")
+add_test(NAME test_pq_sift10m COMMAND test_pq -b /home/xuyifei/ann_data/sift10m/sift10m_base.fbin
+        -q /home/xuyifei/ann_data/sift10m/sift10m_query.fbin
+        --base_vector_type float --distType l2 --byte_per_vec 32
+        --index_prefix /home/xuyifei/projects/bi_index/test_data/sift10m
+        -g /home/xuyifei/ann_data/sift10m/sift10m_groundtruth.ibin
+        -k 100)
+
+add_test(NAME test_pq_sift1m COMMAND test_pq -b /home/xuyifei/ann_data/sift1m/base.fbin
+        -q /home/xuyifei/ann_data/sift1m/sift1m_query.fbin
+        --base_vector_type float --distType l2 --byte_per_vec 32
+        --index_prefix /home/xuyifei/projects/bi_index/test_data/sift1m
+        -g /home/xuyifei/ann_data/sift1m/sift1m_groundtruth.ibin
+        -k 100)
+
+add_test(NAME test_pq_sift100m COMMAND test_pq -b /home/xuyifei/ann_data/sift100m/base.fbin
+        -q /home/xuyifei/ann_data/sift100m/query.fbin
+        --base_vector_type float
+        --distType l2
+        --byte_per_vec 32
+        --index_prefix /home/xuyifei/projects/bi_index/test_data/sift100m
+        -g /home/xuyifei/ann_data/sift100m/groundtruth.ibin
+        -k 100)
 
 add_executable(test_permute test_permute.cu )
 add_test(NAME test_permute COMMAND test_permute)
+
+add_executable(test_build_rpq test_build_rpq.cu ${SOURCE_FILES})
+add_test(NAME test_build_rpq_sift1m COMMAND test_build_rpq -b /home/xuyifei/ann_data/sift1m/base.fbin
+        --base_vector_type float --byte_per_vec 32 -c 4
+        --index_prefix /home/xuyifei/projects/bi_index/test_data/rpq_sift1m)
+
+add_test(NAME test_build_rpq_sift10m COMMAND test_build_rpq -b /home/xuyifei/ann_data/sift10m/sift10m_base.fbin
+        --base_vector_type float --byte_per_vec 32 -c 20
+        --index_prefix /home/xuyifei/projects/bi_index/test_data/rpq_sift10m)
+
+add_test(NAME test_build_rpq_sift100m COMMAND test_build_rpq -b /home/xuyifei/ann_data/sift100m/base.fbin
+        --base_vector_type float --byte_per_vec 32 -c 100
+        --index_prefix /home/xuyifei/projects/bi_index/test_data/rpq_sift100m)
+
+
+add_executable(test_scan_rapq test_scan_rapq.cu ${SOURCE_FILES})
+add_test(NAME test_scan_rapq_sift1m COMMAND test_scan_rapq -b /home/xuyifei/ann_data/sift1m/base.fbin
+        -q /home/xuyifei/ann_data/sift1m/sift1m_query.fbin
+        --base_vector_type float
+        -g /home/xuyifei/ann_data/sift1m/sift1m_groundtruth.ibin
+        --index_prefix /home/xuyifei/projects/bi_index/test_data/rpq_sift1m
+        -k 100
+        -l 2)
+
+add_test(NAME test_scan_rapq_sift10m COMMAND test_scan_rapq -b /home/xuyifei/ann_data/sift10m/sift10m_base.fbin
+        -q /home/xuyifei/ann_data/sift10m/sift10m_query.fbin
+        --base_vector_type float
+        -g /home/xuyifei/ann_data/sift10m/sift10m_groundtruth.ibin
+        --index_prefix /home/xuyifei/projects/bi_index/test_data/rpq_sift10m
+        -k 100
+        -l 8)
+
+add_executable(test_graph_builder test_graph_builder.cpp ${SOURCE_FILES})
+add_test(NAME test_graph_builder_sift1m COMMAND test_graph_builder
+        -b /home/xuyifei/ann_data/sift1m/base.fbin
+        --base_vector_type float
+        --index_prefix /home/xuyifei/projects/bi_index/test_data/rpq_sift1m
+        --degree 32
+        --distType l2
+        --efConstruction 100)

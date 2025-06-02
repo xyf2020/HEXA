@@ -33,7 +33,7 @@ namespace gpu_distance_utils {
         const int TILE = 32;
         dim3 gridDim(NUM_ITER(nx, 32), NUM_ITER(ny, 32));
         dim3 blockDim(32);
-        distance_computing::kernel_ns::crossDistance<vec_t, res_t, distType, TILE><<<gridDim, blockDim, dim *
+        kernel_ns::distance_computing::crossDistance<vec_t, res_t, distType, TILE><<<gridDim, blockDim, dim *
                                                                                                         sizeof(vec_t), stream>>>(dim, nx, ny, devX, devY, devDist);
         CHECK_CUDA_RETURN_CODE(cudaMemcpyAsync(dist, devDist, sizeof(res_t) * nx * ny, cudaMemcpyDeviceToHost, stream));
         CUDA_SYNC_STREAM(stream);

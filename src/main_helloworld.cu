@@ -6,7 +6,13 @@
 #include "definition_list.h"
 #include "common_utils.h"
 #include "build_pq.cuh"
+#include "scan_apq_gpu.cuh"
 #include "scan_pq_gpu.cuh"
+#include "evaluator.h"
+#include "scan_rapq_gpu.cuh"
+#include "graph_builder.h"
+#include "build_rpq.cuh"
+#include "in_mem_ivf_graph_searcher.cuh"
 int main(){
     std::cout<<"hello world"<<std::endl;
     return 0;

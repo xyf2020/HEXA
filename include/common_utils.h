@@ -4,6 +4,7 @@
 
 #ifndef BI_INDEX_COMMON_UTILS_H
 #define BI_INDEX_COMMON_UTILS_H
+
 #include <iostream>
 #include <vector>
 #include <cstring>
@@ -18,6 +19,7 @@
     for(size_t _start=0,_end=std::min((size_t)_size,(size_t)_blockSize);_start<_size;_start=_end,_end=std::min(_start+(size_t)_blockSize,(size_t)_size))
 
 namespace biindex {
+    // n为元素个数
     template<typename T_OUT, typename T_IN>
     void typeTransfer(T_OUT *out, const T_IN *in, int n) {
         if constexpr (std::is_same_v<T_IN, T_OUT> && std::is_trivially_copyable_v<T_IN>) {
@@ -43,5 +45,42 @@ namespace biindex {
 
     void checkPathPrefix(std::string &str);
 }
+
+std::string getUniqueTmpFile(const std::string path);
+
+class VisitedTable {
+public:
+    VisitedTable(int n) : data(n, 0) {}
+
+    inline void set(int x) {
+        data[x] = flag;
+        modified = true;
+    }
+
+    inline bool isSet(int x) const {
+        return data[x] == flag;
+    }
+
+    inline void reset() {
+        if (modified) {
+            if (flag == std::numeric_limits<uint8_t>::max()) {
+                flag = 1;
+                std::fill(data.begin(), data.end(), 0);
+            } else {
+                ++flag;
+            }
+            modified = false;
+        }
+    }
+
+    int getN() const {
+        return data.size();
+    }
+
+protected:
+    bool modified = false;
+    uint8_t flag = 1;
+    std::vector<uint8_t> data;
+};
 
 #endif //BI_INDEX_COMMON_UTILS_H

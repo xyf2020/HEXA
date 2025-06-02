@@ -21,6 +21,7 @@ void checkCudaReturnCode(int code, const char *file, int line) {
     if (err != cudaSuccess) {
         std::cerr << "CUDA error at " << file << ":" << line << " - "
                   << cudaGetErrorString(err) << std::endl;
+        assert(false);
         exit(EXIT_FAILURE);
     }
 }
@@ -89,6 +90,7 @@ void checkCublasStatus(int code, const char *file, int line) {
                 errInfo = "unknown err";
         }
         std::cout << errInfo << std::endl;
+        assert(false);
         exit(EXIT_FAILURE);
     }
 }

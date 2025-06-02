@@ -82,7 +82,8 @@ bool isPinned(void *ptr);
 
 // 阻塞式
 // 行布局转列布局
-template<typename T> requires(std::is_same_v<T,float>)
+template<typename T>
+requires(std::is_same_v<T, float>)
 void devTranspose(int nRow, int nCol, const T *rowDevMat, T *colDevMat, cublasLtHandle_t handler, cudaStream_t stream) {
     cudaDataType_t cudaType;
     if constexpr (std::is_same_v<T, float>) {
@@ -109,14 +110,14 @@ void devTranspose(int nRow, int nCol, const T *rowDevMat, T *colDevMat, cublasLt
 
     // 缩放因子（alpha=1, beta=0）
     const float falpha = 1.0f, fbeta = 0.0f;
-    const int ialpha=1,ibeta=0;
-    const void *pa,*pb;
-    if constexpr (std::is_same_v<T,float>){
-        pa=&falpha;
-        pb=&fbeta;
-    } else if constexpr (std::is_same_v<T,uint8_t> || std::is_same_v<T,int8_t>){
-        pa=&ialpha;
-        pb=&ibeta;
+    const int ialpha = 1, ibeta = 0;
+    const void *pa, *pb;
+    if constexpr (std::is_same_v<T, float>) {
+        pa = &falpha;
+        pb = &fbeta;
+    } else if constexpr (std::is_same_v<T, uint8_t> || std::is_same_v<T, int8_t>) {
+        pa = &ialpha;
+        pb = &ibeta;
     }
     // 执行矩阵变换（input^T → output）
     CHECK_CUBLAS_STATUS(cublasLtMatrixTransform(
@@ -155,7 +156,7 @@ template<typename T, int N_DIM>
 requires(N_DIM >= 2 && sizeof(T) == 4)
 void devPermutation(std::array<int64_t, N_DIM> &dims, std::array<int, N_DIM> &mode, const T *input, T *output,
                     cutensorHandle_t cutHandler, cudaStream_t stream) {
-#pragma message ("WARNING! this function is not recommended!!!")
+//#pragma message ("WARNING! this function is not recommended!!!")
     std::array<int, N_DIM> inMode;
     std::iota(inMode.begin(), inMode.end(), 0);
     auto &outMode = mode;
@@ -200,11 +201,17 @@ void devPermutation(std::array<int64_t, N_DIM> &dims, std::array<int, N_DIM> &mo
 
 namespace devTranspose_ns {
     namespace kernel_ns {
-        // todo shared memory load stride
+        // N_DIM<=32
         template<typename T_IN, typename T_OUT, int N_DIM>
         __global__ void
         permute(const T_IN *__restrict__ input, T_OUT *__restrict__ output, const int64_t *__restrict__ inStride,
                 const int64_t *__restrict__ outStride, int64_t nEle, int nRepeat) {
+            __shared__ int64_t sInStride[N_DIM], sOutStride[N_DIM];
+            if(threadIdx.x<N_DIM){
+                sInStride[threadIdx.x]=inStride[threadIdx.x];
+                sOutStride[threadIdx.x]=outStride[threadIdx.x];
+            }
+            __syncthreads();
             int64_t idx = blockIdx.x * blockDim.x + threadIdx.x;
             int64_t nThread = blockDim.x * gridDim.x;
             for (int r = 0; r < nRepeat && idx <= nEle; ++r, idx += nThread) {
@@ -212,8 +219,8 @@ namespace devTranspose_ns {
                 uint64_t inIdx = 0;
 #pragma unroll
                 for (int i = 0; i < N_DIM; ++i) {
-                    auto t = outStride[i];
-                    inIdx += (reminder / t) * inStride[i];
+                    auto t = sOutStride[i];
+                    inIdx += (reminder / t) * sInStride[i];
                     reminder %= t;
                 }
                 if constexpr (std::is_same_v<T_IN, T_OUT>) {
@@ -228,8 +235,7 @@ namespace devTranspose_ns {
 
 template<typename T_IN, typename T_OUT, int N_DIM>
 void devPermutation(const std::array<int64_t, N_DIM> &dims, const std::array<int, N_DIM> &mode, const T_IN *input,
-                    T_OUT *output,
-                    cudaStream_t stream) {
+                    T_OUT *output, cudaStream_t stream) {
     static_assert(N_DIM >= 2);
     std::array<int64_t, N_DIM> inStrides, outStrides, outDims, inStrides1;
     const std::array<int64_t, N_DIM> &inDims = dims;;

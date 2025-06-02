@@ -131,6 +131,54 @@ public:
         }
     }
 
+    // indices 为原始向量的索引
+//     offset为要读取的子向量的起始位置在vector中的偏移量，偏移的元素个数，非字节数
+// len为子向量的长度，元素个数
+// data 长度: n*len
+    void readSubVectors(int ctx, uint32_t n, const uint32_t *indices, int offset, int len, T *data) {
+        auto pring = &(rings[ctx]);
+        struct io_uring_sqe *sqe;
+        struct io_uring_cqe *cqe;
+        int start = 0, complete = 0, expect = n;
+        int unsubmit = 0;
+        size_t subVecSize = len * sizeof(T);
+        size_t vecSize = dim * sizeof(T);
+        size_t offsetSize = offset * sizeof(T);
+        while (start < expect) {
+            sqe = io_uring_get_sqe(pring);
+            if (sqe) {
+                io_uring_prep_read(sqe, fd, data + (size_t) len * start, subVecSize,
+                                   metaOffset + vecSize * indices[start] + offsetSize);
+                unsubmit++;
+                ++start;
+                if (io_uring_peek_cqe(pring, &cqe) == 0) {
+                    io_uring_cqe_seen(pring, cqe);
+                    ++complete;
+                }
+            } else if (unsubmit) {
+                io_uring_submit(pring);
+                unsubmit = 0;
+            } else {
+                int ret = io_uring_wait_cqe(pring, &cqe);
+                if (ret < 0) {
+                    biindex::cerr << "error here" << std::endl;
+                    std::terminate();
+                }
+                ++complete;
+                io_uring_cqe_seen(pring, cqe);
+            }
+        }
+        if (unsubmit) {
+            io_uring_submit(pring);
+            unsubmit = 0;
+        }
+        while (complete < expect) {
+            io_uring_wait_cqe(pring, &cqe);
+            io_uring_cqe_seen(pring, cqe);
+            ++complete;
+        }
+    }
+
     uint32_t getN() const {
         return n;
     }

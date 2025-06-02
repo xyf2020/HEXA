@@ -8,5 +8,6 @@
 #define MAX_NUM_THREAD 64
 
 #define PQ_META_DATA_SIZE 4096
+#define SSD_BLOCK_SIZE 512
 
 #endif //BI_INDEX_DEFAULTS_H

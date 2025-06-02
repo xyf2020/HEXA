@@ -20,3 +20,16 @@ namespace biindex{
         }
     }
 }
+std::string getUniqueTmpFile(const std::string path){
+    namespace fs=std::filesystem;
+    static int counter = 1;
+    std::string filename;
+    fs::path filepath;
+    do {
+        filename = "_tmp" + std::to_string(counter) + ".bin";
+        filepath = fs::path(path) / filename;
+        counter++;
+    } while (fs::exists(filepath));
+
+    return filepath.string();
+}
