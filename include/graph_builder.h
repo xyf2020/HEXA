@@ -8,9 +8,12 @@
 #include <vector>
 #include <string>
 #include <omp.h>
+#include <atomic>
 #include <mutex>
+#include <numa.h>
 #include <thread>
 #include <condition_variable>
+#include <numa.h>
 #include "hnswlib.h"
 #include "distance_utils.h"
 #include "common_utils.h"
@@ -18,7 +21,7 @@
 #include "hnsw_extractor.h"
 #include "defaults.h"
 
-using std::vector, std::string;
+using std::vector, std::string,std::pair;
 
 template<typename vec_t, typename res_t, DistanceType disType>
 class SingleGraphBuilder {
@@ -32,14 +35,14 @@ public:
         {// read vecs
             constexpr int blockSize = 100;
             int nb = NUM_ITER(n, blockSize);
-#pragma omp parallel num_threads(16)
+#pragma omp parallel num_threads(16) proc_bind(master)
             {
                 auto ctx = reader.registerThread();
                 for (int i = omp_get_thread_num(); i < nb; i += omp_get_num_threads()) {
                     int start = i * blockSize;
                     int end = std::min(start + blockSize, n);
-                    if (end >= start) { continue; }
                     int bs = end - start;
+                    if(bs==0){ continue;}
                     reader.readVectors(ctx, bs, (uint32_t *) indices.data() + start,
                                        vecs.data() + (size_t) start * dim);
                 }
@@ -63,7 +66,7 @@ public:
             auto f = [&](auto space) {
                 {
                     hnswlib::HierarchicalNSW<vec_t> alg(&space, n, m / 2, efConstruction);
-#pragma omp parallel for num_threads(16)
+#pragma omp parallel for num_threads(16) schedule(dynamic) proc_bind(master)
                     for (int i = 0; i < n; ++i) {
                         alg.addPoint(vecs.data() + (size_t) i * dim, i);
                     }
@@ -88,7 +91,7 @@ public:
             } else if constexpr (disType == DistanceType::cosine) {
                 if constexpr (std::is_same_v<vec_t, float> && std::is_same_v<res_t, float>) {
                     f(hnswlib::InnerProductSpace(dim));
-                }else {
+                } else {
                     assert(false);
                 }
             } else {
@@ -113,7 +116,7 @@ template<typename vec_t, typename res_t, DistanceType disType>
 class GraphBuilder {
 public:
     GraphBuilder(int m, int efConstruction, const string &codeFilename, FileVectorReader<vec_t> &reader,
-                 const string &tmpFilename1,const string &tmpFilename2, const string &storeFilename) {
+                 const string &tmpFilename1, const string &tmpFilename2, const string &storeFilename) {
         readBaseCodes(codeFilename);// 意在获取其中的分组信息
         std::ofstream out(storeFilename, std::ios::binary);
         auto write = [&out](const auto &value) { out.write((const char *) &value, sizeof(value)); };
@@ -123,49 +126,39 @@ public:
         vector<size_t> adjOffset(nCls);
         adjOffset[0] = NUM_ITER(nCls * sizeof(size_t) + 32 * sizeof(int), PQ_META_DATA_SIZE) * PQ_META_DATA_SIZE;
         for (int c = 1; c < nCls; ++c) {
-            adjOffset[c] = adjOffset[c - 1] + groups[c - 1].size() * m;
+            adjOffset[c] = adjOffset[c - 1] + sizeof(int)*groups[c - 1].size() * m;
             adjOffset[c] = NUM_ITER(adjOffset[c], SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
         }
         for (size_t ofs: adjOffset) {
             write(ofs);
         }
-        for (int _c = 0; _c < nCls; _c+=2) {
-            std::mutex mtx;
-            auto task1=[&] {
-                auto c=_c;
-                SingleGraphBuilder<vec_t, res_t, disType> builder(m, efConstruction, groups[c], reader, tmpFilename1);
-                auto &adj = builder.getAdj();
-                assert(adj.size() == groups[c].size() * m);
-                {
-                    std::lock_guard<std::mutex> lock(mtx);
-                    out.seekp(adjOffset[c], out.beg);
-                    out.write(reinterpret_cast<const char *>(adj.data()), adj.size() * sizeof(int));
-                    std::cout << "build graph: " << c << "done!" << std::endl;
-                }
-
-            };
-            auto task2=[&]{
-                auto c=_c+1;
-                if(c>=nCls){return;}
-                SingleGraphBuilder<vec_t, res_t, disType> builder(m, efConstruction, groups[c], reader, tmpFilename2);
-                auto &adj = builder.getAdj();
-                assert(adj.size() == groups[c].size() * m);
-                {
-                    std::lock_guard<std::mutex> lock(mtx);
-                    out.seekp(adjOffset[c], out.beg);
-                    out.write(reinterpret_cast<const char *>(adj.data()), adj.size() * sizeof(int));
-                    std::cout << "build graph: " << c << "done!" << std::endl;
-                }
-            };
-            std::thread t1(task1);
-            std::thread t2(task2);
-            t1.join();
-            t2.join();
-            if (std::filesystem::exists(tmpFilename1)) {
-                std::filesystem::remove(tmpFilename1);
+        omp_set_nested(1);
+        std::mutex mtx;
+        vector<pair<int, int>> gs;
+        for (int c = 0; c < nCls; ++c) {
+            gs.emplace_back((int) groups[c].size(), c);
+        }
+        std::sort(gs.begin(), gs.end(), std::greater<pair<int, int>>());
+        std::atomic<int> counter(0);
+        // todo spread可能失效
+#pragma omp parallel for num_threads(2) schedule(dynamic) proc_bind(spread)
+        for (int _c = 0; _c < nCls; _c++) {
+            int c=counter.fetch_add(1,std::memory_order_acquire);
+            c = gs[c].second;
+            std::cout<<"start to build graph: "<<c<<", cpu: "<< sched_getcpu()<<", numa node: "<<numa_node_of_cpu(sched_getcpu())<<" points: "<<groups[c].size()<<std::endl;
+            std::cout.flush();
+            string tf = omp_get_thread_num() == 0 ? tmpFilename1 : tmpFilename2;
+            SingleGraphBuilder<vec_t, res_t, disType> builder(m, efConstruction, groups[c], reader, tf);
+            auto &adj = builder.getAdj();
+            assert(adj.size() == groups[c].size() * m);
+            {
+                std::lock_guard<std::mutex> lock(mtx);
+                out.seekp(adjOffset[c], out.beg);
+                out.write(reinterpret_cast<const char *>(adj.data()), adj.size() * sizeof(int));
             }
-            if (std::filesystem::exists(tmpFilename2)) {
-                std::filesystem::remove(tmpFilename2);
+            std::cout << "build graph: " << c << " done!" << std::endl;
+            if (std::filesystem::exists(tf)) {
+                std::filesystem::remove(tf);
             }
         }
         // delete tmp file
@@ -178,7 +171,6 @@ protected:
 
     void readBaseCodes(const string &codeFilename) {
         groups.clear();
-        groups.resize(nCls);
         std::ifstream in(codeFilename, std::ios::binary);
         auto read = [&in](auto &x) { in.read((char *) &x, sizeof(x)); };
         size_t groupOffset, codesOffset;
@@ -190,6 +182,7 @@ protected:
         in.seekg(groupOffset, in.beg);
         vector<int> groupSize;
         read(nCls);
+        groups.resize(nCls);
         // read group size
         for (int c = 0; c < nCls; ++c) {
             int s;

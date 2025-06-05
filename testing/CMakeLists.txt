@@ -38,7 +38,7 @@ add_test(NAME test_pq_sift100m COMMAND test_pq -b /home/xuyifei/ann_data/sift100
         -g /home/xuyifei/ann_data/sift100m/groundtruth.ibin
         -k 100)
 
-add_executable(test_permute test_permute.cu )
+add_executable(test_permute test_permute.cu)
 add_test(NAME test_permute COMMAND test_permute)
 
 add_executable(test_build_rpq test_build_rpq.cu ${SOURCE_FILES})
@@ -73,6 +73,7 @@ add_test(NAME test_scan_rapq_sift10m COMMAND test_scan_rapq -b /home/xuyifei/ann
         -l 8)
 
 add_executable(test_graph_builder test_graph_builder.cpp ${SOURCE_FILES})
+target_link_libraries(test_graph_builder numa)
 add_test(NAME test_graph_builder_sift1m COMMAND test_graph_builder
         -b /home/xuyifei/ann_data/sift1m/base.fbin
         --base_vector_type float
@@ -80,3 +81,50 @@ add_test(NAME test_graph_builder_sift1m COMMAND test_graph_builder
         --degree 32
         --distType l2
         --efConstruction 100)
+
+add_test(NAME test_graph_builder_sift10m COMMAND test_graph_builder
+        -b /home/xuyifei/ann_data/sift10m/sift10m_base.fbin
+        --base_vector_type float
+        --index_prefix /home/xuyifei/projects/bi_index/test_data/rpq_sift10m
+        --degree 32
+        --distType l2
+        --efConstruction 100)
+
+add_executable(test_in_mem_ivf_graph_searcher test_in_mem_ivf_graph_searcher.cpp ${SOURCE_FILES})
+add_test(NAME test_sift1m_in_mem_ivf_graph_searcher COMMAND test_in_mem_ivf_graph_searcher
+        --base /home/xuyifei/ann_data/sift1m/base.fbin
+        --base_vector_type float
+        --index_prefix /home/xuyifei/projects/bi_index/test_data/rpq_sift1m
+        --disType l2 --query /home/xuyifei/ann_data/sift1m/sift1m_query.fbin
+        --groundtruth /home/xuyifei/ann_data/sift1m/sift1m_groundtruth.ibin
+        --lookCls 2
+        --topk 100
+        --lookVec 200
+        --efSearch 200)
+
+add_test(NAME test_sift10m_in_mem_ivf_graph_searcher COMMAND test_in_mem_ivf_graph_searcher
+        --base /home/xuyifei/ann_data/sift10m/sift10m_base.fbin
+        --base_vector_type float
+        --index_prefix /home/xuyifei/projects/bi_index/test_data/rpq_sift10m
+        --disType l2
+        --query /home/xuyifei/ann_data/sift10m/sift10m_query.fbin
+        --groundtruth /home/xuyifei/ann_data/sift10m/sift10m_groundtruth.ibin
+        --lookCls 2
+        --topk 100
+        --lookVec 200
+        --efSearch 200
+)
+
+add_executable(test_numa test_numa.cpp)
+target_link_libraries(test_numa numa)
+add_test(NAME test_numa COMMAND test_numa)
+
+add_executable(test_build_subgroup test_build_subgroup.cu ${SOURCE_FILES})
+add_test(NAME test_build_subgroup_sift1m COMMAND test_build_subgroup
+        -b /home/xuyifei/ann_data/sift1m/base.fbin
+        --base_vector_type float
+        --index_prefix /home/xuyifei/projects/bi_index/test_data/rpq_sift1m
+        -e 1000
+        -t 4
+        -i 20
+)

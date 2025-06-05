@@ -13,6 +13,9 @@
 #include "graph_builder.h"
 #include "build_rpq.cuh"
 #include "in_mem_ivf_graph_searcher.cuh"
+#define BI_INDEX_BUILD_POSTLIST_CUH_DEBUG
+#include "build_postlist.cuh"
+#undef BI_INDEX_BUILD_POSTLIST_CUH_DEBUG
 int main(){
     std::cout<<"hello world"<<std::endl;
     return 0;

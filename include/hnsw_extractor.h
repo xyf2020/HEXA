@@ -77,7 +77,7 @@ public:
     // 注意每一行不一定被填满，尾部可能有空，用-1填充
     void extractLevel0(int * const adj) {
         std::ifstream input(filename, std::ios::binary);
-        readHeader(input);
+        n=readHeader(input);
         assert(adj);
         int *tmp = (int *) malloc(size_data_per_element_);
         auto pos = input.tellg();
@@ -103,6 +103,7 @@ public:
             int *a = adj + interId2Label[i] * M;
             for (int j = 0; j < curM; ++j) {
                 a[j] = interId2Label[tmp[1 + j]];
+                assert(a[j]<n);
             }
             for (int j = curM; j < maxM0_; ++j) {
                 a[j] = -1;

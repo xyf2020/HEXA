@@ -17,7 +17,7 @@ template<typename vec_t, typename res_t, DistanceType distanceType>
 class InMemIVFGraphSearcher : public GraphSearcher {
 public:
     InMemIVFGraphSearcher(const string &pivotFilename, const string &codesFilename, const string &graphFilename,
-                          const FileVectorReader<vec_t> &reader) : reader(reader) {
+                          FileVectorReader<vec_t> &reader) : reader(reader) {
         readPivots(pivotFilename);
         readBaseCodes(codesFilename);
         readAdjs(graphFilename);
@@ -27,7 +27,7 @@ public:
 
     }
 
-    [[maybe_unused]] void
+    void
     cpuSearch(int K, int lookCls, int lookVec, int nq, int efSearch, const vec_t *query, vector<vector<int>> &ans) {
         vector<float> fQuery(dim *nq);
         vector<float> book((size_t) nq * bytePerVec * 256);
@@ -57,8 +57,8 @@ public:
             }
             std::priority_queue<pair<float, int>> pqRes; // 都是大顶堆
             for (const auto t: topDis) {
-                std::priority_queue<pair<float, int>> graphRes; // 都是大顶堆
                 int c = t.second;
+                std::priority_queue<pair<float, int>> graphRes; // 都是大顶堆
                 const auto pvt = pivots[c].data(); // (bytePerVec, 256 , subDim)
                 for (int b = 0; b < bytePerVec; ++b) {
                     auto pq = pfq + b * subDim;
@@ -69,6 +69,13 @@ public:
                 }
                 beamSearchWithPQ(efSearch, lookVec, m, bytePerVec, nullptr, groups[c], adjs[c], groupCodes[c], book,
                                  graphRes, visitedTable);
+                // test---------------------------------------
+//                while(!graphRes.empty()){
+//                    ans[q].emplace_back(graphRes.top().second);
+//                    graphRes.pop();
+//                }
+//                continue;
+                // test done----------------------------------
                 while (!graphRes.empty()) {
                     auto t = graphRes.top();
                     if (pqRes.size() < lookVec) {
@@ -80,7 +87,10 @@ public:
                     graphRes.pop();
                 }
             }
-            // todo 根据原始向量重拍
+            // test---------------------------------------
+//            continue;
+            // test done----------------------------------
+            //  根据原始向量重拍
             vector<uint32_t> oriIndices(pqRes.size());
             for (int i = 0; i < oriIndices.size(); ++i) {
                 oriIndices[i] = pqRes.top().second;
@@ -90,10 +100,10 @@ public:
             auto ctx = reader.registerThread();
             reader.readVectors(ctx, oriIndices, oriVecs.data());
             std::priority_queue<pair<res_t, int>> finRes;
-            const vec_t pq = query + q * dim;
+            auto pq = query + q * dim;
             for (int i = 0; i < oriIndices.size(); ++i) {
                 res_t dis = 0;
-                const vec_t po = oriVecs.data() + i * dim;
+                auto po = oriVecs.data() + i * dim;
                 for (int d = 0; d < dim; ++d) {
                     if constexpr (std::is_same_v<res_t, vec_t>) {
                         if constexpr (distanceType == DistanceType::l2) {
@@ -105,30 +115,30 @@ public:
                         }
                     } else {
                         if constexpr (distanceType == DistanceType::l2) {
-                            res_t t = static_cast<res_t>(pq[d])-static_cast<res_t>(po[d]);
-                            dis += t*t;
+                            res_t t = static_cast<res_t>(pq[d]) - static_cast<res_t>(po[d]);
+                            dis += t * t;
                         } else if constexpr (distanceType == DistanceType::cosine) {
-                            dis -= static_cast<res_t>(pq[d])*static_cast<res_t>(po[d]);
+                            dis -= static_cast<res_t>(pq[d]) * static_cast<res_t>(po[d]);
                         } else {
                             assert(false);
                         }
                     }
                 }
-                if(i>=K){
-                    if(finRes.top().first>dis){
+                if (i >= K) {
+                    if (finRes.top().first > dis) {
                         finRes.pop();
-                        finRes.emplace(dis,oriIndices[i]);
+                        finRes.emplace(dis, oriIndices[i]);
                     }
-                }else{
-                    finRes.emplace(dis,oriIndices[i]);
+                } else {
+                    finRes.emplace(dis, oriIndices[i]);
                 }
             }
             reader.deregisterThread();
-            auto &a=ans[q];
-            int t=finRes.size();
+            auto &a = ans[q];
+            int t = finRes.size();
             a.resize(t--);
             for (int i = 0; i < a.size(); ++i) {
-                a[t-i]=finRes.top().second;
+                a[t - i] = finRes.top().second;
                 finRes.pop();
             }
         }
@@ -152,7 +162,7 @@ protected:
 
     void readAdjs(const string &graphFilename) {
         std::ifstream in(graphFilename, std::ios::binary);
-        auto read = [&in](auto &x) { readBinary(in, x); };
+        auto read = [&in](auto &x) { in.read((char *) &x, sizeof(x)); };
         {
             int _nCls;
             read(_nCls);
@@ -161,7 +171,7 @@ protected:
         read(m);
         in.seekg(sizeof(int), in.cur);
         adjs.resize(nCls);
-        vector<size_t> graphOffsets;
+        vector<size_t> graphOffsets(nCls);
         for (int c = 0; c < nCls; ++c) {
             read(graphOffsets[c]);
         }
@@ -174,7 +184,7 @@ protected:
 
     void readPivots(const string &pivotsFilename) {
         std::ifstream in(pivotsFilename, std::ios::binary);
-        auto read = [&in](auto &x) { readBinary(in, x); };
+        auto read = [&in](auto &x) { in.read((char *) &x, sizeof(x)); };
         read(nCls);
         read(bytePerVec);
         read(subDim);
@@ -205,7 +215,7 @@ protected:
         groupCodes.clear();
         groupCodes.resize(nCls);
         std::ifstream in(codeFilename, std::ios::binary);
-        auto read = [&in](auto &x) { readBinary(in, x); };
+        auto read = [&in](auto &x) { in.read((char *) &x, sizeof(x)); };
         size_t groupOffset, codesOffset;
         read(n);
         {
