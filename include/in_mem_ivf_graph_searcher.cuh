@@ -10,17 +10,19 @@
 #include "file_vector_reader.h"
 #include "distance_utils.h"
 #include "graph_searcher.h"
+#define READER_CUH_DEBUG
+#include "reader.h"
+#undef READER_CUH_DEBUG
 
-using std::string, std::vector;
+using std::string, std::vector, reader_ns::ClsGraphReader;
 
 template<typename vec_t, typename res_t, DistanceType distanceType>
-class InMemIVFGraphSearcher : public GraphSearcher {
+class InMemIVFGraphSearcher : public GraphSearcher, protected ClsGraphReader {
 public:
     InMemIVFGraphSearcher(const string &pivotFilename, const string &codesFilename, const string &graphFilename,
-                          FileVectorReader<vec_t> &reader) : reader(reader) {
+                          FileVectorReader<vec_t> &reader) : reader(reader), ClsGraphReader(graphFilename) {
         readPivots(pivotFilename);
         readBaseCodes(codesFilename);
-        readAdjs(graphFilename);
     }
 
     ~InMemIVFGraphSearcher() {
@@ -67,8 +69,9 @@ public:
                         book[b * 256 + i] = l2(pq, pp + i * subDim, subDim);
                     }
                 }
-                beamSearchWithPQ(efSearch, lookVec, m, bytePerVec, nullptr, groups[c], adjs[c], groupCodes[c], book,
-                                 graphRes, visitedTable);
+                auto [nbOf, nbVa] = ClsGraphReader::getGraph(c);
+                beamSearchWithPQ_CSR(efSearch, lookVec, bytePerVec, nullptr, groups[c], nbOf, nbVa, groupCodes[c], book,
+                                     graphRes, visitedTable);
                 // test---------------------------------------
 //                while(!graphRes.empty()){
 //                    ans[q].emplace_back(graphRes.top().second);
@@ -156,31 +159,8 @@ protected:
     vector<float> topCentroids;
     vector<vector<float>> pivots;
     vector<vector<uint8_t>> groupCodes;
-    vector<vector<int>> adjs;
 
     FileVectorReader<vec_t> &reader;
-
-    void readAdjs(const string &graphFilename) {
-        std::ifstream in(graphFilename, std::ios::binary);
-        auto read = [&in](auto &x) { in.read((char *) &x, sizeof(x)); };
-        {
-            int _nCls;
-            read(_nCls);
-            assert(_nCls == nCls);
-        }
-        read(m);
-        in.seekg(sizeof(int), in.cur);
-        adjs.resize(nCls);
-        vector<size_t> graphOffsets(nCls);
-        for (int c = 0; c < nCls; ++c) {
-            read(graphOffsets[c]);
-        }
-        for (int c = 0; c < nCls; ++c) {
-            in.seekg(graphOffsets[c], in.beg);
-            adjs[c].resize((size_t) m * groups[c].size());
-            in.read(reinterpret_cast<char *>(adjs[c].data()), sizeof(int) * (size_t) m * groups[c].size());
-        }
-    }
 
     void readPivots(const string &pivotsFilename) {
         std::ifstream in(pivotsFilename, std::ios::binary);

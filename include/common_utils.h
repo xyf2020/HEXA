@@ -12,11 +12,60 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <queue>
+#include <type_traits>
+#include <vector>
 
 #define NUM_ITER(_size, _blockSize)  (((_size)+(_blockSize)-1)/(_blockSize))
 
 #define FOREACH_BLOCK(_start, _end, _size, _blockSize) \
     for(size_t _start=0,_end=std::min((size_t)_size,(size_t)_blockSize);_start<_size;_start=_end,_end=std::min(_start+(size_t)_blockSize,(size_t)_size))
+
+// 遍历优先队列中的所有元素，遍历后原始优先队列元素清空。但是要注意这里并非一边遍历一边删除，所以在遍历过程中查看队列的size是不变的
+#define PRIORITY_QUEUE_TRAVERSE_AND_DELETE(__q, __ele, __action) \
+    do{                                                        \
+        static_assert(is_priority_queue<std::remove_cvref_t<decltype(__q)>>::value, "Must be a std::priority_queue!"); \
+        __PriorityQueue __pq(std::move(__q));       \
+        auto &__c=__pq.getContainer();            \
+        for(auto &__ele:__c){                       \
+            {__action;}                            \
+        }                                         \
+    }while(0);
+
+// 维度topk，x为待插入元素，k为队列长度限制。如果是大顶堆，那么久维护最小的k个；如果是小顶堆，就维护最大的k个
+#define PRIORITY_QUEUE_MAINTAIN_TOP_K(__q,__x,__k) \
+    do{                                            \
+        static_assert(is_priority_queue<std::remove_cvref_t<decltype(__q)>>::value, "Must be a std::priority_queue!"); \
+        if(__k==0){break;}                            \
+        if ((__q).size()<(__k)){                       \
+            (__q).emplace(__x);                                           \
+        }else{                                     \
+            typename std::remove_reference<decltype(__q)>::type::value_compare cmp;                                                      \
+            if(cmp((__x),(__q).top())){              \
+                (__q).pop();                       \
+                (__q).emplace(__x);\
+            }\
+        }\
+    }while(0);
+
+template <typename T>
+struct is_priority_queue : std::false_type {};
+
+template <typename T, typename Container, typename Compare>
+struct is_priority_queue<std::priority_queue<T, Container, Compare>> : std::true_type {};
+
+template<typename _Tp, typename _Sequence = std::vector<_Tp>,
+        typename _Compare  = std::less<typename _Sequence::value_type> >
+class __PriorityQueue : public std::priority_queue<_Tp, _Sequence, _Compare> {
+public:
+    __PriorityQueue(std::priority_queue<_Tp, _Sequence, _Compare> &&_q) : std::priority_queue<_Tp, _Sequence, _Compare>(
+            std::move(_q)) {
+    }
+
+    _Sequence &getContainer() {
+        return std::priority_queue<_Tp, _Sequence, _Compare>::c;
+    }
+};
 
 namespace biindex {
     // n为元素个数
@@ -51,6 +100,12 @@ std::string getUniqueTmpFile(const std::string path);
 class VisitedTable {
 public:
     VisitedTable(int n) : data(n, 0) {}
+    VisitedTable(const VisitedTable &v){
+        data.reserve(v.data.size());
+        data.assign(v.data.begin(),v.data.end());
+        modified=v.modified;
+        flag=v.flag;
+    }
 
     inline void set(int x) {
         data[x] = flag;

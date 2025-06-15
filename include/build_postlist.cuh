@@ -9,22 +9,29 @@
 #include <cuda.h>
 #include <string>
 #include <vector>
+#include "hnswlib.h"
+#include "hnsw_extractor.h"
 #include "kernels.cuh"
 #include "common_utils.h"
 #include "file_vector_reader.h"
 #include "kmeans.cuh"
+#include "distance_utils.h"
 
 using std::vector, std::string;
 
-template<typename vec_t>
+template<typename vec_t, typename res_t, DistanceType distType>
 class BuildPostList {
 public:
-    BuildPostList(int expectPostListLength, int nThread, int iter, const string &codeFilename,
-                  const string &storeFilename, FileVectorReader<vec_t> &reader) : reader(reader), dim(reader.getDim()),
-                                                                                  ltHandlers(nThread),
-                                                                                  streams(nThread) {
-        for (auto &x: ltHandlers) { CHECK_CUBLAS_STATUS(cublasLtCreate(&x)); }
-        for (auto &x: streams) { CHECK_CUDA_RETURN_CODE(cudaStreamCreate(&x)); }
+    BuildPostList(int expectPostListLength, int nThread, int iter, int efConstruction, int m,
+                  const string &codeFilename, const string &storeFilename, FileVectorReader<vec_t> &reader,
+                  const string &tmpFilename) : reader(reader), dim(reader.getDim()), ltHandlers(nThread),
+                                               streams(nThread) {
+        CHECK_CUDA_RETURN_CODE(cudaGetDeviceCount(&ngpu));
+        for (int t = 0; t < nThread; ++t) {
+            CHECK_CUDA_RETURN_CODE(cudaSetDevice(t % ngpu));
+            CHECK_CUDA_RETURN_CODE(cudaStreamCreate(&streams[t]));
+            CHECK_CUBLAS_STATUS(cublasLtCreate(&ltHandlers[t]));
+        }
         auto l2 = [](const float *px, const float *py, int dim) -> float {
             float ans = 0;
             for (int d = 0; d < dim; ++d) {
@@ -87,63 +94,58 @@ public:
                 groupIndicesPos[c] = groupIndicesPos[c - 1] + sizeof(int) * groupSize[c - 1];
             }
         }
+        vector<vector<float>> subCentroidsList(nCls);
+        vector<vector<int>> postlistSizeList(nCls);
+        std::mutex readMtx, writeMtx;
         // 现在读取完全部信息，要开始构建postlist
+#pragma omp parallel for num_threads(nThread), schedule(dynamic, 1)
         for (int c = 0; c < nCls; ++c) {
             const auto &grp = groups[c];
-            const int nSub = grp.size();
+            const int nSub = grp.size(); // group中的元素个数
+            int tid = c % nThread;
+            CHECK_CUDA_RETURN_CODE(cudaSetDevice(tid % ngpu));
+            const auto &stream = streams[tid];
+            const auto &ltHandler = ltHandlers[tid];
             vector<float> data((size_t) dim * nSub);
-            {
+            { // 从磁盘加载data 这里是全部的data
                 auto ctx = reader.registerThread();
                 constexpr int blockSize = 1000;
                 vector<vec_t> blockOriVecs((size_t) blockSize * dim);
                 FOREACH_BLOCK(start, end, nSub, blockSize) {
                     auto bs = end - start;
-                    reader.readVectors(ctx, bs, (uint32_t*) grp.data() + start, blockOriVecs.data());
+                    reader.readVectors(ctx, bs, (uint32_t *) grp.data() + start, blockOriVecs.data());
                     biindex::typeTransfer<float, vec_t>(data.data() + (size_t) dim * start, blockOriVecs.data(),
                                                         dim * bs);
                 }
                 reader.deregisterThread();
             }
             int nSubCls;
-            vector<int> centroidsIdx; // centroids 为真实向量，这里记录的是向量的原始local id
-            vector<int> subAssign(grp.size());
-            if (grp.size() < 2 * expectPostListLength) {
+            vector<float> &subCentroids = subCentroidsList[c]; // 需要resize
+            vector<int> subAssign(nSub);
+            if (nSub < 2 * expectPostListLength) {
                 nSubCls = 1;
+                subCentroids.resize(dim);
                 std::fill(subAssign.begin(), subAssign.end(), 0);
-                vector<float> virtCentroid(dim);
-                {
-                    vector<double> dVirtCentroid(dim);
-                    // data (nSub,dim)
-                    for (int i = 0; i < nSub; ++i) {
-                        for (int d = 0; d < dim; ++d) {
-                            dVirtCentroid[d] += data[i * dim + d];
-                        }
-                    }
+                vector<double> dCentroid(dim);
+                // data (nSub,dim)
+                for (int i = 0; i < nSub; ++i) {
                     for (int d = 0; d < dim; ++d) {
-                        virtCentroid[d] = dVirtCentroid[d] / nSub;
+                        dCentroid[d] += data[i * dim + d];
                     }
                 }
-                float minD = l2(data.data(), virtCentroid.data(), dim);
-                int minId = 0;
-                for (int i = 1; i < nSub; ++i) {
-                    float d = l2(data.data() + i * dim, virtCentroid.data(), dim);
-                    if (d < minD) {
-                        minD = d;
-                        minId = i;
-                    }
+                for (int d = 0; d < dim; ++d) {
+                    subCentroids[d] = dCentroid[d] / nSub;
                 }
-                centroidsIdx.resize(1);
-                centroidsIdx[0] = minId;
             } else {
-                nSubCls = grp.size() / expectPostListLength;
-                vector<float> virtCentroids((size_t) dim * nSubCls);
+                nSubCls = nSub / expectPostListLength;
+                subCentroids.resize(nSubCls * dim);
                 { // 通过kmeans获取virtual Centroids
                     int nSample = std::min(nSub, (int) Kmeans::estimateNSample(dim, nSubCls));
                     nSample = std::min(1024 * nSubCls, nSample);
                     if (nSample == nSub) {
-                        Kmeans kmeans(nSub, dim, nSubCls, data.data(), ltHandlers[0], streams[0]);
+                        Kmeans kmeans(nSub, dim, nSubCls, data.data(), ltHandler, stream);
                         kmeans.iterate(iter);
-                        kmeans.getCentroids(virtCentroids.data());
+                        kmeans.getCentroids(subCentroids.data());
                     } else {
                         vector<float> sampledData((size_t) nSample * dim);
                         {
@@ -154,89 +156,53 @@ public:
                                        dim * sizeof(float));
                             }
                         }
-                        Kmeans kmeans(nSample, dim, nSubCls, sampledData.data(), ltHandlers[0], streams[0]);
+                        Kmeans kmeans(nSample, dim, nSubCls, sampledData.data(), ltHandler, stream);
                         kmeans.iterate(iter);
-                        kmeans.getCentroids(virtCentroids.data());
+                        kmeans.getCentroids(subCentroids.data());
                     }
                 }
                 float *devDataRow; // (nSub,dim)
                 CHECK_CUDA_RETURN_CODE(cudaMalloc(&devDataRow, sizeof(float) * nSub * dim));
                 CHECK_CUDA_RETURN_CODE(
                         cudaMemcpyAsync(devDataRow, data.data(), sizeof(float) * nSub * dim, cudaMemcpyHostToDevice,
-                                        streams[0]));
-                { // 将virtCentroid作为query，去data中查找距离最近的。结果记录在centroidsIdx中。注意centroidsIdx中要去重，所以会更新nSubCls,聚类总数可能降低
-                    float *devDataCol;// (dim,nSub)
-                    CHECK_CUDA_RETURN_CODE(cudaMalloc(&devDataCol, sizeof(float) * nSub * dim));
-                    devTranspose<float>(nSub, dim, devDataRow, devDataCol, ltHandlers[0], streams[0]);
-                    float *devVirtCentroidsRow; // (nSubCls,dim)
-                    CHECK_CUDA_RETURN_CODE(cudaMalloc(&devVirtCentroidsRow, sizeof(float) * nSubCls * dim));
-                    CHECK_CUDA_RETURN_CODE(cudaMemcpy(devVirtCentroidsRow, virtCentroids.data(),
-                                                      sizeof(float) * nSubCls * dim, cudaMemcpyHostToDevice));
-                    int *devIndices;//(nSubCls, )
-                    CHECK_CUDA_RETURN_CODE(cudaMalloc(&devIndices, sizeof(int) * nSubCls));
-                    kernel_ns::distance_computing::getNearest<<<nSubCls, 32, sizeof(float) *
-                                                                             dim, streams[0]>>>(dim, nSub, devVirtCentroidsRow, devDataCol, devIndices, nullptr);
-                    int *hstIndices; // (nSubCls,)
-                    CHECK_CUDA_RETURN_CODE(cudaMallocHost(&hstIndices, sizeof(int) * nSubCls));
-                    CHECK_CUDA_RETURN_CODE(
-                            cudaMemcpyAsync(hstIndices, devIndices, sizeof(int) * nSubCls, cudaMemcpyDeviceToHost,
-                                            streams[0]));
-                    CUDA_SYNC_STREAM(streams[0]);
-                    // 下面要去重，防止两个virtualCentroids都把同一个vector作为最近的。应当只保留一个
-                    std::set<int> s;
-                    for (int i = 0; i < nSubCls; ++i) {
-                        s.emplace(hstIndices[i]);
-                    }
-                    nSubCls = s.size();
-                    centroidsIdx.resize(nSubCls);
-                    std::copy(s.begin(), s.end(), centroidsIdx.begin());
-                    assert(centroidsIdx.size() == s.size());
-                    std::sort(centroidsIdx.begin(), centroidsIdx.end());
-                    CUDA_FREE_HOST_ALL(hstIndices);
-                    CUDA_FREE_ALL(devDataCol, devVirtCentroidsRow, devIndices);
-                }
+                                        stream));
                 {// 根据centroidsIdx中获取完成centroids，然后分配节点。结果写在subAssign中
+                    // todo 可能要考虑显存不足
                     int *devAssign; // (nSub,)
                     CHECK_CUDA_RETURN_CODE(cudaMalloc(&devAssign, sizeof(int) * nSub));
                     float *devCentroidsCol; //(dim,nSubCls)
                     CHECK_CUDA_RETURN_CODE(cudaMalloc(&devCentroidsCol, sizeof(float) * nSubCls * dim));
                     { // 填充GPU上的列布局centroids
-                        vector<float> centroids((size_t) nSubCls * dim);
-                        for (int i = 0; i < nSubCls; ++i) {
-                            memcpy(centroids.data() + (size_t) i * dim, data.data() + (size_t) centroidsIdx[i] * dim,
-                                   sizeof(float) * dim);
-                        }
                         float *devCentroidsRow; //(nSubCls,dim)
                         CHECK_CUDA_RETURN_CODE(cudaMalloc(&devCentroidsRow, sizeof(float) * nSubCls * dim));
                         CHECK_CUDA_RETURN_CODE(
-                                cudaMemcpyAsync(devCentroidsRow, centroids.data(), sizeof(float) * nSubCls * dim,
-                                                cudaMemcpyHostToDevice, streams[0]));
-                        devTranspose<float>(nSubCls, dim, devCentroidsRow, devCentroidsCol, ltHandlers[0], streams[0]);
+                                cudaMemcpyAsync(devCentroidsRow, subCentroids.data(), sizeof(float) * nSubCls * dim,
+                                                cudaMemcpyHostToDevice, stream));
+                        devTranspose<float>(nSubCls, dim, devCentroidsRow, devCentroidsCol, ltHandler, stream);
                         CUDA_FREE_ALL(devCentroidsRow);
                     }
                     // 用data去centroids中查找最近的
                     kernel_ns::distance_computing::getNearest<<<nSub, 32, dim *
-                                                                          sizeof(float), streams[0]>>>(dim, nSubCls, devDataRow, devCentroidsCol, devAssign, nullptr);
+                                                                          sizeof(float), stream>>>(dim, nSubCls, devDataRow, devCentroidsCol, devAssign, nullptr);
                     subAssign.resize(nSub);
                     CHECK_CUDA_RETURN_CODE(
                             cudaMemcpyAsync(subAssign.data(), devAssign, sizeof(int) * nSub, cudaMemcpyDeviceToHost,
-                                            streams[0]));
-                    CUDA_SYNC_STREAM(streams[0]);
+                                            stream));
+                    CUDA_SYNC_STREAM(stream);
                     CUDA_FREE_ALL(devAssign, devCentroidsCol);
                 }
                 CUDA_FREE_ALL(devDataRow);
             }
-            {// 检查，确保中心向量一定属于自己的subGroup
-                for (int i = 0; i < nSubCls; ++i) {
-                    int cid = centroidsIdx[i];
-                    assert(subAssign[cid] == i);
-                }
-            }
             vector<vector<int>> subLocalGroups(nSubCls); // 装的是localId
+            for (auto &x: subLocalGroups) {
+                x.reserve(nSub / nSubCls);
+            }
             for (int i = 0; i < nSub; ++i) {
                 subLocalGroups[subAssign[i]].emplace_back(i);
             }
-            vector<int> subGroupSize;
+            vector<int> &subGroupSize = postlistSizeList[c];
+            subGroupSize.clear();
+            subGroupSize.reserve(nSubCls);
             for (const auto &x: subLocalGroups) {
                 subGroupSize.emplace_back(x.size());
             }
@@ -248,14 +214,110 @@ public:
                           << *minIt << ", actual max length: " << *maxIt << std::endl;
             };
 #endif
-            // 下面开始重新排列code和group并写回文件
-            // 要求subGroup在group中的排列方式为：首先nSubCls个向量，对应每个subGroup的中心向量。然后每个subgroup（欠中心）依次排列
+            {// 下面开始重排列
+                vector<uint8_t> oldCodes((size_t) nSub * bytePerVec), newCodes((size_t) nSub * bytePerVec);
+                vector<int> newGrp(nSub); // 装的是global id
+                {
+                    std::lock_guard readLock(readMtx);
+                    in.seekg(groupCodesPos[c], in.beg);
+                    in.read(reinterpret_cast<char *>(oldCodes.data()), sizeof(uint8_t) * nSub * bytePerVec);
+                }
+                for (int i = 0, t = 0; i < nSubCls; ++i) {
+                    for (const auto &x: subLocalGroups[i]) {// 这里是需要被填充到位置j的原始grp中的位置
+                        newGrp[t] = grp[x];
+                        memcpy(newCodes.data() + (size_t) t * bytePerVec, oldCodes.data() + (size_t) x * bytePerVec,
+                               bytePerVec * sizeof(uint8_t));
+                        ++t;
+                    }
+                }
+                {// 写回
+                    std::lock_guard writeLock(writeMtx);
+                    out.seekp(groupIndicesPos[c], out.beg);
+                    out.write(reinterpret_cast<const char *>(newGrp.data()), sizeof(int) * nSub);
+                    out.seekp(groupCodesPos[c], out.beg);
+                    out.write(reinterpret_cast<const char *>(newCodes.data()), sizeof(uint8_t) * nSub * bytePerVec);
+                }
+            }
+        }
+        out.seekp(subGroupOffset + sizeof(int), out.beg);
+        write(dim);
+        int totalPostlist = 0;
+        assert(postlistSizeList.size() == nCls);
+        for (const auto &x: postlistSizeList) {
+            totalPostlist += x.size();
+            write((int) x.size());
+        }
+        out.seekp(subGroupOffset, out.beg);
+        write(totalPostlist);
+        out.seekp(subGroupOffset + sizeof(int) * (nCls + 2), out.beg);
+        for (const auto &x: postlistSizeList) {
+            for (const auto &y: x) {
+                write((int) y);
+            }
+        }
+        for (int c = 0; c < nCls; ++c) {
+            const auto &ce = subCentroidsList[c];
+            assert(ce.size() == (size_t) dim * postlistSizeList[c].size());
+            out.write(reinterpret_cast<const char *>(ce.data()), sizeof(float) * ce.size());
+        }
+        {// build graph
+            vector<float> allCentroids(totalPostlist * dim);
+            for (int t = 0, c = 0; c < nCls; ++c) {
+                memcpy(allCentroids.data() + (size_t) t * dim, subCentroidsList[c].data(),
+                       subCentroidsList[c].size() * sizeof(float));
+                assert(postlistSizeList[c].size() * dim == subCentroidsList[c].size());
+                t += postlistSizeList[c].size();
+            }
+            auto f = [&](auto space) {
+                {
+                    hnswlib::HierarchicalNSW<vec_t> alg(&space, totalPostlist, m / 2, efConstruction);
+#pragma omp parallel for
+                    for (int i = 0; i < totalPostlist; ++i) {
+                        alg.addPoint(allCentroids.data() + (size_t) dim * i, i);
+                    }
+                    alg.saveIndex(tmpFilename);
+                }
+            };
+            if constexpr (distType == DistanceType::l2) {
+                if constexpr (std::is_same_v<vec_t, float> && std::is_same_v<res_t, float>) {
+                    f(hnswlib::L2Space(dim));
+                } else if constexpr (std::is_same_v<vec_t, uint8_t> && std::is_same_v<res_t, int>) {
+                    f(hnswlib::L2SpaceI(dim));
+                } else {
+                    assert(false);
+                }
+            } else if constexpr (distType == DistanceType::cosine) {
+                if constexpr (std::is_same_v<vec_t, float> && std::is_same_v<res_t, float>) {
+                    f(hnswlib::InnerProductSpace(dim));
+                } else {
+                    assert(false);
+                }
+            } else {
+                assert(false);
+            }
+            AdjacencyExtractor extractor(tmpFilename);
+            assert(extractor.getN() == totalPostlist);
+            vector<int> adj((size_t) totalPostlist * m);
+            extractor.extractLevel0(adj.data());
+            // 写入文件
+            std::cout << "m pos: " << out.tellp() << std::endl;
+            write(m);
+            size_t graphOffset = out.tellp();
+            graphOffset = NUM_ITER((graphOffset + sizeof(size_t) * 10), SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
+            write(graphOffset);
+            out.seekp(graphOffset, out.beg);
+            out.write((const char *) adj.data(), sizeof(int) * totalPostlist * m);
         }
     }
 
     ~BuildPostList() {
-        for (auto x: ltHandlers) { CHECK_CUBLAS_STATUS(cublasLtDestroy(x)); }
-        for (auto x: streams) { CUDA_DESTROY_STREAM(x); }
+        int ngpu;
+        CHECK_CUDA_RETURN_CODE(cudaGetDeviceCount(&ngpu));
+        for (int t = 0; t < streams.size(); ++t) {
+            CHECK_CUDA_RETURN_CODE(cudaSetDevice(t % ngpu));
+            CUDA_DESTROY_STREAM(streams[t]);
+            CHECK_CUBLAS_STATUS(cublasLtDestroy(ltHandlers[t]));
+        }
     }
 
 protected:
@@ -263,6 +325,7 @@ protected:
     int nCls;
     int dim;
     int bytePerVec;
+    int ngpu;
     vector<vector<int>> groups;
     vector<cublasLtHandle_t> ltHandlers;
     vector<cudaStream_t> streams;

@@ -1,0 +1,272 @@
+//
+// Created by xuyifei on 25-6-6.
+//
+
+#ifndef BI_INDEX_READER_H
+#define BI_INDEX_READER_H
+
+#include <sstream>
+#include <string>
+#include <vector>
+#include<fstream>
+#include <cstdlib>
+#include <mutex>
+#include <fcntl.h>
+#include "defaults.h"
+
+#ifdef READER_CUH_DEBUG
+
+#include "evaluator.h"
+
+#endif
+
+using std::string, std::vector;
+namespace reader_ns {
+    class RPQPivotReader {
+    public:
+        RPQPivotReader(const string &pivotsFilename) {
+            {
+                std::ifstream in(pivotsFilename, std::ios::binary);
+                auto read = [&in](auto &x) { in.read((char *) &x, sizeof(x)); };
+                read(nCls);
+                read(bytePerVec);
+                read(subDim);
+                read(dim);
+                assert(dim == subDim * bytePerVec);
+                size_t topCentroidsOffset, pivotsOffset, topCentroidsSize, pivotsSize;
+                read(topCentroidsSize);
+                read(topCentroidsOffset);
+                read(pivotsSize);
+                read(pivotsOffset);
+                assert(topCentroidsSize == sizeof(float) * nCls * dim);
+                in.seekg(topCentroidsOffset, in.beg);
+                topCentroids.resize((size_t) nCls * dim);
+                in.read(reinterpret_cast<char *>(topCentroids.data()), topCentroidsSize);
+                auto x = in.tellg();
+                in.seekg(pivotsOffset, in.beg);
+                assert(in.tellg() >= x);
+                pivots.resize(nCls);
+                assert(pivotsSize == sizeof(float) * nCls * bytePerVec * 256 * subDim);
+                for (int c = 0; c < nCls; ++c) {
+                    pivots[c] = (float *) std::aligned_alloc(512, sizeof(float) * bytePerVec * 256 * subDim);
+                    in.read(reinterpret_cast<char *>(pivots[c]), sizeof(float) * bytePerVec * 256 * subDim);
+                }
+            }
+        }
+
+        ~RPQPivotReader() {
+            for (auto p: pivots) {
+                std::free(p);
+            }
+        }
+
+    protected:
+        int nCls;
+        int bytePerVec;
+        int subDim;
+        int dim;
+        vector<float> topCentroids; // (nCls,dim)
+        vector<float *> pivots; // 一共包括nCls个pivot，每个pivot尺寸为(bytePerVec,256,subDim)
+    };
+
+    class PostListReader {
+    public:
+        PostListReader(const string &filename) {
+            {
+                std::ifstream in(filename, std::ios::binary);
+                auto read = [&in](auto &x) { in.read(reinterpret_cast<char *>(&x), sizeof(x)); };
+                auto skip = [&in](size_t size) { in.seekg(size, in.cur); };
+                read(n);
+                read(bytePerVec);
+                skip(sizeof(size_t));
+                read(groupOfs);
+                read(codesOfs);
+                read(subGroupOfs);
+                in.seekg(groupOfs, in.beg);
+                read(nCls);
+                {
+                    vector<int> cls2IndicesLen;
+                    cls2IndicesLen.resize(nCls);
+                    in.read((char *) cls2IndicesLen.data(), sizeof(int) * nCls);
+                    cls2IndicesOffset.resize(nCls + 1);
+                    std::exclusive_scan(cls2IndicesLen.begin(), cls2IndicesLen.end(), cls2IndicesOffset.begin(), 0);
+                    cls2IndicesOffset.back() = n;
+                    assert(cls2IndicesOffset[nCls - 1] + cls2IndicesLen[nCls - 1] == n);
+                }
+                allIndices.resize(n);
+                in.read((char *) allIndices.data(), n * sizeof(int));
+                in.seekg(codesOfs, in.beg);
+                codes.resize((size_t) n * bytePerVec);
+                in.read(reinterpret_cast<char *>(codes.data()), sizeof(uint8_t) * codes.size());
+                in.seekg(subGroupOfs, in.beg);
+                read(nPostList);
+                read(dim);
+                {
+                    vector<int> cls2postLen;
+                    cls2postLen.resize(nCls);
+                    in.read((char *) cls2postLen.data(), sizeof(int) * nCls);
+                    cls2postOffset.resize(nCls + 1);
+                    std::exclusive_scan(cls2postLen.begin(), cls2postLen.end(), cls2postOffset.begin(), 0);
+                    cls2postOffset.back() = nPostList;
+                    assert(cls2postOffset[nCls - 1] + cls2postLen[nCls - 1] == nPostList);
+                    post2cls.clear();
+                    post2cls.reserve(nPostList);
+                    for (int c = 0; c < nCls; ++c) {
+                        post2cls.resize(cls2postOffset[c + 1], c);
+                    }
+                }
+                {
+                    vector<int> post2indicesLen;
+                    post2indicesLen.resize(nPostList);
+                    in.read((char *) post2indicesLen.data(), sizeof(int) * nPostList);
+                    post2IndicesOffset.resize(nPostList + 1);
+                    std::exclusive_scan(post2indicesLen.begin(), post2indicesLen.end(), post2IndicesOffset.begin(), 0);
+                    post2IndicesOffset.back() = n;
+                    assert(post2IndicesOffset[nPostList - 1] + post2indicesLen[nPostList - 1] == n);
+                }
+                postListCentroids = (float *) std::aligned_alloc(512, sizeof(float) * nPostList * dim);
+                in.read((char *) postListCentroids, sizeof(float) * nPostList * dim);
+                read(m);
+                read(postGraphOfs);
+                in.seekg(postGraphOfs, in.beg);
+                postGraphAdj.resize(nPostList * m);
+                in.read((char *) postGraphAdj.data(), sizeof(int) * postGraphAdj.size());
+                assert(post2cls.size() == nPostList);
+            }
+        }
+
+        ~PostListReader() {
+            std::free(postListCentroids);
+        }
+
+    protected:
+        int n; // 总节点数
+        int m; // postlist centroid graph的degree
+        int nCls;
+        int bytePerVec;
+        int nPostList; // 总postlist数
+        int dim;
+        vector<int> allIndices;
+        vector<int> cls2IndicesOffset;
+        vector<int> cls2postOffset;
+        vector<int> post2IndicesOffset;
+        vector<uint16_t> post2cls;
+        float *postListCentroids;
+        vector<uint8_t> codes;
+        vector<int> postGraphAdj;
+    private:
+        size_t groupOfs;
+        size_t codesOfs;
+        size_t subGroupOfs;
+        size_t postGraphOfs;
+    };
+
+    class ClsGraphReader {
+    public:
+        ClsGraphReader(const string &filename, size_t memReserved = -1) : memReserved(memReserved),
+                                                                          checkMem(memReserved > 0) {
+            {
+                std::ifstream in(filename, std::ios::binary);
+                auto read = [&in](auto &x) { in.read(reinterpret_cast<char *>(&x), sizeof(x)); };
+                auto skip = [&in](size_t size) { in.seekg(size, in.cur); };
+                read(nCls);
+                read(m);
+                skip(sizeof(int));
+                clsSize.resize(nCls);
+                in.read((char *) clsSize.data(), sizeof(int) * nCls);
+                graphPos.resize(nCls);
+                in.read((char *) graphPos.data(), sizeof(size_t) * nCls);
+                nValues.resize(nCls);
+                for (int c = 0; c < nCls; ++c) {
+                    mtxes.emplace_back(std::make_unique<std::mutex>());
+                }
+                for (int c = 0; c < nCls; ++c) {
+                    auto pos = graphPos[c] + sizeof(uint32_t) * clsSize[c];
+                    in.seekg(pos);
+                    read(nValues[c]);
+                    assert(checkMem &&
+                                   nValues[c] * sizeof(int) + (clsSize[c] + 1) * sizeof(uint32_t) + SSD_BLOCK_SIZE <=
+                                   memReserved);
+                }
+                graphPtrs.resize(nCls, nullptr);
+            }
+            fd = open(filename.c_str(), O_RDONLY | O_DIRECT);
+            if (fd < 0) {
+                std::cerr << "open file failed: " << filename << std::endl;
+                assert(false);
+                return;
+            }
+        }
+
+        ~ClsGraphReader() {
+            close(fd);
+        }
+
+        std::pair<uint32_t *, int *> getGraph(int c) {
+            assert(c >= 0 && c < nCls);
+            {
+                std::lock_guard<std::mutex> lock(*(mtxes[c]));
+                if (graphPtrs[c] == nullptr) {
+#ifdef READER_CUH_DEBUG
+                    Timer t1;
+                    t1.start();
+#endif
+                    size_t s = nValues[c] * sizeof(int) + (clsSize[c] + 1) * sizeof(uint32_t);
+                    s = NUM_ITER(s, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
+                    assert(checkMem && s <= memReserved - memUsed);
+                    memUsed += s;
+                    graphPtrs[c] = (char *) std::aligned_alloc(512, s);
+#ifdef READER_CUH_DEBUG
+                    t1.stop();
+                    std::cout << "malloc time: " << t1.elapsed_milliseconds() << std::endl;
+#endif
+                    assert(graphPtrs[c]);
+                    {
+#ifdef READER_CUH_DEBUG
+                        Timer t2;
+                        std::stringstream ss;
+                        ss << std::fixed << std::setprecision(2) << "load graph from ssd. size: "
+                           << static_cast<double>(s) / (1024 * 1024) << " MB";
+                        Timer::ScopedTimer ts2(ss.str(), t2);
+#endif
+                        std::lock_guard _l(readMtx);
+                        lseek(fd, graphPos[c], SEEK_SET);
+                        ssize_t byteRead = read(fd, graphPtrs[c], s);
+                        assert(byteRead != -1);
+                        assert(NUM_ITER(byteRead, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE == s);
+                    }
+                }
+            }
+            return {(uint32_t *) graphPtrs[c], ((int *) graphPtrs[c]) + clsSize[c] + 1};
+        }
+
+        void releaseGraph(int c) {
+            assert(c >= 0 && c < nCls);
+            {
+                std::lock_guard<std::mutex> lock(*(mtxes[c]));
+                if (graphPtrs[c]) {
+                    std::free(graphPtrs[c]);
+                    graphPtrs[c] = nullptr;
+                    size_t s = nValues[c] * sizeof(int) + (clsSize[c] + 1) * sizeof(uint32_t);
+                    s = NUM_ITER(s, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
+                    memUsed -= s;
+                }
+            }
+        }
+
+    protected:
+        bool checkMem;
+        int nCls;
+        int m;
+        int fd;
+        size_t memReserved;
+        size_t memUsed = 0;
+        vector<int> clsSize;
+        vector<size_t> graphPos; // 在文件中的偏移量
+        vector<uint32_t> nValues;
+        vector<char *> graphPtrs;
+        std::mutex readMtx;
+        vector<std::unique_ptr<std::mutex>> mtxes;
+    };
+}
+#endif //BI_INDEX_READER_H

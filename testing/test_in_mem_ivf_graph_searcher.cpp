@@ -17,7 +17,7 @@ template<typename vec_t, typename res_t, DistanceType distanceType>
 void test(int efSearch, int lookCls, int lookVec, int K, const string &baseFilename, const string &queryFilename,
           const string &gtFilename, const string &prefix) {
     string pivotsFilename = prefix + "_pivots_rpq.bin";
-    string codesFilename = prefix + "_pq_codes.bin";
+    string codesFilename = prefix + "_pq_codes_subgroup.bin";
     string graphFilename = prefix + "_graph.bin";
     int nq, dim;
     vector<vec_t> queryVecs;

@@ -115,7 +115,7 @@ add_test(NAME test_sift10m_in_mem_ivf_graph_searcher COMMAND test_in_mem_ivf_gra
         --efSearch 200
 )
 
-add_executable(test_numa test_numa.cpp)
+add_executable(test_numa test_numa.cpp ${SOURCE_FILES})
 target_link_libraries(test_numa numa)
 add_test(NAME test_numa COMMAND test_numa)
 
@@ -127,4 +127,21 @@ add_test(NAME test_build_subgroup_sift1m COMMAND test_build_subgroup
         -e 1000
         -t 4
         -i 20
+        --efConstruction 200
+        --distType l2
+        --degree 32
+)
+
+add_executable(test_postlist_search test_postlist_searcher.cpp ${SOURCE_FILES})
+add_test(NAME test_postlist_searcher_sift1m COMMAND test_postlist_search
+        -b /home/xuyifei/ann_data/sift1m/base.fbin
+        --base_vector_type float
+        --index_prefix /home/xuyifei/projects/bi_index/test_data/rpq_sift1m
+        --distType l2
+        --query /home/xuyifei/ann_data/sift1m/sift1m_query.fbin
+        --groundtruth /home/xuyifei/ann_data/sift1m/sift1m_groundtruth.ibin
+        --topk 100
+        --lookVec 200
+        --lookPst 10
+        --efSearch 50
 )

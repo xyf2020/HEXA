@@ -41,7 +41,7 @@ protected:
         std::priority_queue<Unit, vector<Unit>, std::greater<Unit>> work; // 小顶堆
         std::priority_queue<Unit> candidates;// 大顶堆
         if (!entries || entries->size() <= efSearch) {
-            if(entries){
+            if (entries) {
                 for (const auto &u: *entries) {
                     work.emplace(u);
                     candidates.emplace(u);
@@ -99,6 +99,157 @@ protected:
                 res.pop();
             }
         }
+    }
+
+    static void
+    beamSearchWithPQ_CSR(int efSearch, int K, int bytePerVec, vector<Unit> *entries, const vector<int> &indices,
+                         const uint32_t *csrOffset, const int *csrValues, const vector<uint8_t> &codes,
+                         const vector<float> &distBook, std::priority_queue<Unit> &res, VisitedTable &visitedTable) {
+        auto pqDistFunc = [&codes, &distBook, &bytePerVec](int idx) -> float {
+            const uint8_t *pc = codes.data() + (size_t) idx * bytePerVec;
+            float ans = 0;
+            for (int b = 0; b < bytePerVec; ++b) {
+                ans += distBook[b * 256 + pc[b]];
+            }
+            return ans;
+        };
+        int n = indices.size();
+        assert(efSearch < n);
+        assert(efSearch >= K);
+        assert(visitedTable.getN() >= n);
+        visitedTable.reset();
+        std::priority_queue<Unit, vector<Unit>, std::greater<Unit>> work; // 小顶堆
+        std::priority_queue<Unit> candidates;// 大顶堆
+        if (!entries || entries->size() <= efSearch) {
+            if (entries) {
+                for (const auto &u: *entries) {
+                    work.emplace(u);
+                    candidates.emplace(u);
+                    visitedTable.set(u.second);
+                }
+            }
+            for (int i = 0; work.size() < efSearch && i < n; ++i) {
+                if (!visitedTable.isSet(i)) {
+                    visitedTable.set(i);
+                    auto u = Unit(pqDistFunc(i), i);
+                    work.emplace(u);
+                    candidates.emplace(u);
+                }
+            }
+        } else {
+            std::sort(entries->begin(), entries->end());
+            for (int i = 0; i < efSearch; ++i) {
+                const auto &u = entries->at(i);
+                work.emplace(u);
+                candidates.emplace(u);
+                visitedTable.set(u.second);
+            }
+        }
+        while (!work.empty()) {
+            auto u = work.top();
+            if (u.first > candidates.top().first) {
+                break;
+            }
+            work.pop();
+            const int *nb = csrValues + csrOffset[u.second];
+            int n_nb = csrOffset[u.second + 1] - csrOffset[u.second];
+            for (int i = 0; i < n_nb; ++i) {
+                int v = nb[i];
+                if (!visitedTable.isSet(v)) {
+                    visitedTable.set(v);
+                    auto dist = pqDistFunc(v);
+                    if (dist < candidates.top().first) {
+                        candidates.emplace(dist, v);
+                        if (candidates.size() > efSearch) {
+                            candidates.pop();
+                        }
+                        work.emplace(dist, v);
+                    }
+                }
+            }
+        }
+        while (candidates.size() > K) {
+            candidates.pop();
+        }
+        while (!candidates.empty()) {
+            auto u = candidates.top();
+            candidates.pop();
+            res.emplace(u.first, indices[u.second]);
+            if (res.size() > K) {
+                res.pop();
+            }
+        }
+    }
+
+    // 通过distFunc指定的距离度量进行搜索，要求距离越近越好。如果是cosine距离，要取负
+    template<typename vec_t, typename res_t, typename Func>
+    requires std::invocable<Func, const vec_t *, const vec_t *, int> &&
+             std::same_as<std::invoke_result_t<Func, const vec_t *, const vec_t *, int>, res_t>
+    static void
+    beamSearch(int efSearch, int K, int m, int n, int dim, vector<pair<res_t, int>> *entries, const vector<int> &adj,
+               std::priority_queue<pair<res_t, int>> &res, VisitedTable &visitedTable, const vec_t *query,
+               const vec_t *vecs, Func distFunc) {
+        static_assert(is_priority_queue<std::remove_cvref_t<decltype(res)>>::value, "Must be a std::priority_queue!");
+        assert(efSearch < n);
+        assert(efSearch >= K);
+        assert(visitedTable.getN() >= n);
+        visitedTable.reset();
+        std::priority_queue<pair<res_t, int>, vector<pair<res_t, int>>, std::greater<pair<res_t, int>>> work; // 小顶堆
+        std::priority_queue<pair<res_t, int>> candidates;// 大顶堆
+        if (!entries || entries->size() <= efSearch) {
+            if (entries) {
+                for (const auto &u: *entries) {
+                    work.emplace(u);
+                    candidates.emplace(u);
+                    visitedTable.set(u.second);
+                }
+            }
+            for (int i = 0; work.size() < efSearch && i < n; ++i) {
+                if (!visitedTable.isSet(i)) {
+                    visitedTable.set(i);
+                    auto u = pair<res_t, int>(distFunc(query, vecs + (size_t) i * dim, dim), i);
+                    work.emplace(u);
+                    candidates.emplace(u);
+                }
+            }
+        } else {
+            std::sort(entries->begin(), entries->end());
+            for (int i = 0; i < efSearch; ++i) {
+                const auto &u = entries->at(i);
+                work.emplace(u);
+                candidates.emplace(u);
+                visitedTable.set(u.second);
+            }
+        }
+        while (!work.empty()) {
+            auto u = work.top();
+            if (u.first > candidates.top().first) {
+                break;
+            }
+            work.pop();
+            const int *nb = adj.data() + (size_t) m * u.second;
+            for (int i = 0; i < m; ++i) {
+                int v = nb[i];
+                if (v < 0) { break; }
+                if (!visitedTable.isSet(v)) {
+                    visitedTable.set(v);
+                    auto dist = distFunc(query, vecs + (size_t) v * dim, dim);
+                    if (dist < candidates.top().first) {
+                        candidates.emplace(dist, v);
+                        if (candidates.size() > efSearch) {
+                            candidates.pop();
+                        }
+                        work.emplace(dist, v);
+                    }
+                }
+            }
+        }
+        while (candidates.size() > K) {
+            candidates.pop();
+        }
+        PRIORITY_QUEUE_TRAVERSE_AND_DELETE(candidates, u, {
+            PRIORITY_QUEUE_MAINTAIN_TOP_K(res, u, K);
+        });
     }
 };
 

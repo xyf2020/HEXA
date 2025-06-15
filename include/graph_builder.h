@@ -21,7 +21,7 @@
 #include "hnsw_extractor.h"
 #include "defaults.h"
 
-using std::vector, std::string,std::pair;
+using std::vector, std::string, std::pair;
 
 template<typename vec_t, typename res_t, DistanceType disType>
 class SingleGraphBuilder {
@@ -42,7 +42,7 @@ public:
                     int start = i * blockSize;
                     int end = std::min(start + blockSize, n);
                     int bs = end - start;
-                    if(bs==0){ continue;}
+                    if (bs == 0) { continue; }
                     reader.readVectors(ctx, bs, (uint32_t *) indices.data() + start,
                                        vecs.data() + (size_t) start * dim);
                 }
@@ -126,8 +126,12 @@ public:
         vector<size_t> adjOffset(nCls);
         adjOffset[0] = NUM_ITER(nCls * sizeof(size_t) + 32 * sizeof(int), PQ_META_DATA_SIZE) * PQ_META_DATA_SIZE;
         for (int c = 1; c < nCls; ++c) {
-            adjOffset[c] = adjOffset[c - 1] + sizeof(int)*groups[c - 1].size() * m;
+            adjOffset[c] = adjOffset[c - 1] + sizeof(int) * groups[c - 1].size() * m +
+                           sizeof(int) * (groups[c - 1].size() + 1);
             adjOffset[c] = NUM_ITER(adjOffset[c], SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
+        }
+        for (const auto &x: groups) {
+            write((int) x.size());
         }
         for (size_t ofs: adjOffset) {
             write(ofs);
@@ -143,25 +147,46 @@ public:
         // todo spread可能失效
 #pragma omp parallel for num_threads(2) schedule(dynamic) proc_bind(spread)
         for (int _c = 0; _c < nCls; _c++) {
-            int c=counter.fetch_add(1,std::memory_order_acquire);
+            int c = counter.fetch_add(1, std::memory_order_acquire);
             c = gs[c].second;
-            std::cout<<"start to build graph: "<<c<<", cpu: "<< sched_getcpu()<<", numa node: "<<numa_node_of_cpu(sched_getcpu())<<" points: "<<groups[c].size()<<std::endl;
+            std::cout << "start to build graph: " << c << ", cpu: " << sched_getcpu() << ", numa node: "
+                      << numa_node_of_cpu(sched_getcpu()) << " points: " << groups[c].size() << std::endl;
             std::cout.flush();
             string tf = omp_get_thread_num() == 0 ? tmpFilename1 : tmpFilename2;
             SingleGraphBuilder<vec_t, res_t, disType> builder(m, efConstruction, groups[c], reader, tf);
             auto &adj = builder.getAdj();
             assert(adj.size() == groups[c].size() * m);
+            // 转csr
+            assert(sizeof(int) * groups[c].size() * m <= std::numeric_limits<uint32_t>::max());
+            vector<int> csrValues;
+            vector<uint32_t> csrOffset(groups[c].size() + 1); // 邻接矩阵每一样元素在values的起始位置。大小为n+1
+            csrOffset[0] = 0;
+            csrValues.reserve(adj.size() / 2);
+            for (int i = 0; i < groups[c].size(); ++i) {
+                const int *st = adj.data() + (size_t) i * m;
+                auto ed = st + m;
+                auto it = std::find(st, ed, -1);
+                uint32_t l = (it == ed) ? m : (it - st);
+                csrOffset[i + 1] = csrOffset[i] + l;
+                csrValues.insert(csrValues.end(), st, it);
+            }
+            assert(((uint32_t)csrValues.size())==csrOffset[groups[c].size()]);
             {
                 std::lock_guard<std::mutex> lock(mtx);
                 out.seekp(adjOffset[c], out.beg);
-                out.write(reinterpret_cast<const char *>(adj.data()), adj.size() * sizeof(int));
+//                out.write(reinterpret_cast<const char *>(adj.data()), adj.size() * sizeof(int));
+                out.write((const char*)csrOffset.data(),sizeof(uint32_t)*csrOffset.size());
+                out.write((const char*)csrValues.data(),sizeof(int)*csrValues.size());
+                if(c!=nCls-1) {
+                    assert(sizeof(uint32_t) * csrOffset.size() + sizeof(int) * csrValues.size() <=
+                           adjOffset[c + 1] - adjOffset[c]);
+                }
             }
             std::cout << "build graph: " << c << " done!" << std::endl;
             if (std::filesystem::exists(tf)) {
                 std::filesystem::remove(tf);
             }
         }
-        // delete tmp file
     }
 
 protected:

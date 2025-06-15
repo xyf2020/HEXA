@@ -15,7 +15,7 @@ template<typename vec_t, typename res_t, DistanceType distType>
 void test(int m, int efConstruction, const string &baseFilename, const string &prefix) {
     std::cout << "start build graph! m: " << m << " efConstruction: " << efConstruction << " baseFilename: "
               << baseFilename << std::endl;
-    string codeFilename = prefix + "_pq_codes.bin";
+    string codeFilename = prefix + "_pq_codes_subgroup.bin";
     string pivotFilename = prefix + "_pivots_rpq.bin";
     string graphFilename = prefix + "_graph.bin";
     string tmpFilename1 = getUniqueTmpFile(prefix);

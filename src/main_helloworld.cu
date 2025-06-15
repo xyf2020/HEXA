@@ -16,6 +16,8 @@
 #define BI_INDEX_BUILD_POSTLIST_CUH_DEBUG
 #include "build_postlist.cuh"
 #undef BI_INDEX_BUILD_POSTLIST_CUH_DEBUG
+#include "postlist_searcher.h"
+#include "reader.h"
 int main(){
     std::cout<<"hello world"<<std::endl;
     return 0;
