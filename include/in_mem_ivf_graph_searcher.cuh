@@ -10,19 +10,27 @@
 #include "file_vector_reader.h"
 #include "distance_utils.h"
 #include "graph_searcher.h"
+
 #define READER_CUH_DEBUG
+
 #include "reader.h"
+
 #undef READER_CUH_DEBUG
 
-using std::string, std::vector, reader_ns::ClsGraphReader;
+using std::string, std::vector, reader_ns::ClsGraphReader, reader_ns::RPQPivotReader, reader_ns::PostListReader, distance_utils::QueryDistanceComputer;
 
 template<typename vec_t, typename res_t, DistanceType distanceType>
-class InMemIVFGraphSearcher : public GraphSearcher, protected ClsGraphReader {
+class InMemIVFGraphSearcher
+        : public GraphSearcher,
+          protected ClsGraphReader,
+          protected RPQPivotReader,
+          protected PostListReader,
+          protected QueryDistanceComputer<vec_t, res_t, distanceType> {
 public:
     InMemIVFGraphSearcher(const string &pivotFilename, const string &codesFilename, const string &graphFilename,
-                          FileVectorReader<vec_t> &reader) : reader(reader), ClsGraphReader(graphFilename) {
-        readPivots(pivotFilename);
-        readBaseCodes(codesFilename);
+                          FileVectorReader<vec_t> &reader) : reader(reader), ClsGraphReader(graphFilename),
+                                                             RPQPivotReader(pivotFilename),
+                                                             PostListReader(codesFilename) {
     }
 
     ~InMemIVFGraphSearcher() {
@@ -46,7 +54,7 @@ public:
         ans.resize(nq);
 #pragma omp parallel for
         for (int q = 0; q < nq; ++q) {
-            VisitedTable visitedTable(maxGroupsSize);
+            VisitedTable visitedTable(maxClsSize + 1);
             vector<float> book((size_t) bytePerVec * 256);
             const auto pfq = fQuery.data() + dim * q;
             vector<pair<float, int>> topDis;
@@ -61,38 +69,16 @@ public:
             for (const auto t: topDis) {
                 int c = t.second;
                 std::priority_queue<pair<float, int>> graphRes; // 都是大顶堆
-                const auto pvt = pivots[c].data(); // (bytePerVec, 256 , subDim)
-                for (int b = 0; b < bytePerVec; ++b) {
-                    auto pq = pfq + b * subDim;
-                    auto pp = pvt + b * 256 * subDim; // (256,subDim)
-                    for (int i = 0; i < 256; ++i) {
-                        book[b * 256 + i] = l2(pq, pp + i * subDim, subDim);
-                    }
-                }
+                QueryDistanceComputer<vec_t, res_t, distanceType>::makeDistBook( bytePerVec, subDim, pfq,
+                                                                                pivots[c], book.data());// make book
                 auto [nbOf, nbVa] = ClsGraphReader::getGraph(c);
-                beamSearchWithPQ_CSR(efSearch, lookVec, bytePerVec, nullptr, groups[c], nbOf, nbVa, groupCodes[c], book,
-                                     graphRes, visitedTable);
-                // test---------------------------------------
-//                while(!graphRes.empty()){
-//                    ans[q].emplace_back(graphRes.top().second);
-//                    graphRes.pop();
-//                }
-//                continue;
-                // test done----------------------------------
-                while (!graphRes.empty()) {
-                    auto t = graphRes.top();
-                    if (pqRes.size() < lookVec) {
-                        pqRes.emplace(t);
-                    } else if (t.first < pqRes.top().first) {
-                        pqRes.pop();
-                        pqRes.emplace(t);
-                    }
-                    graphRes.pop();
-                }
+                beamSearchWithPQ_CSR(cls2IndicesOffset[c + 1] - cls2IndicesOffset[c], efSearch, lookVec, bytePerVec,
+                                     nullptr, allIndices.data() + cls2IndicesOffset[c], nbOf, nbVa,
+                                     codes.data() + (size_t) bytePerVec * cls2IndicesOffset[c], book.data(), graphRes,
+                                     visitedTable);
+                PRIORITY_QUEUE_TRAVERSE_AND_DELETE(graphRes, t, PRIORITY_QUEUE_MAINTAIN_TOP_K(pqRes, t, lookVec))
+                assert(graphRes.empty());
             }
-            // test---------------------------------------
-//            continue;
-            // test done----------------------------------
             //  根据原始向量重拍
             vector<uint32_t> oriIndices(pqRes.size());
             for (int i = 0; i < oriIndices.size(); ++i) {
@@ -105,28 +91,8 @@ public:
             std::priority_queue<pair<res_t, int>> finRes;
             auto pq = query + q * dim;
             for (int i = 0; i < oriIndices.size(); ++i) {
-                res_t dis = 0;
                 auto po = oriVecs.data() + i * dim;
-                for (int d = 0; d < dim; ++d) {
-                    if constexpr (std::is_same_v<res_t, vec_t>) {
-                        if constexpr (distanceType == DistanceType::l2) {
-                            dis += (pq[d] - po[d]) * (pq[d] - po[d]);
-                        } else if constexpr (distanceType == DistanceType::cosine) {
-                            dis -= pq[d] * po[d];
-                        } else {
-                            assert(false);
-                        }
-                    } else {
-                        if constexpr (distanceType == DistanceType::l2) {
-                            res_t t = static_cast<res_t>(pq[d]) - static_cast<res_t>(po[d]);
-                            dis += t * t;
-                        } else if constexpr (distanceType == DistanceType::cosine) {
-                            dis -= static_cast<res_t>(pq[d]) * static_cast<res_t>(po[d]);
-                        } else {
-                            assert(false);
-                        }
-                    }
-                }
+                res_t dis = QueryDistanceComputer<vec_t,res_t,distanceType>::dist(pq,po,dim);
                 if (i >= K) {
                     if (finRes.top().first > dis) {
                         finRes.pop();
@@ -148,91 +114,19 @@ public:
     }
 
 protected:
-    int n;
-    int m;
-    int dim;
-    int nCls;
-    int bytePerVec;
-    int subDim;
-    int maxGroupsSize;
-    vector<vector<int>> groups;
-    vector<float> topCentroids;
-    vector<vector<float>> pivots;
-    vector<vector<uint8_t>> groupCodes;
-
     FileVectorReader<vec_t> &reader;
-
-    void readPivots(const string &pivotsFilename) {
-        std::ifstream in(pivotsFilename, std::ios::binary);
-        auto read = [&in](auto &x) { in.read((char *) &x, sizeof(x)); };
-        read(nCls);
-        read(bytePerVec);
-        read(subDim);
-        read(dim);
-        assert(dim == subDim * bytePerVec);
-        size_t topCentroidsOffset, pivotsOffset, topCentroidsSize, pivotsSize;
-        read(topCentroidsSize);
-        read(topCentroidsOffset);
-        read(pivotsSize);
-        read(pivotsOffset);
-        assert(topCentroidsSize == sizeof(float) * nCls * dim);
-        in.seekg(topCentroidsOffset, in.beg);
-        topCentroids.resize(nCls * dim);
-        in.read(reinterpret_cast<char *>(topCentroids.data()), topCentroidsSize);
-        auto x = in.tellg();
-        in.seekg(pivotsOffset, in.beg);
-        assert(in.tellg() >= x);
-        pivots.resize(nCls, vector<float>(bytePerVec * 256 * subDim));
-        assert(pivotsSize == sizeof(float) * nCls * bytePerVec * 256 * subDim);
-        for (int c = 0; c < nCls; ++c) {
-            in.read(reinterpret_cast<char *>(pivots[c].data()), sizeof(float) * bytePerVec * 256 * subDim);
-        }
-    }
-
-    void readBaseCodes(const string &codeFilename) {
-        groups.clear();
-        groups.resize(nCls);
-        groupCodes.clear();
-        groupCodes.resize(nCls);
-        std::ifstream in(codeFilename, std::ios::binary);
-        auto read = [&in](auto &x) { in.read((char *) &x, sizeof(x)); };
-        size_t groupOffset, codesOffset;
-        read(n);
-        {
-            int _bpv;
-            read(_bpv);
-            assert(_bpv == bytePerVec);
-        }
-        in.seekg(sizeof(size_t), in.cur); // 跳过groupSize
-        read(groupOffset);
-        read(codesOffset);
-        in.seekg(groupOffset, in.beg);
-        vector<int> groupSize;
-        {
-            int _nCls;
-            read(_nCls);
-            assert(_nCls == nCls);
-        }
-        // read group size
-        for (int c = 0; c < nCls; ++c) {
-            int s;
-            read(s);
-            groupSize.push_back(s);
-        }
-        assert(std::accumulate(groupSize.begin(), groupSize.end(), 0) == n);
-        // read group id
-        for (int c = 0; c < nCls; ++c) {
-            groups[c].resize(groupSize[c]);
-            in.read(reinterpret_cast<char *>(groups[c].data()), sizeof(int) * groupSize[c]);
-        }
-        in.seekg(codesOffset, in.beg);
-        for (int c = 0; c < nCls; ++c) {
-            groupCodes[c].resize((size_t) groupSize[c] * bytePerVec * sizeof(uint8_t));
-            in.read(reinterpret_cast<char *>(groupCodes[c].data()),
-                    (size_t) groupSize[c] * bytePerVec * sizeof(uint8_t));
-        }
-        maxGroupsSize = *std::max_element(groupSize.begin(), groupSize.end());
-    }
+    using RPQPivotReader::pivots;
+    using RPQPivotReader::bytePerVec;
+    using RPQPivotReader::nCls;
+    using RPQPivotReader::dim;
+    using RPQPivotReader::subDim;
+    using RPQPivotReader::topCentroids;
+    using PostListReader::n;
+    using PostListReader::m;
+    using PostListReader::maxClsSize;
+    using PostListReader::allIndices;
+    using PostListReader::cls2IndicesOffset;
+    using PostListReader::codes;
 };
 
 #endif //BI_INDEX_IN_MEM_IVF_GRAPH_SEARCHER_CUH

@@ -13,12 +13,10 @@
 #include <mutex>
 #include <fcntl.h>
 #include "defaults.h"
-
-#ifdef READER_CUH_DEBUG
-
+#include "random_utils.h"
 #include "evaluator.h"
-
-#endif
+#include "common_utils.h"
+#include "math_utils.h"
 
 using std::string, std::vector;
 namespace reader_ns {
@@ -88,6 +86,7 @@ namespace reader_ns {
                     vector<int> cls2IndicesLen;
                     cls2IndicesLen.resize(nCls);
                     in.read((char *) cls2IndicesLen.data(), sizeof(int) * nCls);
+                    maxClsSize = *std::max_element(cls2IndicesLen.begin(), cls2IndicesLen.end());
                     cls2IndicesOffset.resize(nCls + 1);
                     std::exclusive_scan(cls2IndicesLen.begin(), cls2IndicesLen.end(), cls2IndicesOffset.begin(), 0);
                     cls2IndicesOffset.back() = n;
@@ -138,6 +137,12 @@ namespace reader_ns {
         ~PostListReader() {
             std::free(postListCentroids);
         }
+        inline int getPostListSize(int p)const{
+            return post2IndicesOffset[p+1]-post2IndicesOffset[p];
+        }
+        inline int getClsSize(int c)const {
+            return cls2IndicesOffset[c+1]-cls2IndicesOffset[c];
+        }
 
     protected:
         int n; // 总节点数
@@ -146,6 +151,7 @@ namespace reader_ns {
         int bytePerVec;
         int nPostList; // 总postlist数
         int dim;
+        int maxClsSize;
         vector<int> allIndices;
         vector<int> cls2IndicesOffset;
         vector<int> cls2postOffset;
@@ -227,9 +233,11 @@ namespace reader_ns {
                         std::stringstream ss;
                         ss << std::fixed << std::setprecision(2) << "load graph from ssd. size: "
                            << static_cast<double>(s) / (1024 * 1024) << " MB";
-                        Timer::ScopedTimer ts2(ss.str(), t2);
 #endif
                         std::lock_guard _l(readMtx);
+#ifdef READER_CUH_DEBUG
+                        Timer::ScopedTimer ts2(ss.str(), t2);
+#endif
                         lseek(fd, graphPos[c], SEEK_SET);
                         ssize_t byteRead = read(fd, graphPtrs[c], s);
                         assert(byteRead != -1);
@@ -254,19 +262,75 @@ namespace reader_ns {
             }
         }
 
+        void prepareForEstimate(int nSample) {
+            // time = a * memSize + b
+#ifdef READER_CUH_DEBUG
+            auto [a, b] = testLoadingTime(nSample, true);
+#else
+            auto [a,b]= testLoadingTime(nSample,false);
+#endif
+            estLoadTime.resize(nCls);
+            for (int c = 0; c < nCls; ++c) {
+                int64_t s = nValues[c] * sizeof(int) + (clsSize[c] + 1) * sizeof(uint32_t);
+                s /= 1024 * 1024;
+                estLoadTime[c] = (int) std::round(a * static_cast<double>(s) + b);
+            }
+#ifdef READER_CUH_DEBUG
+            std::cout << "estimate time (ms) for loading each graph: " << std::endl;
+            for (int c = 0; c < nCls; ++c) {
+                std::cout << estLoadTime[c] << " ";
+            }
+            std::cout << std::endl;
+#endif
+        }
+
+        void setTotalMemory(size_t totalMemory) {
+            checkMem = true;
+            assert(memUsed <= totalMemory);
+            memReserved = totalMemory;
+        }
+
+    private:
+        int fd;
+
     protected:
         bool checkMem;
         int nCls;
         int m;
-        int fd;
         size_t memReserved;
         size_t memUsed = 0;
         vector<int> clsSize;
         vector<size_t> graphPos; // 在文件中的偏移量
-        vector<uint32_t> nValues;
+        vector<uint32_t> nValues; // 每个graph的总边数
         vector<char *> graphPtrs;
+        vector<int> estLoadTime; // 读取每个graph的预计用时，单位ms
         std::mutex readMtx;
         vector<std::unique_ptr<std::mutex>> mtxes;
+
+        // time = a * cls_graph_memory_size+b 单位mb, ms
+        // return [a,b]
+        std::pair<double, double> testLoadingTime(int nSample, bool verbose) {
+            nSample = std::min(nSample, nCls);
+            vector<uint32_t> clsSamples(nSample);
+            RandomUtils::sampleInteger(clsSamples, nCls, nSample);
+//            std::sort(clsSamples.begin(), clsSamples.end());
+            RandomUtils::shuffle(clsSamples.data(), clsSamples.size());
+            vector<pair<double, double>> clsSizeTime;
+            for (auto c: clsSamples) {
+                int64_t s = nValues[c] * sizeof(int) + (clsSize[c] + 1) * sizeof(uint32_t);
+                s /= 1024 * 1024;
+                if (graphPtrs[c]) { releaseGraph(c); }
+                Timer t1;
+                t1.start();
+                getGraph(c);
+                t1.stop();
+                releaseGraph(c);
+                clsSizeTime.emplace_back(s, t1.elapsed_milliseconds());
+            }
+            clsSizeTime.erase(clsSizeTime.begin());
+            return std::make_pair(regression_ns::linearFitNoIntercept(clsSizeTime, verbose), 0);
+//            return regression_ns::linearFit(clsSizeTime, verbose);
+        }
     };
 }
 #endif //BI_INDEX_READER_H

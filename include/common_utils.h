@@ -15,6 +15,8 @@
 #include <queue>
 #include <type_traits>
 #include <vector>
+#include <sys/resource.h>
+#include <mutex>
 
 #define NUM_ITER(_size, _blockSize)  (((_size)+(_blockSize)-1)/(_blockSize))
 
@@ -33,7 +35,7 @@
     }while(0);
 
 // 维度topk，x为待插入元素，k为队列长度限制。如果是大顶堆，那么久维护最小的k个；如果是小顶堆，就维护最大的k个
-#define PRIORITY_QUEUE_MAINTAIN_TOP_K(__q,__x,__k) \
+#define PRIORITY_QUEUE_MAINTAIN_TOP_K(__q, __x, __k) \
     do{                                            \
         static_assert(is_priority_queue<std::remove_cvref_t<decltype(__q)>>::value, "Must be a std::priority_queue!"); \
         if(__k==0){break;}                            \
@@ -48,11 +50,20 @@
         }\
     }while(0);
 
-template <typename T>
-struct is_priority_queue : std::false_type {};
+#define CLEAR_PRIORITY_QUEUE(__q) \
+    {                             \
+        while(!(__q).empty()){    \
+            (__q).pop();                          \
+        }                              \
+    }
 
-template <typename T, typename Container, typename Compare>
-struct is_priority_queue<std::priority_queue<T, Container, Compare>> : std::true_type {};
+template<typename T>
+struct is_priority_queue : std::false_type {
+};
+
+template<typename T, typename Container, typename Compare>
+struct is_priority_queue<std::priority_queue<T, Container, Compare>> : std::true_type {
+};
 
 template<typename _Tp, typename _Sequence = std::vector<_Tp>,
         typename _Compare  = std::less<typename _Sequence::value_type> >
@@ -95,16 +106,19 @@ namespace biindex {
     void checkPathPrefix(std::string &str);
 }
 
-std::string getUniqueTmpFile(const std::string path);
+std::string getUniqueTmpFile(const std::string &path);
+
+uint32_t alignToPowerOfTwo(uint32_t x);
 
 class VisitedTable {
 public:
     VisitedTable(int n) : data(n, 0) {}
-    VisitedTable(const VisitedTable &v){
+
+    VisitedTable(const VisitedTable &v) {
         data.reserve(v.data.size());
-        data.assign(v.data.begin(),v.data.end());
-        modified=v.modified;
-        flag=v.flag;
+        data.assign(v.data.begin(), v.data.end());
+        modified = v.modified;
+        flag = v.flag;
     }
 
     inline void set(int x) {
@@ -114,6 +128,15 @@ public:
 
     inline bool isSet(int x) const {
         return data[x] == flag;
+    }
+
+    inline bool checkAndSet(int x){
+        if(data[x]==flag){
+            return true;
+        }else{
+            data[x]=flag;
+            return false;
+        }
     }
 
     inline void reset() {
@@ -127,6 +150,11 @@ public:
             modified = false;
         }
     }
+    inline void forceReset(){
+        flag = 1;
+        std::fill(data.begin(), data.end(), 0);
+        modified = false;
+    }
 
     int getN() const {
         return data.size();
@@ -136,6 +164,29 @@ protected:
     bool modified = false;
     uint8_t flag = 1;
     std::vector<uint8_t> data;
+};
+
+class PhysicalMemoryMonitor {
+public:
+    // 限制单位mb
+    PhysicalMemoryMonitor(int memConstraint) : memConstraint(memConstraint), memStart(_checkMem()) {
+    }
+
+    // 单位mb
+    int checkRemainingMem() {
+        return memConstraint - (_checkMem() - memStart);
+    }
+
+protected:
+    int memConstraint;
+    int memStart;
+
+    // 单位mb
+    size_t _checkMem() {
+        struct rusage usage;
+        getrusage(RUSAGE_SELF, &usage);
+        return usage.ru_maxrss / 1024;
+    }
 };
 
 #endif //BI_INDEX_COMMON_UTILS_H

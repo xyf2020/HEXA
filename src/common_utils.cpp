@@ -20,7 +20,7 @@ namespace biindex{
         }
     }
 }
-std::string getUniqueTmpFile(const std::string path){
+std::string getUniqueTmpFile(const std::string &path){
     namespace fs=std::filesystem;
     static int counter = 1;
     std::string filename;
@@ -32,4 +32,15 @@ std::string getUniqueTmpFile(const std::string path){
     } while (fs::exists(filepath));
 
     return filepath.string();
+}
+
+uint32_t alignToPowerOfTwo(uint32_t x){
+    if (x == 0) return 1;  // 处理0的特殊情况
+    x--;                   // 处理已经是2的幂的情况
+    x |= x >> 1;  // 填充低位1
+    x |= x >> 2;
+    x |= x >> 4;
+    x |= x >> 8;
+    x |= x >> 16;
+    return x + 1;
 }

@@ -14,6 +14,19 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CUDA_STANDARD 20)
 set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --extended-lambda")
+add_compile_options(-msse3)
+
+add_compile_options(-mbmi -mbmi2)
+
+find_package(GSL REQUIRED)
+message(STATUS "Found GSL: ${GSL_VERSION}")
+message(STATUS "GSL include directory: ${GSL_INCLUDE_DIR}")
+message(STATUS "GSL libraries: ${GSL_LIBRARIES}")
+include_directories(${GSL_INCLUDE_DIRS})
+link_libraries(
+        GSL::gsl
+        GSL::gslcblas
+)
 
 include_directories(${CUDA_INCLUDE_DIRS})
 include_directories(${CUDAToolkit_INCLUDE_DIRS})

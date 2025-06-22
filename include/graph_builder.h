@@ -27,7 +27,7 @@ template<typename vec_t, typename res_t, DistanceType disType>
 class SingleGraphBuilder {
 public:
     SingleGraphBuilder(int m, int efConstruction, const vector<int> &_indices, FileVectorReader<vec_t> &reader,
-                       const string &tmpFilename) : n(_indices.size()), dim(reader.getDim()), tmpFilename(tmpFilename) {
+                       const string &tmpFilename,int nThread=32) : n(_indices.size()), dim(reader.getDim()), tmpFilename(tmpFilename) {
         assert(m % 2 == 0);
         efConstruction = std::max(efConstruction, m);
         indices.assign(_indices.begin(), _indices.end());
@@ -35,7 +35,7 @@ public:
         {// read vecs
             constexpr int blockSize = 100;
             int nb = NUM_ITER(n, blockSize);
-#pragma omp parallel num_threads(16) proc_bind(master)
+#pragma omp parallel num_threads(nThread) proc_bind(master)
             {
                 auto ctx = reader.registerThread();
                 for (int i = omp_get_thread_num(); i < nb; i += omp_get_num_threads()) {
@@ -66,7 +66,7 @@ public:
             auto f = [&](auto space) {
                 {
                     hnswlib::HierarchicalNSW<vec_t> alg(&space, n, m / 2, efConstruction);
-#pragma omp parallel for num_threads(16) schedule(dynamic) proc_bind(master)
+#pragma omp parallel for num_threads(nThread) schedule(dynamic) proc_bind(master)
                     for (int i = 0; i < n; ++i) {
                         alg.addPoint(vecs.data() + (size_t) i * dim, i);
                     }
@@ -153,7 +153,7 @@ public:
                       << numa_node_of_cpu(sched_getcpu()) << " points: " << groups[c].size() << std::endl;
             std::cout.flush();
             string tf = omp_get_thread_num() == 0 ? tmpFilename1 : tmpFilename2;
-            SingleGraphBuilder<vec_t, res_t, disType> builder(m, efConstruction, groups[c], reader, tf);
+            SingleGraphBuilder<vec_t, res_t, disType> builder(m, efConstruction, groups[c], reader, tf,16);
             auto &adj = builder.getAdj();
             assert(adj.size() == groups[c].size() * m);
             // 转csr

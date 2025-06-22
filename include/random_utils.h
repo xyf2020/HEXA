@@ -117,7 +117,6 @@ public:
             assert(false);
         }
     }
-
 };
 
 #endif //BI_INDEX_RANDOM_UTILS_H

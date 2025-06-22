@@ -102,18 +102,19 @@ protected:
     }
 
     static void
-    beamSearchWithPQ_CSR(int efSearch, int K, int bytePerVec, vector<Unit> *entries, const vector<int> &indices,
-                         const uint32_t *csrOffset, const int *csrValues, const vector<uint8_t> &codes,
-                         const vector<float> &distBook, std::priority_queue<Unit> &res, VisitedTable &visitedTable) {
+    beamSearchWithPQ_CSR(int n, int efSearch, int K, int bytePerVec, vector<Unit> *entries, const int *indices,
+                         const uint32_t *csrOffset, const int *csrValues, const uint8_t *codes,
+                         const float *distBook, std::priority_queue<Unit> &res, VisitedTable &visitedTable) {
         auto pqDistFunc = [&codes, &distBook, &bytePerVec](int idx) -> float {
-            const uint8_t *pc = codes.data() + (size_t) idx * bytePerVec;
+            const uint8_t *pc = codes + (size_t) idx * bytePerVec;
             float ans = 0;
             for (int b = 0; b < bytePerVec; ++b) {
                 ans += distBook[b * 256 + pc[b]];
             }
             return ans;
         };
-        int n = indices.size();
+        int bytePerVec_1_2 = bytePerVec / 2;
+        int bytePerVec_3_4 = bytePerVec * 3 / 4;
         assert(efSearch < n);
         assert(efSearch >= K);
         assert(visitedTable.getN() >= n);
@@ -155,16 +156,27 @@ protected:
             int n_nb = csrOffset[u.second + 1] - csrOffset[u.second];
             for (int i = 0; i < n_nb; ++i) {
                 int v = nb[i];
-                if (!visitedTable.isSet(v)) {
-                    visitedTable.set(v);
-                    auto dist = pqDistFunc(v);
-                    if (dist < candidates.top().first) {
-                        candidates.emplace(dist, v);
-                        if (candidates.size() > efSearch) {
-                            candidates.pop();
-                        }
-                        work.emplace(dist, v);
+                const uint8_t *pc = codes + (size_t) v * bytePerVec;
+                __builtin_prefetch(pc, 0, 0);
+                if (!visitedTable.checkAndSet(v)) {
+                    float limit = candidates.top().first;
+                    float dist = 0;
+                    int b = 0;
+                    for (; b < bytePerVec_1_2; ++b) {
+                        dist += distBook[b * 256 + pc[b]];
                     }
+                    if (dist >= limit) { continue; }
+                    for (; b < bytePerVec_3_4; ++b) {
+                        dist += distBook[b * 256 + pc[b]];
+                    }
+                    if (dist >= limit) { continue; }
+                    for (; b < bytePerVec; ++b) {
+                        dist += distBook[b * 256 + pc[b]];
+                    }
+                    if (dist >= limit) { continue; }
+                    candidates.pop();
+                    candidates.emplace(dist, v);
+                    work.emplace(dist, v);
                 }
             }
         }
@@ -231,14 +243,16 @@ protected:
             for (int i = 0; i < m; ++i) {
                 int v = nb[i];
                 if (v < 0) { break; }
+                auto pv = vecs + (size_t) v * dim;
+                __builtin_prefetch(pv, 0, 0);
                 if (!visitedTable.isSet(v)) {
                     visitedTable.set(v);
-                    auto dist = distFunc(query, vecs + (size_t) v * dim, dim);
+                    auto dist = distFunc(query, pv, dim);
                     if (dist < candidates.top().first) {
+//                        if (candidates.size() > efSearch) {
+                        candidates.pop();
+//                        }
                         candidates.emplace(dist, v);
-                        if (candidates.size() > efSearch) {
-                            candidates.pop();
-                        }
                         work.emplace(dist, v);
                     }
                 }

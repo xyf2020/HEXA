@@ -30,6 +30,7 @@ public:
         assert(RPQPivotReader::nCls == PostListReader::nCls);
         assert(n == reader.getN());
         assert(dim == reader.getDim());
+        std::cout<<"nPostlist: "<<nPostList<<std::endl;
     }
 
     void

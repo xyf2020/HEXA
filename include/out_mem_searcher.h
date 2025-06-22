@@ -1,0 +1,407 @@
+//
+// Created by xuyifei on 25-6-15.
+//
+
+#ifndef BI_INDEX_OUT_MEM_SEARCHER_H
+#define BI_INDEX_OUT_MEM_SEARCHER_H
+
+#include <queue>
+#include <omp.h>
+#include <string>
+#include <map>
+#include <atomic>
+#include "evaluator.h"
+#include "file_vector_reader.h"
+#include "distance_utils.h"
+#include "graph_searcher.h"
+#include "reader.h"
+
+using std::string, std::vector, reader_ns::ClsGraphReader, reader_ns::RPQPivotReader, reader_ns::PostListReader, std::priority_queue, distance_utils::QueryDistanceComputer;
+
+template<typename vec_t, typename res_t, DistanceType distType>
+class OutMemSearcher
+        : protected PhysicalMemoryMonitor,
+          public GraphSearcher,
+          protected ClsGraphReader,
+          protected RPQPivotReader,
+          protected PostListReader,
+          protected QueryDistanceComputer<vec_t, res_t, distType> {
+    using Unit = pair<float, int>;
+public:
+    OutMemSearcher(int gb, int queryBatchSize, const string &pivotFilename, const string &codesFilename,
+                   const string &graphFilename, FileVectorReader<vec_t> &reader) : PhysicalMemoryMonitor(gb * 1024),
+                                                                                   reader(reader),
+                                                                                   ClsGraphReader(graphFilename),
+                                                                                   qbs(queryBatchSize),
+                                                                                   RPQPivotReader(pivotFilename),
+                                                                                   PostListReader(codesFilename),
+                                                                                   memConstraint(gb * 1024) {
+        if constexpr (!std::is_same_v<vec_t, float>) {
+            fQueries = (float *) std::aligned_alloc(std::min(SSD_BLOCK_SIZE, (dim & (-dim))),
+                                                    sizeof(float) * dim * qbs);
+        }
+        int r = PhysicalMemoryMonitor::checkRemainingMem();
+        std::cout << "remaining mem after loading data: " << r << "mb" << std::endl;
+        ClsGraphReader::prepareForEstimate(std::min(nCls, 30));
+#ifdef OUT_MEM_SEARCH_H_DEBUG
+        std::cout << "graph load time: " << std::endl;
+        for (int c = 0; c < nCls; ++c) {
+            size_t s = nValues[c] * sizeof(int) + (clsSize[c] + 1) * sizeof(uint32_t);
+            std::cout << "graph " << c << ", graphSize: " << s / 1024 / 1024 << "MB, time: "
+                      << ClsGraphReader::estLoadTime[c] << "ms" << std::endl;
+        }
+#endif
+        r = PhysicalMemoryMonitor::checkRemainingMem();
+        std::cout << "remaining mem after estimating graph loading speed: " << r << "mb" << std::endl;
+        visitedTables.resize(omp_get_max_threads(), std::max(maxClsSize, nPostList) + 1);
+        largeHeaps1.resize(omp_get_max_threads());
+        hitPosts.resize(omp_get_max_threads());
+        counters.resize(omp_get_max_threads(), vector<int>(nCls));
+        clsWeights.reserve(nCls);
+        clsQuery.reserve(nCls);
+        for (int c = 0; c < nCls; ++c) {
+            clsWeights.emplace_back(std::make_unique<std::atomic<int64_t>>(0));
+            clsQuery.emplace_back(vector<int>(), std::make_unique<std::mutex>());
+        }
+        // 测速
+        getGraphSearchVelocity(16, qbs / 2);
+        getPQScanVelocity(qbs / 2);
+        r = PhysicalMemoryMonitor::checkRemainingMem();
+        std::cout << "remaining mem after create visited tables: " << r << "mb" << std::endl;
+    }
+
+    ~OutMemSearcher() {
+        if constexpr (!std::is_same_v<vec_t, float>) {
+            std::free(fQueries);
+        }
+    }
+
+    void search(int nq, const vec_t *queries, int K, int lookVec, int lookPst, int pstEfSearch, int vecEfSearch,
+                vector<priority_queue<pair<res_t, int>>> &result) {
+#ifdef OUT_MEM_SEARCH_H_DEBUG
+        for (auto &a: result) {
+            assert(a.empty());
+        }
+        assert(nq <= qbs);
+        assert(K <= n);
+        assert(lookVec >= K);
+#endif
+        std::for_each(clsWeights.begin(), clsWeights.end(), [](auto &a) { a->store(0); });
+        std::for_each(clsQuery.begin(), clsQuery.end(), [](auto &x) {
+            x.first.clear();
+        });
+        //  第一步，搜索postList
+#pragma omp parallel for schedule(dynamic, 1)
+        for (int iq = 0; iq < nq; ++iq) {
+            int tid = omp_get_thread_num();
+            auto q = queries + dim * iq;
+            const float *fq;
+            if constexpr (!std::is_same_v<vec_t, float>) {
+                biindex::typeTransfer<float, vec_t>(fQueries + dim * iq, q, dim);
+                fq = fQueries + dim * iq;
+            } else {
+                fq = q;
+            }
+            auto &visitedTable = visitedTables[tid];
+            visitedTable.reset();
+            auto &pstCentRes = largeHeaps1[tid];
+            std::function<float(const float *, const float *,
+                                int)> distFunc = QueryDistanceComputer<float, float, DistanceType::l2>::l2;
+            beamSearch<float, float, std::function<float(const float *, const float *, int)>>(pstEfSearch, lookPst,
+                                                                                              PostListReader::m,
+                                                                                              nPostList, dim,
+                                                                                              nullptr,
+                                                                                              PostListReader::postGraphAdj,
+                                                                                              pstCentRes,
+                                                                                              visitedTable,
+                                                                                              fq,
+                                                                                              postListCentroids,
+                                                                                              distFunc);
+            assert(pstCentRes.size() == lookPst);
+            auto &counter = counters[tid]; // 每个cls中需要查看的postlist数目。也就是在当前query下每个cls的权重
+            auto &hitPost = hitPosts[tid]; // 一共需要遍历的postlist数目
+            hitPost.clear();
+            hitPost.reserve(pstCentRes.size());
+            std::fill(counter.begin(), counter.end(), 0);
+            PRIORITY_QUEUE_TRAVERSE_AND_DELETE(pstCentRes, e, {
+                auto &i = e.second; // post list 编号
+                hitPost.emplace_back(i);
+                counter[post2cls[e.second]] += getPostListSize(i); // 这里表示的是，cls包含的postlist中，所有需要被查看的post list的大小之和
+            });
+            for (int c = 0; c < nCls; ++c) {
+                if (counter[c]) {
+                    clsWeights[c]->fetch_add(counter[c]);
+                    auto &t = clsQuery[c];
+                    std::lock_guard<std::mutex> lock(*t.second);
+                    t.first.emplace_back(iq);
+                }
+            }
+        }
+        // 现在得到了每个cls的权重
+#ifdef OUT_MEM_SEARCH_H_DEBUG
+        std::cout << "cls weights: ";
+        std::for_each(clsWeights.begin(), clsWeights.end(), [](auto &x) {
+            std::cout << x->load() << " ";
+        });
+        std::cout << std::endl;
+#endif
+    }
+
+protected:
+    size_t memConstraint; // mb
+    int qbs;
+    FileVectorReader<vec_t> &reader;
+    using ClsGraphReader::nCls;
+    using RPQPivotReader::bytePerVec;
+    using RPQPivotReader::subDim;
+    using RPQPivotReader::dim;
+    using RPQPivotReader::topCentroids;
+    using RPQPivotReader::pivots;
+    using PostListReader::n;
+    using PostListReader::m;
+    using PostListReader::nPostList;
+    using PostListReader::maxClsSize;
+    using PostListReader::allIndices;
+    using PostListReader::postListCentroids;
+    using PostListReader::post2cls;
+
+    vector<VisitedTable> visitedTables;
+    vector<priority_queue<Unit >> largeHeaps1;// 每个线程
+    vector<vector<int>> counters; // 每个线程
+    vector<vector<int>> hitPosts;// 每个线程
+    vector<std::unique_ptr<std::atomic<int64_t>>> clsWeights;
+    vector<pair<vector<int>, std::unique_ptr<std::mutex>>> clsQuery; // 每个cls包含哪些query
+
+    float *fQueries = nullptr;
+
+    struct {
+        // 给定nVec的向量，使用pq进行scan，返回预计的时间，单位ms
+        inline float getPQScanMS(size_t nVec) const {
+            return nVec / pqScanVecPerMS;
+        }
+
+        // 使用beamSearch+PQ在图中搜索，在nThread并发的情况下，预计针对边数目为clsSize的图的搜索请求需要多长时间完成，单位ms
+        inline float getBSPerMSPerThread(int nThread, int clsSize) const {
+
+        }
+
+        float pqScanVecPerMS; // 每秒可以scan多少个pq，包括向priorityQueue中插入的时间
+
+    } speed;
+
+    void getGraphSearchVelocity(int nGraph, int nQuery) {
+        assert(nGraph >= 1 && nQuery >= 1);
+        nGraph = std::min(nCls, nGraph);
+        vector<uint32_t> graphs(nGraph);
+        RandomUtils::sampleInteger(graphs, nCls, nGraph);
+        RandomUtils::shuffle(graphs.data(), nGraph);
+        vector<vector<float>> books(nGraph); // 每个的尺寸都是 (nQuery, bytePerVec, 256)
+        vector<vector<uint32_t>> gts(nGraph);
+        vector<vector<float>> searchPerThreadPerTime(nGraph);
+#pragma omp parallel for num_threads(std::min(nGraph, omp_get_max_threads()))
+        for (int g = 0; g < nGraph; ++g) {
+            int c = graphs[g];
+            auto ctx = reader.registerThread();
+            auto &book = books[g];
+            vector<uint32_t> &iqs = gts[g];
+            book.resize((size_t) nQuery * bytePerVec * 256);
+            for (int i = 0; i < nQuery; ++i) {
+                int iq = RandomUtils::nextInt(PostListReader::cls2IndicesOffset[c],
+                                              PostListReader::cls2IndicesOffset[c + 1] - 1);
+                iq = allIndices[iq];
+                iqs.emplace_back(iq);
+            }
+            vector<vec_t> ori(dim * nQuery);
+            reader.readVectors(ctx, iqs, ori.data());
+            reader.deregisterThread();
+            vector<float> fqs(dim * nQuery);
+            biindex::typeTransfer<float, vec_t>(fqs.data(), ori.data(), dim * nQuery);
+            for (int i = 0; i < nQuery; ++i) {
+                QueryDistanceComputer<vec_t, res_t, distType>::makeDistBook(bytePerVec, subDim, fqs.data() + i * dim,
+                                                                            pivots[c], book.data() +
+                                                                                       (size_t) i * bytePerVec * 256);
+            }
+        }
+        for (int nt = 1; nt <= omp_get_max_threads() && nt <= nQuery; nt += std::min(nt, 8)) {
+            for (int g = 0; g < nGraph; ++g) {
+                const auto &gt = gts[g]; // 大小就是nQuery，我们只考虑recall@1
+                int c = graphs[g];
+                auto &book = books[g];
+                auto gp = ClsGraphReader::getGraph(c);
+                auto &nbOf = gp.first;
+                auto &nbVa = gp.second;
+                std::atomic<int> hitCount;
+                hitCount.store(0);
+                Timer timer;
+                timer.start();
+#pragma omp parallel for num_threads(nt) schedule(dynamic, 1)
+                for (int q = 0; q < nQuery; ++q) {
+                    int tid = omp_get_thread_num();
+                    CLEAR_PRIORITY_QUEUE(largeHeaps1[tid]);
+                    visitedTables[tid].reset();
+                    beamSearchWithPQ_CSR(getClsSize(c), 200, 100, bytePerVec, nullptr,
+                                         allIndices.data() + cls2IndicesOffset[c], nbOf, nbVa,
+                                         codes.data() + (size_t) bytePerVec * cls2IndicesOffset[c],
+                                         book.data() + (size_t) q * bytePerVec * 256,
+                                         largeHeaps1[tid], visitedTables[tid]);
+                    bool hit = false;
+                    PRIORITY_QUEUE_TRAVERSE_AND_DELETE(largeHeaps1[tid], e, {
+                        if (e.second == gt[q]) {
+                            hit = true;
+                            break;
+                        }
+                    })
+                    assert(largeHeaps1[tid].empty());
+                    if (hit) {
+                        hitCount.fetch_add(1);
+                    }
+                }
+                timer.stop();
+                ClsGraphReader::releaseGraph(c);
+#ifdef OUT_MEM_SEARCH_H_DEBUG
+                std::cout << "graph: " << c << ", recall@1: " << (float) hitCount.load() / nQuery << ", nThreads: "
+                          << nt
+                          << ", time: " << timer.elapsed_milliseconds() << "ms, #graphEdge: "
+                          << std::round(((double) (nValues[c] / 1024)) / 1024) << "M" << ", search/time(ms)/thread: "
+                          << (double) nQuery / timer.elapsed_microseconds() * 1000 / nt << ", search/time(ms): "
+                          << (double) nQuery / timer.elapsed_microseconds() * 1000 << std::endl;
+#endif
+                searchPerThreadPerTime[g].emplace_back((float) nQuery / timer.elapsed_microseconds() * 1000 / nt);
+            }
+        }
+        for (auto &x: largeHeaps1) {
+            while (!x.empty()) { x.pop(); }
+        }
+        for (auto &x: visitedTables) {
+            x.forceReset();
+        }
+        /*
+         * 下面开始拟合曲线，t=alog(s+b). 其中a，b是系数，s是graph的边的数目，单位是k。也就是需要除以1024. t是计算用时，单位ms
+         * */
+#ifdef OUT_MEM_SEARCH_H_DEBUG
+        std::cout
+                << "---------------------------------graph search time summary: -------------------------------------------"
+                << std::endl;
+#endif
+        for (int nt = 1, i = 0; nt <= omp_get_max_threads() && nt <= nQuery; nt += std::min(nt, 8), ++i) {
+            vector<double> graphSize;
+            vector<double> searchPTPT;
+            for (int g = 0; g < nGraph; ++g) {
+                int c = graphs[g];
+                graphSize.emplace_back((double) nValues[c] / 1024); // 单位k
+                searchPTPT.emplace_back(searchPerThreadPerTime[g][i]);
+            }
+#ifdef OUT_MEM_SEARCH_H_DEBUG
+            double spearman = correlation_ns::spearmanCorrelation(graphSize.data(), searchPTPT.data(), nGraph);
+            std::cout << "nThread: " << nt << ", spearman of graphSize  and search time: " << spearman << std::endl;
+            auto [a, b] = regression_ns::linearFit(graphSize, searchPTPT);
+            std::cout <<"linear fit: t=ax+b, a: " << a << ", b: " << b << std::endl;
+#endif
+        }
+#ifdef OUT_MEM_SEARCH_H_DEBUG
+        std::cout << "-----------------------------------------end---------------------------------------------------"
+                  << std::endl;
+#endif
+    }
+
+    // 对pq scan测速，nSample是要看多少个postlist
+    void getPQScanVelocity(int nSample) {
+        nSample = std::min(nSample, nPostList);
+        vector<uint32_t> pids;
+        RandomUtils::sampleInteger(pids, nPostList, nSample);
+        std::sort(pids.begin(), pids.end());
+        // warm up
+        for (int nt = 1; nt <= omp_get_max_threads() && nt <= nSample; nt += std::min(nt, 8)) {
+            std::mutex mtx;
+            vector<pair<int, int64_t>> timeRes; // (postlistSize,time / ms)
+#pragma omp parallel for
+            for (int i = 0; i < nSample; ++i) {
+                int tid = omp_get_thread_num();
+                int iq = pids[i];
+                const auto fq = postListCentroids + (size_t) iq * dim;
+                vector<float> book(bytePerVec * 256);
+                QueryDistanceComputer<vec_t, res_t, distType>::makeDistBook(bytePerVec, subDim, fq,
+                                                                            pivots[post2cls[iq]],
+                                                                            book.data());
+                auto &res = largeHeaps1[tid];
+                CLEAR_PRIORITY_QUEUE(res);
+                Timer timer;
+                timer.start();
+                for (auto j = post2IndicesOffset[iq]; j < post2IndicesOffset[iq + 1]; ++j) {
+                    auto code = codes.data() + (size_t) j * bytePerVec;
+                    float sum = 0;
+                    for (int b = 0; b < bytePerVec; ++b) {
+                        sum += book[b * 256 + code[b]];
+                    }
+                    auto t = std::make_pair(sum, allIndices[j]);
+                    PRIORITY_QUEUE_MAINTAIN_TOP_K(res, t, 200);
+                }
+                timer.stop();
+                {
+                    std::lock_guard lock(mtx);
+                    timeRes.emplace_back(getPostListSize(iq), timer.elapsed_microseconds());
+                }
+            }
+        }
+        vector<double> ans;
+        // 用postlist centroid作为query去scan
+        for (int nt = 1; nt <= omp_get_max_threads() && nt <= nSample; nt += std::min(nt, 8)) {
+            std::mutex mtx;
+            vector<pair<int, int64_t>> timeRes; // (postlistSize,time / ms)
+#pragma omp parallel for
+            for (int i = 0; i < nSample; ++i) {
+                int tid = omp_get_thread_num();
+                int iq = pids[i];
+                const auto fq = postListCentroids + (size_t) iq * dim;
+                vector<float> book(bytePerVec * 256);
+                QueryDistanceComputer<vec_t, res_t, distType>::makeDistBook(bytePerVec, subDim, fq,
+                                                                            pivots[post2cls[iq]],
+                                                                            book.data());
+                auto &res = largeHeaps1[tid];
+                CLEAR_PRIORITY_QUEUE(res);
+                Timer timer;
+                timer.start();
+                for (auto j = post2IndicesOffset[iq]; j < post2IndicesOffset[iq + 1]; ++j) {
+                    auto code = codes.data() + (size_t) j * bytePerVec;
+                    float sum = 0;
+                    for (int b = 0; b < bytePerVec; ++b) {
+                        sum += book[b * 256 + code[b]];
+                    }
+                    auto t = std::make_pair(sum, allIndices[j]);
+                    PRIORITY_QUEUE_MAINTAIN_TOP_K(res, t, 200);
+                }
+                timer.stop();
+                {
+                    std::lock_guard lock(mtx);
+                    timeRes.emplace_back(getPostListSize(iq), timer.elapsed_microseconds());
+                }
+            }
+#ifdef OUT_MEM_SEARCH_H_DEBUG
+            std::cout << "thread: " << nt << std::endl;
+            std::cout << "postlistSize: ";
+            std::for_each(timeRes.begin(), timeRes.end(), [](const auto &x) {
+                std::cout << x.first << " ";
+            });
+            std::cout << std::endl;
+            std::cout << "time (miu sec): ";
+            std::for_each(timeRes.begin(), timeRes.end(), [](const auto &x) {
+                std::cout << x.second << " ";
+            });
+            double totalTime = 0, totalSize = 0;
+            std::for_each(timeRes.begin(), timeRes.end(), [&](const auto &x) {
+                totalTime += x.second;
+                totalSize += x.first;
+            });
+            std::cout << std::endl;
+            std::cout << "average code/time(ms)" << (double) totalSize / totalTime * 1000 << std::endl << std::endl;
+            ans.emplace_back((double) totalSize / totalTime * 1000);
+#endif
+        }
+        for (auto &x: largeHeaps1) {
+            CLEAR_PRIORITY_QUEUE(x);
+        }
+        speed.pqScanVecPerMS = (float) std::accumulate(ans.begin(), ans.end(), 0.0) / ans.size();
+    }
+};
+
+#endif //BI_INDEX_OUT_MEM_SEARCHER_H

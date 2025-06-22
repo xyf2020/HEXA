@@ -18,6 +18,7 @@
 #undef BI_INDEX_BUILD_POSTLIST_CUH_DEBUG
 #include "postlist_searcher.h"
 #include "reader.h"
+#include "elias_fano_compressor.h"
 int main(){
     std::cout<<"hello world"<<std::endl;
     return 0;
