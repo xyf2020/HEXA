@@ -110,11 +110,11 @@ int main() {
         Timer::ScopedTimer t2("time of decode",t1);
         vector<int> tmp;
         for (int i = 0; i < n; ++i) {
-            decoder.getNeighbors(i, tmp);
-//            assert(tmp.size() == offset[i + 1] - offset[i]);
-//            for (int j = 0; j < tmp.size(); ++j) {
-//                assert(tmp[j] == value[offset[i] + j]);
-//            }
+            decoder.getNeighbor(i, tmp);
+            assert(tmp.size() == offset[i + 1] - offset[i]);
+            for (int j = 0; j < tmp.size(); ++j) {
+                assert(tmp[j] == value[offset[i] + j]);
+            }
         }
     }
     std::cout << "check pass" << std::endl;

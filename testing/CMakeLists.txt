@@ -100,7 +100,8 @@ add_test(NAME test_sift1m_in_mem_ivf_graph_searcher COMMAND test_in_mem_ivf_grap
         --lookCls 2
         --topk 100
         --lookVec 200
-        --efSearch 200)
+        --efSearch 200
+)
 
 add_test(NAME test_sift10m_in_mem_ivf_graph_searcher COMMAND test_in_mem_ivf_graph_searcher
         --base /home/xuyifei/ann_data/sift10m/sift10m_base.fbin
@@ -226,7 +227,31 @@ add_test(NAME test_graph_builder_sift100m COMMAND test_graph_builder
 
 add_executable(verify_delta_encoding verify_delta_encoding.cpp ${SOURCE_FILES})
 add_test(NAME verify_delta_encoding COMMAND verify_delta_encoding)
-set_tests_properties(verify_delta_encoding PROPERTIES CONFIGURATIONS Release)
+#set_tests_properties(verify_delta_encoding PROPERTIES CONFIGURATIONS Release)
 
 add_executable(test_math test_math.cpp ${SOURCE_FILES})
 add_test(NAME test_math COMMAND test_math)
+
+add_executable(test_compress_graph test_compress_graph.cpp ${SOURCE_FILES})
+#target_compile_options(test_compress_graph PRIVATE
+#        -fsanitize=address
+#        -g
+#        -fno-omit-frame-pointer
+#)
+#target_link_options(test_compress_graph PRIVATE
+#        -fsanitize=address
+#)
+add_test(NAME test_compress_graph_sift1m COMMAND test_compress_graph
+        --base /home/xuyifei/ann_data/sift1m/base.fbin
+        --base_vector_type float
+        --index_prefix /home/xuyifei/projects/bi_index/test_data/rpq_sift1m
+        --disType l2 --query /home/xuyifei/ann_data/sift1m/sift1m_query.fbin
+        --groundtruth /home/xuyifei/ann_data/sift1m/sift1m_groundtruth.ibin
+        --lookCls 2
+        --topk 100
+        --lookVec 200
+        --efSearch 200
+)
+#set_tests_properties(test_compress_graph_sift1m PROPERTIES
+#        ENVIRONMENT "ASAN_OPTIONS=verify_asan_link_order=1:detect_stack_use_after_return=1:check_initialization_order=1"
+#)

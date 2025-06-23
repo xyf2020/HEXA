@@ -11,6 +11,7 @@
 #include <queue>
 #include <stack>
 #include <unordered_map>
+#include "graph_searcher.h"
 #include "common_utils.h"
 
 using std::vector;
@@ -21,8 +22,12 @@ struct HuffmanNode {
     uint16_t value: 15; // 如果是叶子节点，那么value存储的是源码；如果是非叶子节点，存储的是右孩子（one）在数组中相对自己位置的偏移量除以2！！！
     // 这里除以2是因为在霍夫曼树中，如果以深度优先的顺序存储树节点，左孩子子树的大小一定为奇数，所以右孩子相对自身的偏移量为偶数。为了节约空间，就存储偏移量的一半
 };
+struct DirectMapHuffmanNode {
+    HuffmanNode node;
+    uint16_t pos; // 数组中的绝对位置
+};
 static_assert(sizeof(HuffmanNode) == sizeof(uint16_t));
-
+static_assert(sizeof(DirectMapHuffmanNode) == sizeof(uint32_t));
 
 class BitWriter {
 public:
@@ -63,34 +68,64 @@ protected:
 class BitReader {
 public:
     BitReader(const uint8_t *data) : data(data) {
-
+        reset();
     }
 
-    void reset() {
-        pos = 0;
+    inline void reset() {
+        int t = reinterpret_cast<uintptr_t >(data) % 8;
+        if (t) {
+            t = 8 - t;
+            buffer = 0;
+            memcpy(&buffer, data, t);
+            bufferBit = t * 8;
+            p = reinterpret_cast<const uint64_t *>(data + t);
+        } else {
+            p = reinterpret_cast<const uint64_t *>(data);
+            buffer = *(p++);
+            bufferBit = 64;
+        }
     }
 
     inline uint8_t nextBit() {
-        uint8_t res = (data[pos / 8] >> (pos % 8)) & 1;
-        ++pos;
-        return res;
+        uint8_t ans = buffer & 1;
+        if ((--bufferBit)) {
+            buffer >>= 1;
+        } else {
+            buffer = *(p++);
+            bufferBit = 64;
+        }
+        return ans;
     }
 
     inline uint32_t nextBits(uint8_t nBits) {
         assert(nBits);
         assert(nBits <= 16);
-        uint32_t t = pos / 8;
-        uint32_t res = (data[t + 1] << 8) | data[t];
-        if (pos%8 + nBits > 16) {
-            res |= (data[t + 2] << 16);
+        if (bufferBit >= nBits) {
+            uint32_t ans = __builtin_ia32_bextr_u32(static_cast<uint32_t>(buffer), nBits << 8);
+            bufferBit -= nBits;
+            if (bufferBit) {
+                buffer >>= nBits;
+            } else {
+                buffer = *(p++);
+                bufferBit = 64;
+            }
+            return ans;
+        } else {
+            uint32_t ans = static_cast<uint32_t>(buffer);
+            buffer = *(p++);
+            nBits -= bufferBit;
+//            ans |= ((buffer & ((1 << nBits) - 1)) << bufferBit);
+            ans |= (__builtin_ia32_bextr_u32(static_cast<uint32_t>(buffer), nBits << 8) << bufferBit);
+            buffer >>= nBits;
+            bufferBit = 64 - nBits;
+            return ans;
         }
-        res = __builtin_ia32_bextr_u32(res,(pos%8)<<8 | nBits);
-        pos += nBits;
-        return res;
     }
 
 protected:
-    uint32_t pos = 0;
+    uint64_t buffer; // 沿着低地址侧存储
+    uint8_t bufferBit; // buffer内的有效bit数目
+    const uint64_t *p; // buffer之外的下一个int
     const uint8_t *data;
 };
 
@@ -107,22 +142,10 @@ public:
                                                                                 compressedData(n) {
         assert(n <= (1 << 24));
         assert((alignedN >> 8) <= (1 << 16));
-        vector<uint32_t> freq(alignedN >> 8, 0); // 统计高位残差的频率
-        // todo 改成omp，但是要注意对freq的原子操作
-        for (int i = 0; i < n; ++i) {
-            auto *nb = csrValues + csrOffsets[i];
-            int nNb = csrOffsets[i + 1] - csrOffsets[i];
-            int headNb = nb[0];
-            auto &cps = compressedData[i];
-            cps.resize(4 + nNb - 1);
-            memcpy(cps.data(), &headNb, 3); // 低3byte是第一个邻居的id
-            cps[3] = nNb - 1; // 第4 byte是邻居数目-1
-            for (int j = 1; j < nNb; ++j) {
-                cps[3 + j] = static_cast<uint8_t>(nb[j] & ((1 << 8) - 1)); // 接下来装载除了第一个邻居以外其他邻居的id的低8bit
-                auto highRsd = static_cast<uint16_t>(nb[j] >> 8) - static_cast<uint16_t>(nb[j - 1] >> 8);
-                freq[highRsd]++;
-            }
-        }
+        std::cout << "start to count freq" << std::endl;
+        vector<uint32_t> freq((alignedN >> 8), 0); // 统计高位残差的频率
+        getFreq(n, csrOffsets, csrValues, freq);
+        std::cout << "count freq done!" << std::endl;
         // 开始构建huffman tree
         std::priority_queue<BuildHuffmanNode *, std::vector<BuildHuffmanNode *>, BHNComp> pq;
         for (uint16_t i = 0; i < freq.size(); ++i) {
@@ -138,6 +161,7 @@ public:
             pq.push(new BuildHuffmanNode(px, py));
         }
         auto root = pq.top();
+        std::cout << "build huffman tree done" << std::endl;
         {
             // 检查构建好的树，确保最大深度不超过64
             int maxDepth = BuildHuffmanNode::getMaxDepth(root);
@@ -235,20 +259,27 @@ public:
                     ++ptr;
                 }
             }
-            directMap[i] = ptr;
+            directMap[i].pos = ptr;
+            directMap[i].node = huffmanTree[ptr];
         }
         // 把vector整理成连续格式
         efOffsets.resize(n + 1);
+        efValues.reserve(totalSize + 5);
         efValues.resize(totalSize);
         efOffsets[0] = 0;
         for (int i = 0; i < n; ++i) {
             efOffsets[i + 1] = efOffsets[i] + compressedData[i].size();
             memcpy(efValues.data() + efOffsets[i], compressedData[i].data(), compressedData[i].size());
         }
+        efValues.emplace_back(0);
+        efValues.emplace_back(0);
+        efValues.emplace_back(0);
+        efValues.emplace_back(0);
         assert(efOffsets[n] == totalSize);
         // 释放树
         BuildHuffmanNode::deleteAll(root);
         root = nullptr;
+        std::cout << "encode done" << std::endl;
     }
 
     [[nodiscard]] const vector<HuffmanNode> &getHuffmanTree() const {
@@ -259,7 +290,7 @@ public:
         return {efOffsets.data(), efValues.data()};
     }
 
-    [[nodiscard]] const vector<uint16_t> &getDirectMap() const {
+    [[nodiscard]] const vector<DirectMapHuffmanNode> &getDirectMap() const {
         return directMap;
     }
 
@@ -275,7 +306,7 @@ protected:
     vector<HuffmanNode> huffmanTree;
     vector<uint32_t> efOffsets;
     vector<uint8_t> efValues;
-    vector<uint16_t> directMap;
+    vector<DirectMapHuffmanNode> directMap;
 
     struct BuildHuffmanNode {
         uint16_t value;
@@ -350,20 +381,84 @@ private:
             result[p->value] = std::make_pair(code, nBit);
         }
     }
+
+    void getFreq(int n, const uint32_t *csrOffsets, const int *csrValues, vector<uint32_t> &freq) {
+        // todo 改成omp，但是要注意对freq的原子操作
+        for (int i = 0; i < n; ++i) {
+            auto *nb = csrValues + csrOffsets[i];
+            int nNb = csrOffsets[i + 1] - csrOffsets[i];
+            int headNb = nb[0];
+            auto &cps = compressedData[i];
+            cps.resize(4 + nNb - 1);
+            memcpy(cps.data(), &headNb, 3); // 低3byte是第一个邻居的id
+            cps[3] = nNb - 1; // 第4 byte是邻居数目-1
+            for (int j = 1; j < nNb; ++j) {
+                cps[3 + j] = static_cast<uint8_t>(nb[j] & ((1 << 8) - 1)); // 接下来装载除了第一个邻居以外其他邻居的id的低8bit
+                auto highRsd = static_cast<uint16_t>(nb[j] >> 8) - static_cast<uint16_t>(nb[j - 1] >> 8);
+                freq[highRsd]++;
+            }
+        }
+    }
 };
 
-class EliasFanoDecoder {
+class EliasFanoDecoder : public NeighborGetter {
 public:
     EliasFanoDecoder(int n, uint8_t minCodeLen, const vector<HuffmanNode> &huffmanTree, const uint32_t *efOffsets,
-                     const uint8_t *efValues, const vector<uint16_t> &directMap) : n(n), huffmanTree(huffmanTree),
-                                                                                   efOffsets(efOffsets),
-                                                                                   efValues(efValues),
-                                                                                   directMap(directMap),
-                                                                                   minCodeLen(minCodeLen) {
+                     const uint8_t *efValues, const vector<DirectMapHuffmanNode> &directMap) : n(n),
+                                                                                               huffmanTree(huffmanTree),
+                                                                                               efOffsets(efOffsets),
+                                                                                               efValues(efValues),
+                                                                                               directMap(directMap),
+                                                                                               minCodeLen(minCodeLen) {
         assert(minCodeLen > 0);
     }
 
-    inline void getNeighbors(uint32_t x, vector<int> &nb) {
+    inline void getNeighbor(uint32_t x, vector<int> &nb) {
+        _getNeighbor(x, nb);
+    }
+
+    inline void _getNeighbor(uint32_t x, vector<int> &nb) {
+        assert(x < n);
+        __builtin_prefetch(directMap.data(),0,1);
+        __builtin_prefetch(huffmanTree.data(),0,1);
+        auto *data = efValues + efOffsets[x];
+        int nNb = data[3] + 1;
+        nb.resize(nNb);
+        memcpy(nb.data(), data, 3);
+        int prevHigh = nb[0] >> 8;
+        data += 3;
+        for (int i = 1; i < nNb; ++i) {
+            nb[i] = data[i];
+        }
+        BitReader bitReader(data + nNb);
+        for (int i = 1; i < nNb; ++i) {
+            const auto &dn = directMap[bitReader.nextBits(minCodeLen)];
+            if (dn.node.leaf) {
+                prevHigh += dn.node.value;
+            } else {
+                int ptr = dn.pos;
+                if (bitReader.nextBit()) {
+                    ptr += dn.node.value * 2;
+                } else {
+                    ++ptr;
+                }
+                while (true) {
+                    auto &node = huffmanTree[ptr];
+                    if (node.leaf) {
+                        prevHigh += node.value;
+                        break;
+                    } else if (bitReader.nextBit()) {
+                        ptr += node.value * 2;
+                    } else {
+                        ++ptr;
+                    }
+                }
+            }
+            nb[i] |= (prevHigh << 8);
+        }
+    }
+
+    inline void _getNeighborWithoutDirect(uint32_t x, vector<int> &nb) {
         assert(x < n);
         nb.clear();
         auto *data = efValues + efOffsets[x];
@@ -377,7 +472,7 @@ public:
         }
         BitReader bitReader(data + nNb);
         for (int i = 1; i < nNb; ++i) {
-            int ptr = directMap[bitReader.nextBits(minCodeLen)];
+            int ptr = 0;
             while (true) {
                 auto &node = huffmanTree[ptr];
                 if (node.leaf) {
@@ -399,7 +494,7 @@ protected:
     const vector<HuffmanNode> &huffmanTree;
     const uint32_t *efOffsets;
     const uint8_t *efValues;
-    const vector<uint16_t> &directMap;
+    const vector<DirectMapHuffmanNode> &directMap;
 };
 
 #endif //BI_INDEX_ELIAS_FANO_COMPRESSOR_H

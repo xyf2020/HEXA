@@ -17,6 +17,7 @@
 #include "evaluator.h"
 #include "common_utils.h"
 #include "math_utils.h"
+#include "elias_fano_compressor.h"
 
 using std::string, std::vector;
 namespace reader_ns {
@@ -137,11 +138,13 @@ namespace reader_ns {
         ~PostListReader() {
             std::free(postListCentroids);
         }
-        inline int getPostListSize(int p)const{
-            return post2IndicesOffset[p+1]-post2IndicesOffset[p];
+
+        inline int getPostListSize(int p) const {
+            return post2IndicesOffset[p + 1] - post2IndicesOffset[p];
         }
-        inline int getClsSize(int c)const {
-            return cls2IndicesOffset[c+1]-cls2IndicesOffset[c];
+
+        inline int getClsSize(int c) const {
+            return cls2IndicesOffset[c + 1] - cls2IndicesOffset[c];
         }
 
     protected:
@@ -267,7 +270,7 @@ namespace reader_ns {
 #ifdef READER_CUH_DEBUG
             auto [a, b] = testLoadingTime(nSample, true);
 #else
-            auto [a,b]= testLoadingTime(nSample,false);
+            auto [a, b] = testLoadingTime(nSample, false);
 #endif
             estLoadTime.resize(nCls);
             for (int c = 0; c < nCls; ++c) {
@@ -331,6 +334,130 @@ namespace reader_ns {
             return std::make_pair(regression_ns::linearFitNoIntercept(clsSizeTime, verbose), 0);
 //            return regression_ns::linearFit(clsSizeTime, verbose);
         }
+    };
+
+    class CompressedClsGraphReader {
+    public:
+        CompressedClsGraphReader(const string &filename, size_t memReserved = -1) : memReserved(memReserved) {
+            std::ifstream in(filename, std::ios::binary);
+            auto read = [&in](auto &x) { in.read(reinterpret_cast<char *>(&x), sizeof(x)); };
+            read(nCls);
+            clsSize.resize(nCls);
+            in.read((char *) clsSize.data(), sizeof(int) * nCls);
+            vector<size_t> graphPos;
+            graphPos.resize(nCls);
+            in.read((char *) graphPos.data(), sizeof(size_t) * nCls);
+            efValuesPos.resize(nCls);
+            minCodeLens.resize(nCls);
+            huffmanTrees.resize(nCls);
+            directMaps.resize(nCls);
+            efOffsets.resize(nCls);
+            for (int c = 0; c < nCls; ++c) {
+                in.seekg(graphPos[c]);
+                uint32_t t;
+                read(t);
+                minCodeLens[c] = static_cast<uint8_t>(t);
+                read(t);
+                huffmanTrees[c].resize(t);
+                in.read((char *) huffmanTrees[c].data(), t * sizeof(HuffmanNode));
+                read(t);
+                directMaps[c].resize(t);
+                in.read((char *) directMaps[c].data(), t * sizeof(DirectMapHuffmanNode));
+                efOffsets[c].resize(clsSize[c] + 1);
+                in.read((char *) efOffsets[c].data(), sizeof(uint32_t) * (clsSize[c] + 1));
+                read(efValuesPos[c]);
+                assert(efValuesPos[c] % SSD_BLOCK_SIZE == 0);
+                efValueSize.emplace_back(efOffsets[c][clsSize[c]]);
+            }
+            efValues.resize(nCls);
+            fd = open(filename.c_str(), O_RDONLY | O_DIRECT);
+            if (fd < 0) {
+                std::cerr << "open file failed: " << filename << std::endl;
+                assert(false);
+            }
+            for (int c = 0; c < nCls; ++c) {
+                mtxes.emplace_back(std::make_unique<std::mutex>());
+            }
+            efDecoders.resize(nCls, nullptr);
+        }
+
+        ~CompressedClsGraphReader() {
+            close(fd);
+            for (int c = 0; c < nCls; ++c) {
+                if(efDecoders[c]){
+                    delete efDecoders[c];
+                    efDecoders[c]=nullptr;
+                    assert(efValues[c]);
+                    std::free(efValues[c]);
+                    efValues[c]=nullptr;
+                }
+            }
+        }
+
+        inline EliasFanoDecoder *getGraph(int c) {
+            assert(c >= 0 && c < nCls);
+            {
+                std::lock_guard l1(*(mtxes[c]));
+                if (efValues[c]) {
+                    assert(efDecoders[c]);
+                } else {
+                    size_t s = NUM_ITER((size_t) efValueSize[c] + 4, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
+                    assert(memUsed + s <= memReserved);
+                    memUsed += s;
+                    efValues[c] = (uint8_t *) std::aligned_alloc(SSD_BLOCK_SIZE, s);
+                    {
+                        std::lock_guard l2(readMtx);
+                        lseek(fd, efValuesPos[c], SEEK_SET);
+                        ssize_t byteRead = read(fd, efValues[c], s);
+                        assert(byteRead != -1);
+                        assert(NUM_ITER(byteRead, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE == s);
+                    }
+                    efValues[c][efValueSize[c]] = 0;
+                    efValues[c][efValueSize[c] + 1] = 0;
+                    efValues[c][efValueSize[c] + 2] = 0;
+                    efDecoders[c] = new EliasFanoDecoder(clsSize[c], minCodeLens[c], huffmanTrees[c],
+                                                         efOffsets[c].data(), efValues[c], directMaps[c]);
+                }
+            }
+            return efDecoders[c];
+        }
+
+        void releaseGraph(int c) {
+            assert(c >= 0 && c < nCls);
+            std::lock_guard l1(*(mtxes[c]));
+            if (efValues[c]) {
+                delete efDecoders[c];
+                efDecoders[c] = nullptr;
+                std::free(efValues[c]);
+                efValues[c] = nullptr;
+                memUsed -= NUM_ITER(efValueSize[c] + 4, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
+            }
+        }
+
+        void setTotalMemory(size_t totalMemory) {
+            assert(memUsed <= totalMemory);
+            memReserved = totalMemory;
+        }
+
+    private:
+        int fd;
+
+    protected:
+        int nCls;
+        vector<uint32_t> efValueSize;
+        vector<int> clsSize;
+        vector<size_t> efValuesPos;
+        vector<uint8_t> minCodeLens;
+        vector<vector<HuffmanNode>> huffmanTrees;
+        vector<vector<DirectMapHuffmanNode>> directMaps;
+        vector<vector<uint32_t>> efOffsets;
+
+        size_t memReserved;
+        size_t memUsed = 0;
+        vector<uint8_t *> efValues;
+        vector<EliasFanoDecoder *> efDecoders;
+        std::mutex readMtx;
+        vector<std::unique_ptr<std::mutex>> mtxes;
     };
 }
 #endif //BI_INDEX_READER_H

@@ -12,6 +12,11 @@
 
 using std::vector, std::pair;
 
+class NeighborGetter {
+public:
+    inline virtual void getNeighbor(uint32_t x, vector<int> &nb) = 0;
+};
+
 class GraphSearcher {
 public:
     using Unit = pair<float, int>;
@@ -156,6 +161,97 @@ protected:
             int n_nb = csrOffset[u.second + 1] - csrOffset[u.second];
             for (int i = 0; i < n_nb; ++i) {
                 int v = nb[i];
+                const uint8_t *pc = codes + (size_t) v * bytePerVec;
+                __builtin_prefetch(pc, 0, 0);
+                if (!visitedTable.checkAndSet(v)) {
+                    float limit = candidates.top().first;
+                    float dist = 0;
+                    int b = 0;
+                    for (; b < bytePerVec_1_2; ++b) {
+                        dist += distBook[b * 256 + pc[b]];
+                    }
+                    if (dist >= limit) { continue; }
+                    for (; b < bytePerVec_3_4; ++b) {
+                        dist += distBook[b * 256 + pc[b]];
+                    }
+                    if (dist >= limit) { continue; }
+                    for (; b < bytePerVec; ++b) {
+                        dist += distBook[b * 256 + pc[b]];
+                    }
+                    if (dist >= limit) { continue; }
+                    candidates.pop();
+                    candidates.emplace(dist, v);
+                    work.emplace(dist, v);
+                }
+            }
+        }
+        while (candidates.size() > K) {
+            candidates.pop();
+        }
+        while (!candidates.empty()) {
+            auto u = candidates.top();
+            candidates.pop();
+            res.emplace(u.first, indices[u.second]);
+            if (res.size() > K) {
+                res.pop();
+            }
+        }
+    }
+
+    static void
+    beamSearchWithPQ_NeighborGetter(int n, int efSearch, int K, int bytePerVec, vector<Unit> *entries,
+                                    const int *indices, NeighborGetter *neighborGetter, const uint8_t *codes,
+                                    const float *distBook, std::priority_queue<Unit> &res, VisitedTable &visitedTable) {
+        auto pqDistFunc = [&codes, &distBook, &bytePerVec](int idx) -> float {
+            const uint8_t *pc = codes + (size_t) idx * bytePerVec;
+            float ans = 0;
+            for (int b = 0; b < bytePerVec; ++b) {
+                ans += distBook[b * 256 + pc[b]];
+            }
+            return ans;
+        };
+        int bytePerVec_1_2 = bytePerVec / 2;
+        int bytePerVec_3_4 = bytePerVec * 3 / 4;
+        assert(efSearch < n);
+        assert(efSearch >= K);
+        assert(visitedTable.getN() >= n);
+        visitedTable.reset();
+        std::priority_queue<Unit, vector<Unit>, std::greater<Unit>> work; // 小顶堆
+        std::priority_queue<Unit> candidates;// 大顶堆
+        if (!entries || entries->size() <= efSearch) {
+            if (entries) {
+                for (const auto &u: *entries) {
+                    work.emplace(u);
+                    candidates.emplace(u);
+                    visitedTable.set(u.second);
+                }
+            }
+            for (int i = 0; work.size() < efSearch && i < n; ++i) {
+                if (!visitedTable.isSet(i)) {
+                    visitedTable.set(i);
+                    auto u = Unit(pqDistFunc(i), i);
+                    work.emplace(u);
+                    candidates.emplace(u);
+                }
+            }
+        } else {
+            std::sort(entries->begin(), entries->end());
+            for (int i = 0; i < efSearch; ++i) {
+                const auto &u = entries->at(i);
+                work.emplace(u);
+                candidates.emplace(u);
+                visitedTable.set(u.second);
+            }
+        }
+        vector<int> nbs;
+        while (!work.empty()) {
+            auto u = work.top();
+            if (u.first > candidates.top().first) {
+                break;
+            }
+            work.pop();
+            neighborGetter->getNeighbor(u.second,nbs);
+            for (const auto v:nbs) {
                 const uint8_t *pc = codes + (size_t) v * bytePerVec;
                 __builtin_prefetch(pc, 0, 0);
                 if (!visitedTable.checkAndSet(v)) {
