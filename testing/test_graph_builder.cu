@@ -6,7 +6,12 @@
 #include <vector>
 #include "common_utils.h"
 #include "evaluator.h"
-#include "graph_builder.h"
+
+#define  GRAPH_BUILDER_CUH_DEBUG
+
+#include "graph_builder.cuh"
+
+#undef GRAPH_BUILDER_CUH_DEBUG
 
 namespace po = boost::program_options;
 using std::string, std::vector;

@@ -10,7 +10,7 @@
 #include "scan_pq_gpu.cuh"
 #include "evaluator.h"
 #include "scan_rapq_gpu.cuh"
-#include "graph_builder.h"
+#include "graph_builder.cuh"
 #include "build_rpq.cuh"
 #include "in_mem_ivf_graph_searcher.cuh"
 #define BI_INDEX_BUILD_POSTLIST_CUH_DEBUG

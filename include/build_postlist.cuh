@@ -4,7 +4,7 @@
 
 #ifndef BI_INDEX_BUILD_POSTLIST_CUH
 #define BI_INDEX_BUILD_POSTLIST_CUH
-
+#include <omp.h>
 #include <cublasLt.h>
 #include <cuda.h>
 #include <string>
@@ -80,6 +80,7 @@ public:
 //             写入groupSize
             out.seekp(groupOffset, out.beg);
             write(nCls);
+            std::cout<<"nCls: "<<nCls<<std::endl;
             for (int c = 0; c < nCls; ++c) {
                 write(groupSize[c]);
             }
@@ -98,6 +99,7 @@ public:
         vector<vector<int>> postlistSizeList(nCls);
         std::mutex readMtx, writeMtx;
         // 现在读取完全部信息，要开始构建postlist
+        omp_set_nested(1);
 #pragma omp parallel for num_threads(nThread), schedule(dynamic, 1)
         for (int c = 0; c < nCls; ++c) {
             const auto &grp = groups[c];
@@ -122,6 +124,7 @@ public:
             int nSubCls;
             vector<float> &subCentroids = subCentroidsList[c]; // 需要resize
             vector<int> subAssign(nSub);
+            vector<float> subDistances(nSub);
             if (nSub < 2 * expectPostListLength) {
                 nSubCls = 1;
                 subCentroids.resize(dim);
@@ -135,6 +138,16 @@ public:
                 }
                 for (int d = 0; d < dim; ++d) {
                     subCentroids[d] = dCentroid[d] / nSub;
+                }
+#pragma omp parallel for num_threads(std::max(1, omp_get_max_threads()/nThread))
+                for (int i = 0; i < nSub; ++i) {
+                    float s = 0;
+                    auto *p = data.data() + i * dim;
+                    for (int d = 0; d < dim; ++d) {
+                        float tmp = subCentroids[d] - p[d];
+                        s += tmp * tmp;
+                    }
+                    subDistances[i] = s;
                 }
             } else {
                 nSubCls = nSub / expectPostListLength;
@@ -169,7 +182,9 @@ public:
                 {// 根据centroidsIdx中获取完成centroids，然后分配节点。结果写在subAssign中
                     // todo 可能要考虑显存不足
                     int *devAssign; // (nSub,)
+                    float *devDistances; // (nSub,)
                     CHECK_CUDA_RETURN_CODE(cudaMalloc(&devAssign, sizeof(int) * nSub));
+                    CHECK_CUDA_RETURN_CODE(cudaMalloc(&devDistances, sizeof(float) * nSub));
                     float *devCentroidsCol; //(dim,nSubCls)
                     CHECK_CUDA_RETURN_CODE(cudaMalloc(&devCentroidsCol, sizeof(float) * nSubCls * dim));
                     { // 填充GPU上的列布局centroids
@@ -183,22 +198,38 @@ public:
                     }
                     // 用data去centroids中查找最近的
                     kernel_ns::distance_computing::getNearest<<<nSub, 32, dim *
-                                                                          sizeof(float), stream>>>(dim, nSubCls, devDataRow, devCentroidsCol, devAssign, nullptr);
+                                                                          sizeof(float), stream>>>(dim, nSubCls, devDataRow, devCentroidsCol, devAssign, devDistances);
                     subAssign.resize(nSub);
                     CHECK_CUDA_RETURN_CODE(
                             cudaMemcpyAsync(subAssign.data(), devAssign, sizeof(int) * nSub, cudaMemcpyDeviceToHost,
                                             stream));
+                    CHECK_CUDA_RETURN_CODE(
+                            cudaMemcpyAsync(subDistances.data(), devDistances, sizeof(float) * nSub,
+                                            cudaMemcpyDeviceToHost, stream));
                     CUDA_SYNC_STREAM(stream);
-                    CUDA_FREE_ALL(devAssign, devCentroidsCol);
+                    CUDA_FREE_ALL(devAssign, devCentroidsCol, devDistances);
                 }
                 CUDA_FREE_ALL(devDataRow);
             }
             vector<vector<int>> subLocalGroups(nSubCls); // 装的是localId
-            for (auto &x: subLocalGroups) {
-                x.reserve(nSub / nSubCls);
-            }
-            for (int i = 0; i < nSub; ++i) {
-                subLocalGroups[subAssign[i]].emplace_back(i);
+            {
+                vector<vector<std::pair<float, int>>> subLocalGroupsWithDistance(nSubCls); // 装的是localId
+                for (auto &x: subLocalGroups) {
+                    x.reserve(nSub / nSubCls);
+                }
+                for (auto &x: subLocalGroupsWithDistance) {
+                    x.reserve(nSub / nSubCls);
+                }
+                for (int i = 0; i < nSub; ++i) {
+                    subLocalGroupsWithDistance[subAssign[i]].emplace_back(subDistances[i], i);
+                }
+#pragma omp parallel for num_threads(std::max(1, omp_get_max_threads()/nThread))
+                for (int i = 0; i < nSubCls; ++i) {
+                    std::sort(subLocalGroupsWithDistance[i].begin(), subLocalGroupsWithDistance[i].end());
+                    for (const auto &x: subLocalGroupsWithDistance[i]) {
+                        subLocalGroups[i].emplace_back(x.second);
+                    }
+                }
             }
             vector<int> &subGroupSize = postlistSizeList[c];
             subGroupSize.clear();

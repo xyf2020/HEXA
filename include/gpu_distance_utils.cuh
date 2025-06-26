@@ -44,6 +44,22 @@ namespace gpu_distance_utils {
         }
         CUDA_FREE_ALL(devX, devY, devDist);
     }
+
+    template<typename vec_t,typename res_t, DistanceType distanceType>
+    void makeDistForAdjacency(int n,int m,int dim, const int *adj, const vec_t *data,std::pair<res_t,int> *adjWithDist, cudaStream_t stream){
+        vec_t *devData;
+        int *devAdj;
+        cuda::std::pair<res_t,int> *devResult;
+        CHECK_CUDA_RETURN_CODE(cudaMalloc(&devData, sizeof(vec_t) * dim * n));
+        CHECK_CUDA_RETURN_CODE(cudaMalloc(&devAdj, sizeof(int) * m * n));
+        CHECK_CUDA_RETURN_CODE(cudaMalloc(&devResult, sizeof(cuda::std::pair<res_t,int>) * m * n));
+        CHECK_CUDA_RETURN_CODE(cudaMemcpyAsync(devData, data, sizeof(vec_t) * dim * n, cudaMemcpyHostToDevice, stream));
+        CHECK_CUDA_RETURN_CODE(cudaMemcpyAsync(devAdj, adj, sizeof(int) * m * n, cudaMemcpyHostToDevice, stream));
+        kernel_ns::distance_computing::makeAjdDistance<vec_t,res_t,distanceType><<<n,m,sizeof(res_t)*dim,stream>>>(dim,devData,devAdj,devResult);
+        CHECK_CUDA_RETURN_CODE(cudaMemcpyAsync(adjWithDist, devResult, sizeof(cuda::std::pair<res_t,int>) * m * n, cudaMemcpyDeviceToHost, stream));
+        CUDA_SYNC_STREAM(stream);
+        CUDA_FREE_ALL(devData, devAdj, devResult);
+    }
 }
 
 #endif //BI_INDEX_GPU_DISTANCE_UTILS_CUH

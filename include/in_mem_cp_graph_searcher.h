@@ -26,7 +26,7 @@ public:
                          FileVectorReader<vec_t> &reader) : reader(reader), CompressedClsGraphReader(cpGraphFilename),
                                                             RPQPivotReader(pivotFilename),
                                                             PostListReader(codesFilename) {
-
+        CompressedClsGraphReader::prepareForEstimate(20);
     }
 
     ~InMemCPGraphSearcher() {}

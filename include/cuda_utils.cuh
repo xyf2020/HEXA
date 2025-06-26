@@ -80,6 +80,13 @@ bool isPinned(void *ptr);
 #define CUDA_DESTROY_STREAM(_stream) \
     if(_stream){CHECK_CUDA_RETURN_CODE(cudaStreamDestroy(_stream));}
 
+#define CUDA_GET_DEVICE_COUNT(ngpu) \
+    do{ \
+        int _ngpu; \
+        CHECK_CUDA_RETURN_CODE(cudaGetDeviceCount(&_ngpu)); \
+        ngpu=_ngpu; \
+    }while(0)
+
 // 阻塞式
 // 行布局转列布局
 template<typename T>

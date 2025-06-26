@@ -72,7 +72,7 @@ add_test(NAME test_scan_rapq_sift10m COMMAND test_scan_rapq -b /home/xuyifei/ann
         -k 100
         -l 8)
 
-add_executable(test_graph_builder test_graph_builder.cpp ${SOURCE_FILES})
+add_executable(test_graph_builder test_graph_builder.cu ${SOURCE_FILES})
 target_link_libraries(test_graph_builder numa)
 add_test(NAME test_graph_builder_sift1m COMMAND test_graph_builder
         -b /home/xuyifei/ann_data/sift1m/base.fbin
@@ -225,7 +225,7 @@ add_test(NAME test_graph_builder_sift100m COMMAND test_graph_builder
         --distType l2
         --efConstruction 100)
 
-add_executable(verify_delta_encoding verify_delta_encoding.cpp ${SOURCE_FILES})
+add_executable(verify_delta_encoding verify_delta_encoding.cu ${SOURCE_FILES})
 add_test(NAME verify_delta_encoding COMMAND verify_delta_encoding)
 #set_tests_properties(verify_delta_encoding PROPERTIES CONFIGURATIONS Release)
 
@@ -245,7 +245,8 @@ add_test(NAME test_compress_graph_sift1m COMMAND test_compress_graph
         --base /home/xuyifei/ann_data/sift1m/base.fbin
         --base_vector_type float
         --index_prefix /home/xuyifei/projects/bi_index/test_data/rpq_sift1m
-        --disType l2 --query /home/xuyifei/ann_data/sift1m/sift1m_query.fbin
+        --disType l2
+        --query /home/xuyifei/ann_data/sift1m/sift1m_query.fbin
         --groundtruth /home/xuyifei/ann_data/sift1m/sift1m_groundtruth.ibin
         --lookCls 2
         --topk 100
@@ -255,3 +256,5 @@ add_test(NAME test_compress_graph_sift1m COMMAND test_compress_graph
 #set_tests_properties(test_compress_graph_sift1m PROPERTIES
 #        ENVIRONMENT "ASAN_OPTIONS=verify_asan_link_order=1:detect_stack_use_after_return=1:check_initialization_order=1"
 #)
+add_executable(verify_graph_pruning verify_graph_pruning.cu ${SOURCE_FILES})
+add_test(NAME verify_graph_pruning COMMAND verify_graph_pruning)

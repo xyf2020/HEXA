@@ -188,7 +188,7 @@ namespace kernel_ns {
         // shared mem sizeof(T)*nCol
         template<typename T, int AlignedNCol, int TILE = 8>
         __global__ void matrixRowSubSmallVectorInplace(int nRow, int nCol, T *data, const T *vec) {
-             __shared__ T smem[32];
+            __shared__ T smem[32];
             int startRow = blockIdx.x * TILE * blockDim.y;
             int endRow = min(startRow + TILE * blockDim.y, nRow);
             if (threadIdx.x < nCol) {
@@ -200,6 +200,38 @@ namespace kernel_ns {
                     data[t] = data[t] - smem[threadIdx.x];
                 }
             }
+        }
+        // 把只有neighbor id的邻接矩阵转化为neighbor id和距离
+        // gridDim (n),blockDim m
+        // shared mem sizeof(res_t) * dim
+        template<typename vec_t, typename res_t, DistanceType distanceType>
+        __global__ void
+        makeAjdDistance(int dim, const vec_t *data, const int *adj, cuda::std::pair<res_t, int>* result) {
+            __shared__ extern res_t sqry[];
+            // load query vec_blockIdx.x
+            for (int i = threadIdx.x; i < dim; i += blockDim.x) {
+                sqry[i] = static_cast<res_t> (data[(size_t) blockIdx.x * dim + i]);
+            }
+            // load neighbor id
+            __syncthreads();
+            int nId = adj[(size_t) blockIdx.x * blockDim.x + threadIdx.x];
+            result += (size_t) blockIdx.x * blockDim.x;
+            result[threadIdx.x].second=nId;
+            if(nId<0){
+                return;
+            }
+            data+=(size_t)dim * nId;
+            res_t sum=0;
+            for(int d=0;d<dim;++d){
+                auto t=static_cast<res_t>(data[d]);
+                if constexpr (distanceType==DistanceType::l2){
+                    t-=sqry[d];
+                    sum+=t*t;
+                }else if constexpr (distanceType==DistanceType::cosine){
+                    sum+=t*sqry[d];
+                }
+            }
+            result[threadIdx.x].first=sum;
         }
     }
     namespace topk {

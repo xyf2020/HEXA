@@ -9,6 +9,7 @@
 #include <random>
 #include <algorithm>
 #include <vector>
+#include <cassert>
 #include <unordered_set>
 #include "logger.h"
 

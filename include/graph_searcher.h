@@ -20,7 +20,7 @@ public:
 class GraphSearcher {
 public:
     using Unit = pair<float, int>;
-protected:
+
     // entries 中为local id。
     // 返回的res是global id 大顶堆
     // indices 长度为n，表示有n个local节点。

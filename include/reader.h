@@ -384,12 +384,12 @@ namespace reader_ns {
         ~CompressedClsGraphReader() {
             close(fd);
             for (int c = 0; c < nCls; ++c) {
-                if(efDecoders[c]){
+                if (efDecoders[c]) {
                     delete efDecoders[c];
-                    efDecoders[c]=nullptr;
+                    efDecoders[c] = nullptr;
                     assert(efValues[c]);
                     std::free(efValues[c]);
-                    efValues[c]=nullptr;
+                    efValues[c] = nullptr;
                 }
             }
         }
@@ -439,6 +439,34 @@ namespace reader_ns {
             memReserved = totalMemory;
         }
 
+        void prepareForEstimate(int nSample) {
+            nSample = std::min(nSample, nCls);
+            vector<uint32_t> clsSamples(nSample);
+            RandomUtils::sampleInteger(clsSamples, nCls, nSample);
+            RandomUtils::shuffle(clsSamples.data(), clsSamples.size());
+            vector<pair<double, double>> clsSizeTime;
+            std::cout<<"test load time: ";
+            for (auto c: clsSamples) {
+                size_t s = NUM_ITER((size_t) efValueSize[c] + 4, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
+                Timer timer;
+                timer.start();
+                getGraph(c);
+                timer.stop();
+                clsSizeTime.emplace_back((double) s / 1024 / 1024, timer.elapsed_milliseconds());
+                releaseGraph(c);
+                std::cout<<"( "<<c<<": "<<s/1024/1024<<"MB, "<<timer.elapsed_milliseconds()<<"ms ), ";
+            }
+            std::cout<<std::endl;
+            std::cout<<"estimate load time: "<<std::endl;
+            clsSizeTime.erase(clsSizeTime.begin());
+            double a=regression_ns::linearFitNoIntercept(clsSizeTime,true);
+            for (int c = 0; c < nCls; ++c) {
+                size_t s = NUM_ITER((size_t) efValueSize[c] + 4, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
+                estLoadTime.emplace_back((int) std::round(a * (double) s / 1024 / 1024));
+                std::cout<<"cluster: "<<c<<"size: "<<s/1024/1024<<"MB, time: "<<estLoadTime.back()<<"ms"<<std::endl;
+            }
+        }
+
     private:
         int fd;
 
@@ -458,6 +486,7 @@ namespace reader_ns {
         vector<EliasFanoDecoder *> efDecoders;
         std::mutex readMtx;
         vector<std::unique_ptr<std::mutex>> mtxes;
+        vector<int> estLoadTime; // 单位ms
     };
 }
 #endif //BI_INDEX_READER_H

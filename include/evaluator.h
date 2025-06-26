@@ -4,6 +4,7 @@
 
 #ifndef BI_INDEX_EVALUATOR_H
 #define BI_INDEX_EVALUATOR_H
+
 #include <string>
 #include<fstream>
 #include <numeric>
@@ -101,18 +102,18 @@ public:
         auto g2 = in.tellg();
     }
 
-    void evaluate(int k, const std::vector<std::vector<int>> &ans, int nThreads=32) {
+    [[maybe_unused]] double evaluate(int k, const std::vector<std::vector<int>> &ans, int nThreads = 32) {
         assert(ans.size() <= nq);
         assert(k <= maxK);
         hits.resize(nq);
-        int t = std::min(nq,(int)ans.size());
+        int t = std::min(nq, (int) ans.size());
 #pragma omp parallel for num_threads(nThreads)
         for (int i = 0; i < t; ++i) {
             hits[i] = getHit(k, data.data() + i * maxK, ans[i]);
         }
-        int totalHit = std::accumulate(hits.data(), hits.data()+t, 0);
+        int totalHit = std::accumulate(hits.data(), hits.data() + t, 0);
         double avgRecall = (double) totalHit / (t * k);
-        std::sort(hits.data(), hits.data()+t, std::greater<int>());
+        std::sort(hits.data(), hits.data() + t, std::greater<int>());
         float p50 = (float) hits[t / 2] / k;
         float p90 = (float) hits[int(t * 0.9)] / k;
         float p95 = (float) hits[int(t * 0.95)] / k;
@@ -125,6 +126,7 @@ public:
         std::cout << "95th Percentile: " << p95 << std::endl;
         std::cout << "99th Percentile: " << p99 << std::endl;
         std::cout << "===============================" << std::endl;
+        return avgRecall;
     }
 
 private:
@@ -144,5 +146,33 @@ private:
         return hit;
     }
 };
+
+namespace distributionAnalysis_ns {
+    template<typename T>
+    void uniform(size_t n, const T *data, size_t nGap) {
+        auto t = std::minmax_element(data, data + n);
+        std::cout << "minval: " << *(t.first) << ", maxval: " << *(t.second) << std::endl;
+        double minVal = static_cast<double>(*(t.first));
+        double maxVal = static_cast<double>(*(t.second));
+        if constexpr (std::is_integral_v<T>) {
+            nGap = std::min(nGap, (size_t) maxVal - (size_t) minVal + 1);
+        } else if constexpr (std::is_floating_point_v<T>) {
+
+        } else {
+            assert(false && "data type not supported");
+        }
+        double gap = (maxVal - minVal + 1) / nGap;
+        std::vector<size_t> cnt(nGap, 0);
+        for (size_t i = 0; i < n; ++i) {
+            double t = static_cast<double>(data[i]);
+            size_t idx = (size_t) ((t - minVal) / gap);
+            cnt[idx]++;
+        }
+        for (size_t i = 0; i < nGap; ++i) {
+            std::cout << "[" << minVal + i * gap << ", " << minVal + i * gap + gap << "]: " << cnt[i] << std::endl;
+        }
+    }
+
+}
 
 #endif //BI_INDEX_EVALUATOR_H

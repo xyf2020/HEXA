@@ -7,7 +7,7 @@
 #include <atomic>
 #include <vector>
 #include <fstream>
-#include <graph_builder.h>
+#include <graph_builder.cuh>
 #include "evaluator.h"
 #include "elias_fano_compressor.h"
 
