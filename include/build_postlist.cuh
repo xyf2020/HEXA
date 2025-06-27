@@ -4,6 +4,7 @@
 
 #ifndef BI_INDEX_BUILD_POSTLIST_CUH
 #define BI_INDEX_BUILD_POSTLIST_CUH
+
 #include <omp.h>
 #include <cublasLt.h>
 #include <cuda.h>
@@ -80,7 +81,7 @@ public:
 //             写入groupSize
             out.seekp(groupOffset, out.beg);
             write(nCls);
-            std::cout<<"nCls: "<<nCls<<std::endl;
+            std::cout << "nCls: " << nCls << std::endl;
             for (int c = 0; c < nCls; ++c) {
                 write(groupSize[c]);
             }
@@ -156,6 +157,7 @@ public:
                     int nSample = std::min(nSub, (int) Kmeans::estimateNSample(dim, nSubCls));
                     nSample = std::min(1024 * nSubCls, nSample);
                     if (nSample == nSub) {
+                        // Kmeans(int n, int dim, int k, const float *data, cublasLtHandle_t ltHandler, cudaStream_t stream)
                         Kmeans kmeans(nSub, dim, nSubCls, data.data(), ltHandler, stream);
                         kmeans.iterate(iter);
                         kmeans.getCentroids(subCentroids.data());
@@ -172,6 +174,68 @@ public:
                         Kmeans kmeans(nSample, dim, nSubCls, sampledData.data(), ltHandler, stream);
                         kmeans.iterate(iter);
                         kmeans.getCentroids(subCentroids.data());
+                    }
+                    //这里对cls内不同postlist之间的顺序进行调整，作用待测试
+                    {
+                        auto fl2 = [](const float *x, const float *y, int dim) -> float {
+                            float ans = 0;
+                            for (int d = 0; d < dim; ++d) {
+                                float tmp = x[d] - y[d];
+                                ans += tmp * tmp;
+                            }
+                            return ans;
+                        };
+                        vector<double> dClsCentroid(dim, 0);
+#pragma omp parallel num_threads(std::max(1, omp_get_max_threads()/nThread))
+                        {
+                            vector<double> tmp(dim, 0);
+                            for (int i = omp_get_thread_num(); i < nSample; i += omp_get_num_threads()) {
+                                const auto p = data.data() + (size_t) i * dim;
+                                for (int d = 0; d < dim; ++d) {
+                                    tmp[d] += p[d];
+                                }
+                            }
+                            for (int d = 0; d < dim; ++d) {
+#pragma omp atomic
+                                dClsCentroid[d] += tmp[d];
+                            }
+                        }
+                        vector<float> clsCentroid(dim);
+                        for (int d = 0; d < dim; ++d) {
+                            clsCentroid[d] = static_cast<float>(dClsCentroid[d] / nSample);
+                        }
+                        vector<float> disToClsCent(nSubCls);
+#pragma omp parallel for num_threads(std::max(1, omp_get_max_threads()/nThread))
+                        for (int i = 0; i < nSubCls; ++i) {
+                            const auto *p = subCentroids.data() + i * dim;
+                            disToClsCent[i] = fl2(p, clsCentroid.data(), dim);
+                        }
+                        int minDisCls = std::distance(disToClsCent.begin(),
+                                                      std::min_element(disToClsCent.begin(), disToClsCent.end()));
+                        vector<int> newClsIdx;
+                        newClsIdx.emplace_back(minDisCls);
+                        vector<bool> isVisited(nSubCls, false);
+                        isVisited[minDisCls] = true;
+                        while (newClsIdx.size() < nSubCls) {
+                            vector<float> tmp(nSubCls);
+                            for (int i = 0; i < nSubCls; ++i) {
+                                if (isVisited[i]) {
+                                    tmp[i] = std::numeric_limits<float>::max();
+                                } else {
+                                    tmp[i] = fl2(subCentroids.data() + i * dim,
+                                                 subCentroids.data() + newClsIdx.back() * dim, dim);
+                                };
+                            }
+                            int nextId = std::distance(tmp.begin(), std::min_element(tmp.begin(), tmp.end()));
+                            isVisited[nextId] = true;
+                            newClsIdx.emplace_back(nextId);
+                        }
+                        vector<float> newSubCentroids(nSubCls * dim);
+                        for (int i = 0; i < nSubCls; ++i) {
+                            memcpy(newSubCentroids.data() + i * dim, subCentroids.data() + newClsIdx[i] * dim,
+                                   dim * sizeof(float));
+                        }
+                        std::swap(subCentroids, newSubCentroids);
                     }
                 }
                 float *devDataRow; // (nSub,dim)
