@@ -36,10 +36,11 @@ void eval(int n, int m, const vector<int> &adj, const float *data) {
         }
         return res;
     };
-    VisitedTable visitedTable(n);
+    VisitedTablePoolNUM visitedTablePoolNum(omp_get_max_threads(), n);
     vector<vector<int>> ans(nq);
-#pragma omp parallel for firstprivate(visitedTable)
+#pragma omp parallel for proc_bind(spread)
     for (int iq = 0; iq < nq; ++iq) {
+        auto visitedTable=visitedTablePoolNum.getWrapperNoWait();
         std::priority_queue<pair<float, int>> res;
         GraphSearcher::beamSearch<float, float, std::function<float(const float *, const float *, int)>>(200, 100, m, n,
                                                                                                          dim, nullptr,

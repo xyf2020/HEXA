@@ -42,13 +42,14 @@ public:
             x.clear();
             x.reserve(K);
         }
-        VisitedTable visitedTable(nPostList);
         vector<float *> fqs(omp_get_max_threads());
         for (int i = 0; i < fqs.size(); ++i) {
             fqs[i] = (float *) std::aligned_alloc(512, sizeof(float) * dim);
         }
-#pragma omp parallel for firstprivate(visitedTable)
+        VisitedTablePoolNUM visitedPool(omp_get_max_threads(),nPostList);
+#pragma omp parallel for proc_bind(spread)
         for (int iq = 0; iq < nq; ++iq) {
+            auto visitedTable=visitedPool.getWrapperNoWait();
             const auto q = query + iq * dim;
             auto fq = fqs[omp_get_thread_num()];
             biindex::typeTransfer<float,vec_t>(fq,q,dim);

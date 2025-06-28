@@ -174,6 +174,9 @@ public:
                         Kmeans kmeans(nSample, dim, nSubCls, sampledData.data(), ltHandler, stream);
                         kmeans.iterate(iter);
                         kmeans.getCentroids(subCentroids.data());
+
+                        // todo 解决不均衡的问题
+
                     }
                     //这里对cls内不同postlist之间的顺序进行调整，作用待测试
                     {

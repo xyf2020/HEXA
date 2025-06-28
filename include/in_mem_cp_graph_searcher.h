@@ -4,7 +4,7 @@
 
 #ifndef BI_INDEX_IN_MEM_CP_GRAPH_SEARCHER_H
 #define BI_INDEX_IN_MEM_CP_GRAPH_SEARCHER_H
-
+#include <omp.h>
 #include <string>
 #include <vector>
 #include "file_vector_reader.h"
@@ -46,9 +46,10 @@ public:
         };
         ans.clear();
         ans.resize(nq);
-#pragma omp parallel for num_threads(32)
+        VisitedTablePoolNUM visitedPool(omp_get_max_threads(),maxClsSize+1);
+#pragma omp parallel for proc_bind(spread)
         for (int q = 0; q < nq; ++q) {
-            VisitedTable visitedTable(maxClsSize + 1);
+            auto visitedTable=visitedPool.getWrapperNoWait();
             vector<float> book((size_t) bytePerVec * 256);
             const auto pfq = fQuery.data() + dim * q;
             vector<pair<float, int>> topDis;

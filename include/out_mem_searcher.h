@@ -35,7 +35,11 @@ public:
                                                                                    qbs(queryBatchSize),
                                                                                    RPQPivotReader(pivotFilename),
                                                                                    PostListReader(codesFilename),
-                                                                                   memConstraint(gb * 1024) {
+                                                                                   memConstraint(gb * 1024),
+                                                                                   visitedTablePool(
+                                                                                           omp_get_max_threads(),
+                                                                                           std::max(maxClsSize,
+                                                                                                    nPostList) + 1) {
         if constexpr (!std::is_same_v<vec_t, float>) {
             fQueries = (float *) std::aligned_alloc(std::min(SSD_BLOCK_SIZE, (dim & (-dim))),
                                                     sizeof(float) * dim * qbs);
@@ -53,7 +57,6 @@ public:
 #endif
         r = PhysicalMemoryMonitor::checkRemainingMem();
         std::cout << "remaining mem after estimating graph loading speed: " << r << "mb" << std::endl;
-        visitedTables.resize(omp_get_max_threads(), std::max(maxClsSize, nPostList) + 1);
         largeHeaps1.resize(omp_get_max_threads());
         hitPosts.resize(omp_get_max_threads());
         counters.resize(omp_get_max_threads(), vector<int>(nCls));
@@ -91,7 +94,7 @@ public:
             x.first.clear();
         });
         //  第一步，搜索postList
-#pragma omp parallel for schedule(dynamic, 1)
+#pragma omp parallel for schedule(dynamic, 1) proc_bind(spread)
         for (int iq = 0; iq < nq; ++iq) {
             int tid = omp_get_thread_num();
             auto q = queries + dim * iq;
@@ -102,7 +105,7 @@ public:
             } else {
                 fq = q;
             }
-            auto &visitedTable = visitedTables[tid];
+            auto visitedTable = visitedTablePool.getWrapperNoWait();
             visitedTable.reset();
             auto &pstCentRes = largeHeaps1[tid];
             std::function<float(const float *, const float *,
@@ -165,7 +168,7 @@ protected:
     using PostListReader::postListCentroids;
     using PostListReader::post2cls;
 
-    vector<VisitedTable> visitedTables;
+    VisitedTablePoolNUM visitedTablePool;
     vector<priority_queue<Unit >> largeHeaps1;// 每个线程
     vector<vector<int>> counters; // 每个线程
     vector<vector<int>> hitPosts;// 每个线程
@@ -237,13 +240,14 @@ protected:
 #pragma omp parallel for num_threads(nt) schedule(dynamic, 1)
                 for (int q = 0; q < nQuery; ++q) {
                     int tid = omp_get_thread_num();
+                    auto visitedTable = visitedTablePool.getWrapperNoWait();
                     CLEAR_PRIORITY_QUEUE(largeHeaps1[tid]);
-                    visitedTables[tid].reset();
+                    visitedTable.reset();
                     beamSearchWithPQ_CSR(getClsSize(c), 200, 100, bytePerVec, nullptr,
                                          allIndices.data() + cls2IndicesOffset[c], nbOf, nbVa,
                                          codes.data() + (size_t) bytePerVec * cls2IndicesOffset[c],
                                          book.data() + (size_t) q * bytePerVec * 256,
-                                         largeHeaps1[tid], visitedTables[tid]);
+                                         largeHeaps1[tid], visitedTable);
                     bool hit = false;
                     PRIORITY_QUEUE_TRAVERSE_AND_DELETE(largeHeaps1[tid], e, {
                         if (e.second == gt[q]) {
@@ -272,9 +276,7 @@ protected:
         for (auto &x: largeHeaps1) {
             while (!x.empty()) { x.pop(); }
         }
-        for (auto &x: visitedTables) {
-            x.forceReset();
-        }
+        visitedTablePool.forceResetAll();
         /*
          * 下面开始拟合曲线，t=alog(s+b). 其中a，b是系数，s是graph的边的数目，单位是k。也就是需要除以1024. t是计算用时，单位ms
          * */
@@ -295,7 +297,7 @@ protected:
             double spearman = correlation_ns::spearmanCorrelation(graphSize.data(), searchPTPT.data(), nGraph);
             std::cout << "nThread: " << nt << ", spearman of graphSize  and search time: " << spearman << std::endl;
             auto [a, b] = regression_ns::linearFit(graphSize, searchPTPT);
-            std::cout <<"linear fit: t=ax+b, a: " << a << ", b: " << b << std::endl;
+            std::cout << "linear fit: t=ax+b, a: " << a << ", b: " << b << std::endl;
 #endif
         }
 #ifdef OUT_MEM_SEARCH_H_DEBUG

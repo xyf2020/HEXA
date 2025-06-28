@@ -73,7 +73,7 @@ add_test(NAME test_scan_rapq_sift10m COMMAND test_scan_rapq -b /home/xuyifei/ann
         -l 8)
 
 add_executable(test_graph_builder test_graph_builder.cu ${SOURCE_FILES})
-target_link_libraries(test_graph_builder numa)
+#target_link_libraries(test_graph_builder numa)
 add_test(NAME test_graph_builder_sift1m COMMAND test_graph_builder
         -b /home/xuyifei/ann_data/sift1m/base.fbin
         --base_vector_type float
@@ -117,7 +117,7 @@ add_test(NAME test_sift10m_in_mem_ivf_graph_searcher COMMAND test_in_mem_ivf_gra
 )
 
 add_executable(test_numa test_numa.cpp ${SOURCE_FILES})
-target_link_libraries(test_numa numa)
+#target_link_libraries(test_numa numa)
 add_test(NAME test_numa COMMAND test_numa)
 
 add_executable(test_build_subgroup test_build_subgroup.cu ${SOURCE_FILES})

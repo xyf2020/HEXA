@@ -15,8 +15,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CUDA_STANDARD 20)
 set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --extended-lambda")
 add_compile_options(-msse3)
-
 add_compile_options(-mbmi -mbmi2)
+
+link_libraries(numa)
 
 find_package(GSL REQUIRED)
 message(STATUS "Found GSL: ${GSL_VERSION}")
@@ -35,7 +36,7 @@ find_library(CUTENSOR_LIB cutensor)
 message(STATUS "Found cutensor library: ${CUTENSOR_LIB}")
 link_libraries(${CUTENSOR_LIB})
 
-find_package(OpenMP REQUIRED)
+find_package(OpenMP 4.5 REQUIRED)
 if(OpenMP_CXX_FOUND)
     link_libraries(OpenMP::OpenMP_CXX)
 else ()

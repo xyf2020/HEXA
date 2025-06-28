@@ -13,10 +13,14 @@
 #include <filesystem>
 #include <fstream>
 #include <queue>
+#include <optional>
 #include <type_traits>
 #include <vector>
 #include <sys/resource.h>
 #include <mutex>
+#include <numa.h>
+#include <boost/lockfree/queue.hpp>
+#include <boost/thread/sync_bounded_queue.hpp>
 
 #define NUM_ITER(_size, _blockSize)  (((_size)+(_blockSize)-1)/(_blockSize))
 
@@ -112,34 +116,57 @@ uint32_t alignToPowerOfTwo(uint32_t x);
 
 class VisitedTable {
 public:
-    VisitedTable(int n) : data(n, 0) {}
+    VisitedTable(int n) : n(n) {}
 
-    VisitedTable(const VisitedTable &v) {
-        data.reserve(v.data.size());
+    VisitedTable(const VisitedTable &v) : n(v.n) {}
+
+    virtual inline void set(int x) = 0;
+
+    virtual inline bool isSet(int x) const = 0;
+
+    virtual inline bool checkAndSet(int x) = 0;
+
+    virtual inline void reset() = 0;
+
+    virtual inline void forceReset() = 0;
+    inline int getN()const{
+        return n;
+    }
+
+protected:
+    int n;
+};
+
+class VisitedTableUM : public VisitedTable {
+public:
+    VisitedTableUM(int n) : VisitedTable(n), data(n, 0) {}
+
+    VisitedTableUM(const VisitedTableUM &v) : VisitedTable(v) {
         data.assign(v.data.begin(), v.data.end());
+        assert(data.size() == v.data.size());
         modified = v.modified;
         flag = v.flag;
     }
 
-    inline void set(int x) {
+    inline void set(int x) override {
         data[x] = flag;
         modified = true;
     }
 
-    inline bool isSet(int x) const {
+    inline bool isSet(int x) const override {
         return data[x] == flag;
     }
 
-    inline bool checkAndSet(int x){
-        if(data[x]==flag){
+    inline bool checkAndSet(int x) override {
+        if (data[x] == flag) {
             return true;
-        }else{
-            data[x]=flag;
+        } else {
+            data[x] = flag;
             return false;
         }
     }
 
-    inline void reset() {
+    inline void reset() override {
         if (modified) {
             if (flag == std::numeric_limits<uint8_t>::max()) {
                 flag = 1;
@@ -150,20 +177,267 @@ public:
             modified = false;
         }
     }
-    inline void forceReset(){
+
+    inline void forceReset() override {
         flag = 1;
         std::fill(data.begin(), data.end(), 0);
         modified = false;
-    }
-
-    int getN() const {
-        return data.size();
     }
 
 protected:
     bool modified = false;
     uint8_t flag = 1;
     std::vector<uint8_t> data;
+};
+
+class VisitedTableNUM : public VisitedTable {
+public:
+    VisitedTableNUM(int n, int socket) : VisitedTable(n), socket(socket) {
+        assert(numa_available() >= 0);
+        assert(socket <= numa_max_node());
+        data = (uint8_t *) numa_alloc_onnode(n, socket);
+        memset(data, 0, n);
+    }
+
+    VisitedTableNUM(const VisitedTableNUM &v) : VisitedTable(v), socket(v.socket) {
+        data = (uint8_t *) numa_alloc_onnode(n, socket);
+        memcpy(data, v.data, n);
+    }
+
+    ~VisitedTableNUM() {
+        numa_free(data, n);
+    }
+
+    inline void set(int x) override {
+        data[x] = flag;
+        modified = true;
+    }
+
+    inline bool isSet(int x) const override {
+        return data[x] == flag;
+    }
+
+    inline bool checkAndSet(int x) override {
+        if (data[x] == flag) {
+            return true;
+        } else {
+            data[x] = flag;
+            return false;
+        }
+    }
+
+    inline void reset() override {
+        if (modified) {
+            if (flag == std::numeric_limits<uint8_t>::max()) {
+                flag = 1;
+                memset(data, 0, n);
+            } else {
+                ++flag;
+            }
+            modified = false;
+        }
+    }
+
+    inline void forceReset() override {
+        flag = 1;
+        memset(data, 0, n);
+        modified = false;
+    }
+
+protected:
+    bool modified = false;
+    uint8_t flag = 1;
+    int socket;
+    uint8_t *data;
+};
+
+class VisitedTablePool;
+
+template<typename CleanFunc>
+class VisitedTableWrapper: public VisitedTable{
+public:
+    friend class VisitedTablePool;
+protected:
+    VisitedTableWrapper(VisitedTable *table, VisitedTablePool *pool, CleanFunc cleanFunc) : VisitedTable(table->getN()),table(table),
+                                                                                            cleanFunc(cleanFunc),
+                                                                                            pool(pool) {}
+public:
+    VisitedTableWrapper(const VisitedTableWrapper &) = delete;
+
+    VisitedTableWrapper(VisitedTableWrapper &&) = delete;
+
+    ~VisitedTableWrapper() {
+        if (cleanFunc) {
+            cleanFunc(table, pool);
+        }
+    }
+
+    inline void set(int x) override{
+        table->set(x);
+    }
+
+    inline bool isSet(int x) const override{
+        return table->isSet(x);
+    }
+
+    inline bool checkAndSet(int x) override{
+        return table->checkAndSet(x);
+    }
+
+    inline void reset() override{
+        table->reset();
+    }
+
+    inline void forceReset() override{
+        table->forceReset();
+    }
+    inline int getN() const{
+        return table->getN();
+    }
+
+protected:
+    VisitedTable *table;
+    VisitedTablePool *pool;
+    CleanFunc cleanFunc;
+};
+
+// 策略是每个numa节点尽可能均分
+// 要求线程安全!
+class VisitedTablePool {
+public:
+    VisitedTablePool(int nTable, int nItem) : nTable(nTable), nItem(nItem) {
+        assert(nTable > 0);
+        assert(nItem > 0);
+    }
+
+    VisitedTablePool(const VisitedTablePool &) = delete;
+
+    VisitedTablePool(VisitedTablePool &&) = delete;
+
+    // 返回空表示现在没有空闲
+    virtual VisitedTable *getNoWait() = 0;
+
+    virtual void release(VisitedTable *) = 0;
+    virtual void forceResetAll()=0;
+
+    // 好处是无需手动释放
+    VisitedTableWrapper<std::function<void(VisitedTable *, VisitedTablePool *)>> getWrapperNoWait() {
+        auto table = getNoWait();
+        if (table) {
+            return {table, this, [](VisitedTable *t, VisitedTablePool *pool) {
+                pool->release(t);
+            }};
+        } else {
+            throw std::runtime_error("No free visited table!");
+        }
+    }
+
+protected:
+    int nTable;
+    int nItem;
+};
+
+// 统一内存
+class VisitedTablePoolUM : public VisitedTablePool {
+public:
+    VisitedTablePoolUM(int nTable, int nItem) : VisitedTablePool(nTable, nItem), freeQueue(nTable),
+                                                tables(nTable, nItem) {
+        for (int i = 0; i < nTable; ++i) {
+            freeQueue.push(i);
+        }
+    }
+
+    VisitedTablePoolUM(const VisitedTablePoolUM &) = delete;
+
+    VisitedTablePoolUM(VisitedTablePoolUM &&) = delete;
+
+    VisitedTable *getNoWait() override {
+        int id;
+        if (freeQueue.pop(id)) {// 成功
+            return tables.data() + id;
+        } else {
+            return nullptr;
+        }
+    }
+
+    void release(VisitedTable *table) override {
+        int id = dynamic_cast<VisitedTableUM *>(table) - tables.data();
+        assert(id < nTable);
+        bool r = freeQueue.push(id);
+        assert(r);
+    }
+    void forceResetAll()override{
+        for(auto &x:tables){
+            x.forceReset();
+        }
+    }
+
+protected:
+    std::vector<VisitedTableUM> tables; // nTable
+    boost::lockfree::queue<int> freeQueue;
+};
+
+// 非统一内存 numa
+class VisitedTablePoolNUM : public VisitedTablePool {
+public:
+    VisitedTablePoolNUM(int nTable, int nItem) : VisitedTablePool(nTable, nItem) {
+        assert(numa_available() >= 0);
+        nNuma = numa_max_node() + 1;
+        tables.resize(nNuma);
+        for (int i = 0; i < nTable; ++i) {
+            int socket = i % nNuma;
+            tables[socket].emplace_back(nItem, socket);
+        }
+        for (int i = 0; i < nNuma; ++i) {
+            freeQueues.emplace_back(std::make_unique<boost::sync_bounded_queue<int>>(tables[i].size()));
+            for (int j = 0; j < tables[i].size(); ++j) {
+                bool r = freeQueues[i]->try_push(j);
+                assert(r);
+            }
+        }
+    }
+
+    VisitedTablePoolNUM(const VisitedTablePoolNUM &) = delete;
+
+    VisitedTablePoolNUM(VisitedTablePoolNUM &&) = delete;
+
+    VisitedTable *getNoWait() override {
+        int socket = numa_node_of_cpu(sched_getcpu());
+        int id;
+        if (freeQueues[socket]->try_pull(id)) {
+            return tables[socket].data() + id;
+        }
+        for (int i = 0; i < nNuma; ++i) {
+            if (freeQueues[i]->try_pull(id)) {
+                return tables[i].data() + id;
+            }
+        }
+        return nullptr;
+    }
+
+    void release(VisitedTable *table) override {
+        for (int socket = 0; socket < nNuma; ++socket) {
+            int id = dynamic_cast<VisitedTableNUM *>(table) - tables[socket].data();
+            if (id >= 0 && id < tables[socket].size()) {
+                bool r = freeQueues[socket]->try_push(id);
+                assert(r);
+                return;
+            }
+        }
+        assert(false);
+    }
+    void forceResetAll()override{
+        for(auto &x:tables){
+            for(auto &y:x){
+                y.forceReset();
+            }
+        }
+    }
+
+protected:
+    int nNuma;
+    std::vector<std::vector<VisitedTableNUM>> tables;
+    std::vector<std::unique_ptr<boost::sync_bounded_queue<int>>> freeQueues;
 };
 
 class PhysicalMemoryMonitor {
