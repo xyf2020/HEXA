@@ -1,0 +1,105 @@
+//
+// Created by xuyifei on 25-6-29.
+//
+
+#ifndef BI_INDEX_CONFIG_H
+#define BI_INDEX_CONFIG_H
+
+#include <mutex>
+#include <iostream>
+#include <string>
+#include "INIReader.h"
+#include "distance_utils.h"
+
+using std::string;
+
+class Config {
+public:
+    struct {
+        string baseFilename;
+        string queryFilename;
+        string groundTruthFilename;
+        string indexPrefix;
+        DistanceType distanceType;
+        string vecType;
+    } basic;
+    struct {
+        int nCls;
+        int bytePerVec;
+        int nIter;
+    } buildRPQ;
+    struct {
+        int postListSize;
+        int nIter;
+        int degree;
+        int nThread;
+        int efConstruction;
+    } buildPostList;
+    struct {
+        int degree;
+        int efConstruction;
+    } buildClsGraph;
+    struct {
+    } buildCompressClsGraph;
+public:
+    static const Config &getConfig(const string &configFilename) {
+        static std::once_flag flag;
+        static bool called = false;
+        std::call_once(flag, [] {
+            called = false;
+        });
+        if (called) {
+            throw std::runtime_error("This function can only be called once");
+        }
+        assert(instance == nullptr);
+        instance = new Config(configFilename);
+        return *instance;
+    }
+
+    static const Config &getConfig() {
+        assert(instance);
+        return *instance;
+    }
+
+protected:
+    static Config *instance;
+
+    Config(const string &configFilename) {
+        INIReader iniReader(configFilename);
+        if (iniReader.ParseError() < 0) {
+            std::cerr << "Can't load " << configFilename << std::endl;
+            assert(false);
+        }
+        assert(iniReader.HasSection("basic"));
+        assert(iniReader.HasSection("build_rpq"));
+        assert(iniReader.HasSection("build_post_list"));
+        assert(iniReader.HasSection("build_cls_graph"));
+//        assert(iniReader.HasSection("build_compress_cls_graph"));
+        basic = {
+                iniReader.Get("basic", "base_filename", ""),
+                iniReader.Get("basic", "query_filename", ""),
+                iniReader.Get("basic", "ground_truth_filename", ""),
+                iniReader.Get("basic", "index_prefix", ""),
+                getDistanceType(iniReader.Get("basic", "distance_type", "l2")),
+                iniReader.Get("basic", "vec_type", "float")
+        };
+        buildRPQ = {
+                (int32_t) iniReader.GetInteger("build_rpq", "nCls", 1000),
+                (int32_t) iniReader.GetInteger("build_rpq", "bytePerVec", 32),
+                (int32_t) iniReader.GetInteger("build_rpq", "nIter", 25)
+        };
+        buildPostList = {
+                (int32_t) iniReader.GetInteger("build_post_list", "postListSize", 1000),
+                (int32_t) iniReader.GetInteger("build_post_list", "nIter", 25),
+                (int32_t) iniReader.GetInteger("build_post_list", "degree", 100),
+                (int32_t) iniReader.GetInteger("build_post_list", "nThread", 16),
+                (int32_t) iniReader.GetInteger("build_post_list", "efConstruction", 100)
+        };
+        buildClsGraph = {
+                (int32_t) iniReader.GetInteger("build_cls_graph", "degree", 32),
+                (int32_t) iniReader.GetInteger("build_cls_graph", "efConstruction", 100)
+        };
+    }
+};
+
+#endif //BI_INDEX_CONFIG_H

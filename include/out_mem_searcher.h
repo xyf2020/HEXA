@@ -16,13 +16,13 @@
 #include "graph_searcher.h"
 #include "reader.h"
 
-using std::string, std::vector, reader_ns::ClsGraphReader, reader_ns::RPQPivotReader, reader_ns::PostListReader, std::priority_queue, distance_utils::QueryDistanceComputer;
+using std::string, std::vector, reader_ns::CompressedClsGraphReader, reader_ns::RPQPivotReader, reader_ns::PostListReader, std::priority_queue, distance_utils::QueryDistanceComputer;
 
 template<typename vec_t, typename res_t, DistanceType distType>
 class OutMemSearcher
         : protected PhysicalMemoryMonitor,
           public GraphSearcher,
-          protected ClsGraphReader,
+          protected CompressedClsGraphReader,
           protected RPQPivotReader,
           protected PostListReader,
           protected QueryDistanceComputer<vec_t, res_t, distType> {
@@ -31,7 +31,7 @@ public:
     OutMemSearcher(int gb, int queryBatchSize, const string &pivotFilename, const string &codesFilename,
                    const string &graphFilename, FileVectorReader<vec_t> &reader) : PhysicalMemoryMonitor(gb * 1024),
                                                                                    reader(reader),
-                                                                                   ClsGraphReader(graphFilename),
+                                                                                   CompressedClsGraphReader(graphFilename),
                                                                                    qbs(queryBatchSize),
                                                                                    RPQPivotReader(pivotFilename),
                                                                                    PostListReader(codesFilename),
@@ -46,13 +46,13 @@ public:
         }
         int r = PhysicalMemoryMonitor::checkRemainingMem();
         std::cout << "remaining mem after loading data: " << r << "mb" << std::endl;
-        ClsGraphReader::prepareForEstimate(std::min(nCls, 30));
+        CompressedClsGraphReader::prepareForEstimate(std::min(nCls, 30));
 #ifdef OUT_MEM_SEARCH_H_DEBUG
         std::cout << "graph load time: " << std::endl;
         for (int c = 0; c < nCls; ++c) {
-            size_t s = nValues[c] * sizeof(int) + (clsSize[c] + 1) * sizeof(uint32_t);
+            size_t s = CompressedClsGraphReader::getLoadSize(c);
             std::cout << "graph " << c << ", graphSize: " << s / 1024 / 1024 << "MB, time: "
-                      << ClsGraphReader::estLoadTime[c] << "ms" << std::endl;
+                      << CompressedClsGraphReader::estLoadTime[c] << "ms" << std::endl;
         }
 #endif
         r = PhysicalMemoryMonitor::checkRemainingMem();
@@ -154,7 +154,7 @@ protected:
     size_t memConstraint; // mb
     int qbs;
     FileVectorReader<vec_t> &reader;
-    using ClsGraphReader::nCls;
+    using CompressedClsGraphReader::nCls;
     using RPQPivotReader::bytePerVec;
     using RPQPivotReader::subDim;
     using RPQPivotReader::dim;

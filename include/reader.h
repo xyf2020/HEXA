@@ -394,6 +394,10 @@ namespace reader_ns {
             }
         }
 
+        inline size_t getLoadSize(int c)const {
+            return NUM_ITER((size_t) efValueSize[c] + 4, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
+        }
+
         inline EliasFanoDecoder *getGraph(int c) {
             assert(c >= 0 && c < nCls);
             {
@@ -401,7 +405,7 @@ namespace reader_ns {
                 if (efValues[c]) {
                     assert(efDecoders[c]);
                 } else {
-                    size_t s = NUM_ITER((size_t) efValueSize[c] + 4, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
+                    size_t s = getLoadSize(c);
                     assert(memUsed + s <= memReserved);
                     memUsed += s;
                     efValues[c] = (uint8_t *) std::aligned_alloc(SSD_BLOCK_SIZE, s);
