@@ -31,7 +31,8 @@ public:
     OutMemSearcher(int gb, int queryBatchSize, const string &pivotFilename, const string &codesFilename,
                    const string &graphFilename, FileVectorReader<vec_t> &reader) : PhysicalMemoryMonitor(gb * 1024),
                                                                                    reader(reader),
-                                                                                   CompressedClsGraphReader(graphFilename),
+                                                                                   CompressedClsGraphReader(
+                                                                                           graphFilename),
                                                                                    qbs(queryBatchSize),
                                                                                    RPQPivotReader(pivotFilename),
                                                                                    PostListReader(codesFilename),
@@ -230,9 +231,7 @@ protected:
                 const auto &gt = gts[g]; // 大小就是nQuery，我们只考虑recall@1
                 int c = graphs[g];
                 auto &book = books[g];
-                auto gp = ClsGraphReader::getGraph(c);
-                auto &nbOf = gp.first;
-                auto &nbVa = gp.second;
+                auto nbDecoder = CompressedClsGraphReader::getGraph(c);
                 std::atomic<int> hitCount;
                 hitCount.store(0);
                 Timer timer;
@@ -243,11 +242,11 @@ protected:
                     auto visitedTable = visitedTablePool.getWrapperNoWait();
                     CLEAR_PRIORITY_QUEUE(largeHeaps1[tid]);
                     visitedTable.reset();
-                    beamSearchWithPQ_CSR(getClsSize(c), 200, 100, bytePerVec, nullptr,
-                                         allIndices.data() + cls2IndicesOffset[c], nbOf, nbVa,
-                                         codes.data() + (size_t) bytePerVec * cls2IndicesOffset[c],
-                                         book.data() + (size_t) q * bytePerVec * 256,
-                                         largeHeaps1[tid], visitedTable);
+                    beamSearchWithPQ_NeighborGetter(getClsSize(c), 200, 100, bytePerVec, nullptr,
+                                                    allIndices.data() + cls2IndicesOffset[c], nbDecoder,
+                                                    codes.data() + (size_t) bytePerVec * cls2IndicesOffset[c],
+                                                    book.data() + (size_t) q * bytePerVec * 256, largeHeaps1[tid],
+                                                    visitedTable);
                     bool hit = false;
                     PRIORITY_QUEUE_TRAVERSE_AND_DELETE(largeHeaps1[tid], e, {
                         if (e.second == gt[q]) {
@@ -261,12 +260,13 @@ protected:
                     }
                 }
                 timer.stop();
-                ClsGraphReader::releaseGraph(c);
+                CompressedClsGraphReader::releaseGraph(c);
 #ifdef OUT_MEM_SEARCH_H_DEBUG
                 std::cout << "graph: " << c << ", recall@1: " << (float) hitCount.load() / nQuery << ", nThreads: "
                           << nt
                           << ", time: " << timer.elapsed_milliseconds() << "ms, #graphEdge: "
-                          << std::round(((double) (nValues[c] / 1024)) / 1024) << "M" << ", search/time(ms)/thread: "
+                          << std::round(((double) (CompressedClsGraphReader::getLoadSize(c) / 1024)) / 1024) << "M"
+                          << ", search/time(ms)/thread: "
                           << (double) nQuery / timer.elapsed_microseconds() * 1000 / nt << ", search/time(ms): "
                           << (double) nQuery / timer.elapsed_microseconds() * 1000 << std::endl;
 #endif
@@ -290,7 +290,7 @@ protected:
             vector<double> searchPTPT;
             for (int g = 0; g < nGraph; ++g) {
                 int c = graphs[g];
-                graphSize.emplace_back((double) nValues[c] / 1024); // 单位k
+                graphSize.emplace_back((double) CompressedClsGraphReader::getLoadSize(c) / 1024); // 单位k
                 searchPTPT.emplace_back(searchPerThreadPerTime[g][i]);
             }
 #ifdef OUT_MEM_SEARCH_H_DEBUG

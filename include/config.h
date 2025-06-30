@@ -10,6 +10,7 @@
 #include <string>
 #include "INIReader.h"
 #include "distance_utils.h"
+#include "common_utils.h"
 
 using std::string;
 
@@ -22,11 +23,18 @@ public:
         string indexPrefix;
         DistanceType distanceType;
         string vecType;
+        string pivotFilename;
+        string codeFilename;
+        string codePostListFilename;
+        string graphFilename;
+        string compressGraphFilename;
     } basic;
     struct {
         int nCls;
         int bytePerVec;
         int nIter;
+        int nThread;
+        int samplePerCls;
     } buildRPQ;
     struct {
         int postListSize;
@@ -74,19 +82,29 @@ protected:
         assert(iniReader.HasSection("build_rpq"));
         assert(iniReader.HasSection("build_post_list"));
         assert(iniReader.HasSection("build_cls_graph"));
+        string prefix = iniReader.Get("basic", "indexPrefix", "");
+        assert(prefix.size()>1);
+        biindex::checkPathPrefix(prefix);
 //        assert(iniReader.HasSection("build_compress_cls_graph"));
         basic = {
-                iniReader.Get("basic", "base_filename", ""),
-                iniReader.Get("basic", "query_filename", ""),
-                iniReader.Get("basic", "ground_truth_filename", ""),
-                iniReader.Get("basic", "index_prefix", ""),
-                getDistanceType(iniReader.Get("basic", "distance_type", "l2")),
-                iniReader.Get("basic", "vec_type", "float")
+                iniReader.Get("basic", "baseFilename", ""),
+                iniReader.Get("basic", "queryFilename", ""),
+                iniReader.Get("basic", "groundtruthFilename", ""),
+                prefix,
+                getDistanceType(iniReader.Get("basic", "distType", "l2")),
+                iniReader.Get("basic", "baseVecType", "float"),
+                prefix+"_pivots_rpq.bin",
+                prefix+"_pq_codes.bin",
+                prefix+"_pq_codes_postlist.bin",
+                prefix+"_graph.bin",
+                prefix+"_cp_graph.bin"
         };
         buildRPQ = {
                 (int32_t) iniReader.GetInteger("build_rpq", "nCls", 1000),
                 (int32_t) iniReader.GetInteger("build_rpq", "bytePerVec", 32),
-                (int32_t) iniReader.GetInteger("build_rpq", "nIter", 25)
+                (int32_t) iniReader.GetInteger("build_rpq", "nIter", 25),
+                (int32_t) iniReader.GetInteger("build_rpq", "nThread", 16),
+                (int32_t) iniReader.GetInteger("build_rpq", "samplePerCls", 1024)
         };
         buildPostList = {
                 (int32_t) iniReader.GetInteger("build_post_list", "postListSize", 1000),

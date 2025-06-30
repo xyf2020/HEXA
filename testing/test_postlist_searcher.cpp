@@ -16,7 +16,7 @@ template<typename vec_t, typename res_t, DistanceType distType>
 void test(int efSearch, int lookPst, int lookVec, int K, const string &baseFilename, const string &queryFilename,
           const string &gtFilename, const string &prefix) {
     string pivotsFilename = prefix + "_pivots_rpq.bin";
-    string subGroupFilename = prefix + "_pq_codes_subgroup.bin";
+    string subGroupFilename = prefix + "_pq_codes_postlist.bin";
     FileVectorReader<vec_t> reader(baseFilename);
     int nq, dim;
     vector<vec_t> queryVecs;

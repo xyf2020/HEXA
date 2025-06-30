@@ -149,7 +149,7 @@ add_executable(test_postlist_search test_postlist_searcher.cpp ${SOURCE_FILES})
 add_test(NAME test_postlist_searcher_sift1m COMMAND test_postlist_search
         -b /home/xuyifei/ann_data/sift1m/base.fbin
         --base_vector_type float
-        --index_prefix /home/xuyifei/projects/bi_index/test_data/rpq_sift1m
+        --index_prefix /data1/xuyifei/ann_data/bi_index_data/sift1m
         --distType l2
         --query /home/xuyifei/ann_data/sift1m/sift1m_query.fbin
         --groundtruth /home/xuyifei/ann_data/sift1m/sift1m_groundtruth.ibin

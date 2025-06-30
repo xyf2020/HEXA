@@ -1,0 +1,4 @@
+echo "launch @TARGET_NAME@, parameter name: @PARAM_SET_NAME@"
+echo "parameters: @PARAMETERS@"
+
+exec @TARGET_NAME@ @PARAMETERS@

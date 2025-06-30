@@ -10,6 +10,7 @@
 #include <cuda.h>
 #include <string>
 #include <vector>
+#include <list>
 #include "hnswlib.h"
 #include "hnsw_extractor.h"
 #include "kernels.cuh"
@@ -369,9 +370,36 @@ public:
             auto f = [&](auto space) {
                 {
                     hnswlib::HierarchicalNSW<vec_t> alg(&space, totalPostlist, m / 2, efConstruction);
-#pragma omp parallel for
+                    vector<int> order;
+                    order.reserve(totalPostlist);
+                    {
+                        std::list<vector<int>> tmpList;
+                        int t = 0;
+                        for (int c = 0; c < nCls; ++c) {
+                            tmpList.emplace_back();
+                            int s = postlistSizeList[c].size();
+                            for (int i = 0; i < s; ++i) {
+                                tmpList.back().emplace_back(t++);
+                            }
+                            std::reverse(tmpList.back().begin(), tmpList.back().end());
+                        }
+                        assert(t==totalPostlist);
+                        while (!tmpList.empty()) {
+                            for (auto it = tmpList.begin(); it != tmpList.end();) {
+                                if (it->empty()) {
+                                    it = tmpList.erase(it);
+                                } else {
+                                    order.emplace_back(it->back());
+                                    it->pop_back();
+                                    ++it;
+                                }
+                            }
+                        }
+                        assert(order.size() == totalPostlist);
+                    }
+#pragma omp parallel for schedule(dynamic, 1)
                     for (int i = 0; i < totalPostlist; ++i) {
-                        alg.addPoint(allCentroids.data() + (size_t) dim * i, i);
+                        alg.addPoint(allCentroids.data() + (size_t) dim * order[i], order[i]);
                     }
                     alg.saveIndex(tmpFilename);
                 }
