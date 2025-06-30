@@ -1,3 +1,5 @@
 cmake-build-debug/
 test_data/
 .idea/
+log/
+launches/

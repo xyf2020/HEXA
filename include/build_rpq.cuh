@@ -346,7 +346,7 @@ protected:
                 kmeans.iterate(iter);
                 // save pivot and distance
                 kmeans.getCentroids(pivots[c].data() + (size_t) b * 256 * subDim);
-                std::cout << "build kmeans " << c << "/" << b << " done" << std::endl;
+//                std::cout << "build kmeans " << c << "/" << b << " done" << std::endl;
             }
             CHECK_CUDA_RETURN_CODE(cudaSetDevice(0));
         }

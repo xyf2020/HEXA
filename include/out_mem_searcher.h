@@ -184,16 +184,26 @@ protected:
             return nVec / pqScanVecPerMS;
         }
 
-        // 使用beamSearch+PQ在图中搜索，在nThread并发的情况下，预计针对边数目为clsSize的图的搜索请求需要多长时间完成，单位ms
+        // 使用beamSearch+PQ在图中搜索，在nThread并发的情况下，预计针对规模为clsSize的图的搜索请求需要多长时间完成
+        // clsSize 单位kb，返回值单位ms
         inline float getBSPerMSPerThread(int nThread, int clsSize) const {
-
+            int t=__builtin_ffs(nThread);
+            if(t<graphCoes.size()-1 && nThread>(1<<t)){
+                float ft =     1.0f / (std::get<1>(graphCoes[t]) * clsSize + std::get<2>(graphCoes[t]));
+                float ft1 = 1.0f / (std::get<1>(graphCoes[t+1]) * clsSize + std::get<2>(graphCoes[t+1]));
+                return ft + (ft1-ft)/((float)(1<<t)) * (nThread-(1<<t));
+            }else{
+                return 1.0f / (std::get<1>(graphCoes[t]) * clsSize + std::get<2>(graphCoes[t]));
+            }
         }
 
         float pqScanVecPerMS; // 每秒可以scan多少个pq，包括向priorityQueue中插入的时间
+        vector<std::tuple<int, float, float>> graphCoes;
 
     } speed;
 
     void getGraphSearchVelocity(int nGraph, int nQuery) {
+        assert(nQuery >= omp_get_max_threads());
         assert(nGraph >= 1 && nQuery >= 1);
         nGraph = std::min(nCls, nGraph);
         vector<uint32_t> graphs(nGraph);
@@ -202,6 +212,7 @@ protected:
         vector<vector<float>> books(nGraph); // 每个的尺寸都是 (nQuery, bytePerVec, 256)
         vector<vector<uint32_t>> gts(nGraph);
         vector<vector<float>> searchPerThreadPerTime(nGraph);
+        speed.graphCoes.clear();
 #pragma omp parallel for num_threads(std::min(nGraph, omp_get_max_threads()))
         for (int g = 0; g < nGraph; ++g) {
             int c = graphs[g];
@@ -277,9 +288,6 @@ protected:
             while (!x.empty()) { x.pop(); }
         }
         visitedTablePool.forceResetAll();
-        /*
-         * 下面开始拟合曲线，t=alog(s+b). 其中a，b是系数，s是graph的边的数目，单位是k。也就是需要除以1024. t是计算用时，单位ms
-         * */
 #ifdef OUT_MEM_SEARCH_H_DEBUG
         std::cout
                 << "---------------------------------graph search time summary: -------------------------------------------"
@@ -296,18 +304,36 @@ protected:
 #ifdef OUT_MEM_SEARCH_H_DEBUG
             double spearman = correlation_ns::spearmanCorrelation(graphSize.data(), searchPTPT.data(), nGraph);
             std::cout << "nThread: " << nt << ", spearman of graphSize  and search time: " << spearman << std::endl;
-            auto [a, b] = regression_ns::linearFit(graphSize, searchPTPT);
-            std::cout << "linear fit: t=ax+b, a: " << a << ", b: " << b << std::endl;
 #endif
+            /*
+             * 这里x是graph size，单位kb，也就是所有边存储的空间，searchPTPT是search time单位/ms/thread
+             * */
+            auto [a, b] = regression_ns::linearFit(graphSize, searchPTPT);
+            std::cout << "graph search " << nt << "threads parallel, " << "linear fit: t=ax+b, a: " << a << ", b: " << b
+                      << std::endl;
+            for (int c = 0; c < nCls; ++c) {
+                assert(a * CompressedClsGraphReader::getLoadSize(c) / 1024 + b > 0);
+                std::cout << a * CompressedClsGraphReader::getLoadSize(c) / 1024 + b << " ";
+            }
+            std::cout << std::endl;
+            speed.graphCoes.emplace_back(std::make_tuple(nt, a, b));
         }
 #ifdef OUT_MEM_SEARCH_H_DEBUG
         std::cout << "-----------------------------------------end---------------------------------------------------"
                   << std::endl;
 #endif
+        assert(speed.graphCoes.size()==__builtin_ffs(omp_get_max_threads())+1);
+        // 测试graph search时间估计功能
+        std::cout<<"=====test graph search time estimate====="<<std::endl;
+        for(int t=1;t<=omp_get_max_threads();++t){
+            int c = RandomUtils::nextInt(0,nCls-1);
+            std::cout<<"thread parallel: "<<t<<", cls: "<<c<<", clsSize: "<<CompressedClsGraphReader::getLoadSize(c)/1024<<"KB, time: "<<speed.getBSPerMSPerThread(t,CompressedClsGraphReader::getLoadSize(c)/1024)<<"ms/search/thread"<<std::endl;
+        }
     }
 
     // 对pq scan测速，nSample是要看多少个postlist
     void getPQScanVelocity(int nSample) {
+        std::cout << std::endl;
         nSample = std::min(nSample, nPostList);
         vector<uint32_t> pids;
         RandomUtils::sampleInteger(pids, nPostList, nSample);
@@ -389,20 +415,22 @@ protected:
             std::for_each(timeRes.begin(), timeRes.end(), [](const auto &x) {
                 std::cout << x.second << " ";
             });
+            std::cout << std::endl;
+#endif
             double totalTime = 0, totalSize = 0;
             std::for_each(timeRes.begin(), timeRes.end(), [&](const auto &x) {
                 totalTime += x.second;
                 totalSize += x.first;
             });
-            std::cout << std::endl;
-            std::cout << "average code/time(ms)" << (double) totalSize / totalTime * 1000 << std::endl << std::endl;
+            std::cout << nt << "threads parallel, PQ scan: average code/time(ms)"
+                      << (double) totalSize / totalTime * 1000 << std::endl;
             ans.emplace_back((double) totalSize / totalTime * 1000);
-#endif
         }
         for (auto &x: largeHeaps1) {
             CLEAR_PRIORITY_QUEUE(x);
         }
         speed.pqScanVecPerMS = (float) std::accumulate(ans.begin(), ans.end(), 0.0) / ans.size();
+        std::cout << "pq scan vec per ms: " << speed.pqScanVecPerMS << std::endl << std::endl;
     }
 };
 

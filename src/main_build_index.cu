@@ -86,7 +86,7 @@ void run(bool clearMidRes=false) {
 }
 
 int main(int argc, char *argv[]) {
-    string configFilename = argv[1];
+    string configFilename;
     bool clearMidRes;
     try{
         po::options_description desc("Required options");

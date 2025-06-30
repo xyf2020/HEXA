@@ -49,6 +49,15 @@ public:
     } buildClsGraph;
     struct {
     } buildCompressClsGraph;
+    struct {
+        int queryBatchSize;
+        int memoryLimit; //GB
+        int K;
+        int lookVec;
+        int lookPost;
+        int efSearchTop;
+        int efSearchBottom;
+    } query;
 public:
     static const Config &getConfig(const string &configFilename) {
         static std::once_flag flag;
@@ -82,8 +91,9 @@ protected:
         assert(iniReader.HasSection("build_rpq"));
         assert(iniReader.HasSection("build_post_list"));
         assert(iniReader.HasSection("build_cls_graph"));
+        assert(iniReader.HasSection("query"));
         string prefix = iniReader.Get("basic", "indexPrefix", "");
-        assert(prefix.size()>1);
+        assert(prefix.size() > 1);
         biindex::checkPathPrefix(prefix);
 //        assert(iniReader.HasSection("build_compress_cls_graph"));
         basic = {
@@ -93,11 +103,11 @@ protected:
                 prefix,
                 getDistanceType(iniReader.Get("basic", "distType", "l2")),
                 iniReader.Get("basic", "baseVecType", "float"),
-                prefix+"_pivots_rpq.bin",
-                prefix+"_pq_codes.bin",
-                prefix+"_pq_codes_postlist.bin",
-                prefix+"_graph.bin",
-                prefix+"_cp_graph.bin"
+                prefix + "_pivots_rpq.bin",
+                prefix + "_pq_codes.bin",
+                prefix + "_pq_codes_postlist.bin",
+                prefix + "_graph.bin",
+                prefix + "_cp_graph.bin"
         };
         buildRPQ = {
                 (int32_t) iniReader.GetInteger("build_rpq", "nCls", 1000),
@@ -116,6 +126,15 @@ protected:
         buildClsGraph = {
                 (int32_t) iniReader.GetInteger("build_cls_graph", "degree", 32),
                 (int32_t) iniReader.GetInteger("build_cls_graph", "efConstruction", 100)
+        };
+        query={
+                (int32_t) iniReader.GetInteger("query", "queryBatchSize", 1000),
+                (int32_t) iniReader.GetInteger("query", "memoryLimit", 10),
+                (int32_t) iniReader.GetInteger("query", "K", 100),
+                (int32_t) iniReader.GetInteger("query", "lookVec", 100),
+                (int32_t) iniReader.GetInteger("query", "lookPost", 10),
+                (int32_t) iniReader.GetInteger("query", "efSearchTop", 20),
+                (int32_t) iniReader.GetInteger("query", "efSearchBottom", 100)
         };
     }
 };

@@ -461,14 +461,15 @@ namespace reader_ns {
                 std::cout<<"( "<<c<<": "<<s/1024/1024<<"MB, "<<timer.elapsed_milliseconds()<<"ms ), ";
             }
             std::cout<<std::endl;
-            std::cout<<"estimate load time: "<<std::endl;
             clsSizeTime.erase(clsSizeTime.begin());
             double a=regression_ns::linearFitNoIntercept(clsSizeTime,true);
+            std::cout<<"estimate load time: "<<a<<"MB/ms"<<std::endl<<std::endl;
             for (int c = 0; c < nCls; ++c) {
                 size_t s = NUM_ITER((size_t) efValueSize[c] + 4, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
                 estLoadTime.emplace_back((int) std::round(a * (double) s / 1024 / 1024));
-                std::cout<<"cluster: "<<c<<"size: "<<s/1024/1024<<"MB, time: "<<estLoadTime.back()<<"ms"<<std::endl;
+//                std::cout<<"cluster: "<<c<<"size: "<<s/1024/1024<<"MB, time: "<<estLoadTime.back()<<"ms"<<std::endl;
             }
+
         }
 
     private:

@@ -42,14 +42,61 @@ foreach(param_set ${PARAM_SETS})
     else()
         set(TARGET_NAME "${OUT_DIR}/${EXE_NAME}")
     endif()
-
+    set(PARAM_SET_NAME ${param_set_name})
     set(PARAMETERS ${parameters})
+    set(LOG_DIR "${PROJECT_SOURCE_DIR}/log")
+    if(NOT EXISTS "${LOG_DIR}")
+        file(MAKE_DIRECTORY "${LOG_DIR}")
+        message(STATUS "创建目录: ${LOG_DIR}")
+    endif()
     # 配置生成脚本
     configure_file(
-            ${CMAKE_CURRENT_SOURCE_DIR}/../inis/launch_build_template.sh.in
-            ${CMAKE_CURRENT_BINARY_DIR}/launches/launch_${param_set_name}.sh
+            ${PROJECT_SOURCE_DIR}/inis/launch_template.sh.in
+            ${PROJECT_SOURCE_DIR}/launches/launch_${param_set_name}.sh
             @ONLY
-#            NEWLINE_STYLE UNIX
-#            PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
+    )
+endforeach()
+
+
+add_executable(search main_search.cpp ${SOURCE_FILES})
+set(PARAM_SETS
+        "search_sift1m::--config /home/xuyifei/projects/bi_index/inis/sift1m.ini"
+        "search_sift10m::--config /home/xuyifei/projects/bi_index/inis/sift10m.ini"
+)
+foreach(param_set ${PARAM_SETS})
+    # 解析参数组名称和参数
+    string(REPLACE "::" ";" parts ${param_set})
+    list(GET parts 0 param_set_name)
+    list(GET parts 1 parameters)
+
+    get_target_property(OUT_DIR search RUNTIME_OUTPUT_DIRECTORY)
+    if(NOT OUT_DIR)
+        set(OUT_DIR ${CMAKE_CURRENT_BINARY_DIR})
+    endif()
+
+    # 获取可执行文件名
+    get_target_property(EXE_NAME search OUTPUT_NAME)
+    if(NOT EXE_NAME)
+        set(EXE_NAME search)
+    endif()
+
+    # 组合完整路径
+    if(CMAKE_HOST_WIN32)
+        set(TARGET_NAME "${OUT_DIR}/${EXE_NAME}.exe")
+    else()
+        set(TARGET_NAME "${OUT_DIR}/${EXE_NAME}")
+    endif()
+    set(PARAM_SET_NAME ${param_set_name})
+    set(PARAMETERS ${parameters})
+    set(LOG_DIR "${PROJECT_SOURCE_DIR}/log")
+    if(NOT EXISTS "${LOG_DIR}")
+        file(MAKE_DIRECTORY "${LOG_DIR}")
+        message(STATUS "创建目录: ${LOG_DIR}")
+    endif()
+    # 配置生成脚本
+    configure_file(
+            ${PROJECT_SOURCE_DIR}/inis/launch_template.sh.in
+            ${PROJECT_SOURCE_DIR}/launches/launch_${param_set_name}.sh
+            @ONLY
     )
 endforeach()

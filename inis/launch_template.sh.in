@@ -1,3 +1,6 @@
+log_file="@LOG_DIR@/@PARAM_SET_NAME@_$(date +%Y%m%d%H%M%S).log"
+exec > >(tee "$log_file") 2>&1
+
 echo "launch @TARGET_NAME@, parameter name: @PARAM_SET_NAME@"
 echo "parameters: @PARAMETERS@"
 
