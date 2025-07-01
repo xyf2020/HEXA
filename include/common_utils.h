@@ -595,10 +595,10 @@ public:
     }
 
     template<typename Func>
-    void foreach(Func && func){
-        for(int s=0;s<nNuma;++s){
-            auto &p=pools[s];
-            for(int i=0;i<elePerNuma;++i){
+    void foreach(Func &&func) {
+        for (int s = 0; s < nNuma; ++s) {
+            auto &p = pools[s];
+            for (int i = 0; i < elePerNuma; ++i) {
                 std::forward<Func>(func)(p[i]);
             }
         }
@@ -609,6 +609,161 @@ protected:
     int elePerNuma;
     std::vector<std::unique_ptr<boost::lockfree::queue<int>>> freeObjs;
     std::vector<T *> pools;
+};
+
+// 没有顺序保证，既不是fifo也不是lifo
+// 如果总的资源数远大于CACHE_SIZE，可以开启激进优化，否则不要开启
+template<typename T, int CACHE_SIZE = 256, bool AGGRESSIVE_OPTIMIZATION = false>
+class ConcurrentContainer {
+public:
+    ConcurrentContainer() : cache(CACHE_SIZE) {
+        data.reserve(CACHE_SIZE);
+    }
+
+    ConcurrentContainer(ConcurrentContainer &&other) : cache(CACHE_SIZE) {
+        T t;
+        while (!other.cache.empty()) {
+            bool r = other.cache.pop(t);
+            assert(r);
+            if (!cache.push(t)) {
+                assert(false);
+            }
+        }
+        std::lock_guard lother(other.mutex);
+        if (!other.data.empty()) {
+            while (!other.data.empty()) {
+                if (!cache.push(other.data.back())) {
+                    break;
+                }
+                other.data.pop_back();
+            }
+            data.reserve(std::max((int) other.data.size(), CACHE_SIZE));
+            data.insert(data.end(), other.data.begin(), other.data.end());
+        }
+    }
+
+    void push(const T &x) {
+        if (!cache.push(x)) {
+            std::lock_guard<std::mutex> lock(mutex);
+            data.push_back(x);
+            if constexpr (AGGRESSIVE_OPTIMIZATION) {
+                T t;
+                if (cache.pop(t)) {
+                    data.emplace_back(std::move(t));
+                    if (cache.pop(t)) {
+                        data.emplace_back(std::move(t));
+                    }
+                }
+            }
+        }
+    }
+
+    bool pop(T &ans) {
+        if (!cache.pop(ans)) {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (data.empty()) {
+                return false;
+            }
+            ans = data.back();
+            data.pop_back();
+            if constexpr (AGGRESSIVE_OPTIMIZATION) {
+                if (!data.empty()) {
+                    if (cache.push(data.back())) {
+                        data.pop_back();
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+protected:
+    boost::lockfree::queue<T> cache;
+    std::vector<T> data;
+    std::mutex mutex;
+};
+
+// distbook按照512字节对齐
+template<int N_WAY = 2>
+class DistTablePool {
+public:
+    DistTablePool(int n, int bytePerVec) : n(n), bytePerVec(bytePerVec) {
+        sizePerTable = sizeof(float) * bytePerVec * 256;
+        assert(numa_available() >= 0);
+        nNuma = numa_max_node() + 1;
+        assert(n % nNuma == 0);
+        data.reserve(nNuma);
+        elePerSocket = (size_t) n / nNuma * bytePerVec * 256;
+        for (int s = 0; s < nNuma; ++s) {
+            data.emplace_back((float *) numa_alloc_onnode(sizeof(float) * elePerSocket, 512));
+            assert(data.back());
+            for (int i = 0; i < N_WAY; ++i) {
+                ptrs.emplace_back();
+            }
+            for (int i = 0; i < n / nNuma; ++i) {
+                auto ptr = data[s] + (size_t) i * (bytePerVec * 256);
+                int way = i % N_WAY + s * N_WAY;
+                ptrs[way].push(ptr);
+            }
+        }
+    }
+
+    DistTablePool(const DistTablePool &) = delete;
+
+    DistTablePool(DistTablePool &&) = delete;
+
+    ~DistTablePool() {
+        for (int s = 0; s < nNuma; ++s) {
+            if (data[s]) {
+                numa_free(data[s], (size_t) n / nNuma * sizePerTable);
+                data[s] = nullptr;
+            }
+        }
+    }
+
+    float *getNoWait() {
+        int cpu = sched_getcpu();
+        int socket = numa_node_of_cpu(cpu);
+        int way = (cpu / nNuma) % N_WAY;
+        way += socket * N_WAY;
+        float *ans;
+        if (ptrs[way].pop(ans)) {
+            return ans;
+        }
+        for (int i = socket * N_WAY; i < socket * N_WAY + N_WAY; ++i) {
+            if (i != way && ptrs[i].pop(ans)) {
+                return ans;
+            }
+        }
+        for (int i = 0; i < ptrs.size(); ++i) {
+            if (ptrs[i].pop(ans)) {
+                return ans;
+            }
+        }
+        return nullptr;
+    }
+
+    bool release(float *p) {
+        int socket;
+        int cpu = sched_getcpu();
+        for (socket = 0; socket < nNuma; ++socket) {
+            if (p >= data[socket] && p < data[socket] + elePerSocket) {
+                int way = (cpu / nNuma) % N_WAY;
+                ptrs[socket * N_WAY + way].push(p);
+                return true;
+            }
+        }
+        return false;
+    }
+
+protected:
+    int nNuma;
+    int n;
+    int bytePerVec;
+    int sizePerTable;
+    size_t elePerSocket;
+    std::vector<float *> data;
+    std::vector<ConcurrentContainer<float *>> ptrs;//(nNuma,N_WAY)
 };
 
 #endif //BI_INDEX_COMMON_UTILS_H
