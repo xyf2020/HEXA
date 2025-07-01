@@ -22,6 +22,14 @@
 #include <boost/lockfree/queue.hpp>
 #include <boost/thread/sync_bounded_queue.hpp>
 
+#ifdef  _DEBUG
+#define COLOR_WARNING "\033[33m"
+#define COLOR_RESET "\033[0m"
+#define WARNING(msg) std::cerr<<COLOR_WARNING <<"[WARNING]: "<<msg<<COLOR_RESET<<std::endl;
+#else
+#define WARNING(msg) (void(0))
+#endif
+
 #define NUM_ITER(_size, _blockSize)  (((_size)+(_blockSize)-1)/(_blockSize))
 
 #define FOREACH_BLOCK(_start, _end, _size, _blockSize) \
@@ -129,7 +137,8 @@ public:
     virtual inline void reset() = 0;
 
     virtual inline void forceReset() = 0;
-    inline int getN()const{
+
+    inline int getN() const {
         return n;
     }
 
@@ -254,13 +263,16 @@ protected:
 class VisitedTablePool;
 
 template<typename CleanFunc>
-class VisitedTableWrapper: public VisitedTable{
+class VisitedTableWrapper : public VisitedTable {
 public:
     friend class VisitedTablePool;
+
 protected:
-    VisitedTableWrapper(VisitedTable *table, VisitedTablePool *pool, CleanFunc cleanFunc) : VisitedTable(table->getN()),table(table),
+    VisitedTableWrapper(VisitedTable *table, VisitedTablePool *pool, CleanFunc cleanFunc) : VisitedTable(table->getN()),
+                                                                                            table(table),
                                                                                             cleanFunc(cleanFunc),
                                                                                             pool(pool) {}
+
 public:
     VisitedTableWrapper(const VisitedTableWrapper &) = delete;
 
@@ -272,26 +284,27 @@ public:
         }
     }
 
-    inline void set(int x) override{
+    inline void set(int x) override {
         table->set(x);
     }
 
-    inline bool isSet(int x) const override{
+    inline bool isSet(int x) const override {
         return table->isSet(x);
     }
 
-    inline bool checkAndSet(int x) override{
+    inline bool checkAndSet(int x) override {
         return table->checkAndSet(x);
     }
 
-    inline void reset() override{
+    inline void reset() override {
         table->reset();
     }
 
-    inline void forceReset() override{
+    inline void forceReset() override {
         table->forceReset();
     }
-    inline int getN() const{
+
+    inline int getN() const {
         return table->getN();
     }
 
@@ -318,7 +331,8 @@ public:
     virtual VisitedTable *getNoWait() = 0;
 
     virtual void release(VisitedTable *) = 0;
-    virtual void forceResetAll()=0;
+
+    virtual void forceResetAll() = 0;
 
     // 好处是无需手动释放
     VisitedTableWrapper<std::function<void(VisitedTable *, VisitedTablePool *)>> getWrapperNoWait() {
@@ -366,8 +380,9 @@ public:
         bool r = freeQueue.push(id);
         assert(r);
     }
-    void forceResetAll()override{
-        for(auto &x:tables){
+
+    void forceResetAll() override {
+        for (auto &x: tables) {
             x.forceReset();
         }
     }
@@ -388,13 +403,18 @@ public:
             int socket = i % nNuma;
             tables[socket].emplace_back(nItem, socket);
         }
+        int socket = numa_node_of_cpu(sched_getcpu());
         for (int i = 0; i < nNuma; ++i) {
+            if (numa_run_on_node(i)) {
+                WARNING("failed to change numa node");
+            }
             freeQueues.emplace_back(std::make_unique<boost::sync_bounded_queue<int>>(tables[i].size()));
             for (int j = 0; j < tables[i].size(); ++j) {
                 bool r = freeQueues[i]->try_push(j);
                 assert(r);
             }
         }
+        numa_run_on_node(socket);
     }
 
     VisitedTablePoolNUM(const VisitedTablePoolNUM &) = delete;
@@ -426,9 +446,10 @@ public:
         }
         assert(false);
     }
-    void forceResetAll()override{
-        for(auto &x:tables){
-            for(auto &y:x){
+
+    void forceResetAll() override {
+        for (auto &x: tables) {
+            for (auto &y: x) {
                 y.forceReset();
             }
         }
@@ -461,6 +482,133 @@ protected:
         getrusage(RUSAGE_SELF, &usage);
         return usage.ru_maxrss / 1024;
     }
+};
+
+template<typename T, typename... Args>
+class NumaAwarePool {
+public:
+    static constexpr int maxN = 128;
+
+    class Wrapper {
+    public:
+
+        Wrapper(T *obj, NumaAwarePool<T, Args...> &pool) : obj(obj), pool(pool) {
+        }
+
+        Wrapper() = delete;
+
+        Wrapper(const Wrapper &) = delete;
+
+        Wrapper(Wrapper &&other) {
+            obj = other.obj;
+            other.obj = nullptr;
+        }
+
+        ~Wrapper() {
+            if (obj) {
+                pool.release(obj);
+            }
+        }
+
+        T *get() {
+            return obj;
+        }
+
+    private:
+        T *obj;
+        NumaAwarePool<T, Args...> &pool;
+    };
+
+    // 第一个参数是一共构造多少个对象，后边传入对象构造函数的参数
+    NumaAwarePool(int n, Args &&... args) {
+        int socket = numa_node_of_cpu(sched_getcpu());
+        assert(numa_available() >= 0);
+        nNuma = numa_max_node() + 1;
+        pools.resize(nNuma);
+        assert(n % nNuma == 0);
+        elePerNuma = n / nNuma;
+        for (int s = 0; s < nNuma; ++s) {
+            numa_run_on_node(s);
+            pools[s] = (T *) numa_alloc_onnode(elePerNuma * sizeof(T), s);
+            for (int i = 0; i < elePerNuma; ++i) {
+                pools[s][i] = T(std::forward<Args>(args)...);
+            }
+        }
+        numa_run_on_node(socket);
+        freeObjs.resize(nNuma);
+        for (int s = 0; s < nNuma; ++s) {
+            freeObjs[s] = std::make_unique<boost::lockfree::queue<int>>(maxN);
+            for (int i = 0; i < elePerNuma; ++i) {
+                bool r = freeObjs[s]->push(i);
+                assert(r);
+            }
+        }
+    }
+
+    NumaAwarePool(const NumaAwarePool &) = delete;
+
+    NumaAwarePool(NumaAwarePool &&) = delete;
+
+    ~NumaAwarePool() {
+        for (int s = 0; s < nNuma; ++s) {
+            if (pools[s]) {
+                for (int i = 0; i < elePerNuma; ++i) {
+                    pools[s][i].~T();  // 显式调用析构函数
+                }
+                numa_free(pools[s], elePerNuma * sizeof(T));
+            }
+        }
+    }
+
+    T *getNoWait() {
+        int socket = numa_node_of_cpu(sched_getcpu());
+        int id;
+        if (freeObjs[socket]->pop(id)) {
+            return pools[socket] + id;
+        }
+        for (int s = 0; s < nNuma; ++s) {
+            if (freeObjs[s]->pop(id)) {
+                return pools[s] + id;
+            }
+        }
+        return nullptr;
+    }
+
+    Wrapper getWrapperNoWait() {
+        auto obj = getNoWait();
+        if (obj) {
+            return {obj, *this};
+        } else {
+            throw std::runtime_error("No free object!");
+        }
+    }
+
+    void release(T *obj) {
+        for (int s = 0; s < nNuma; ++s) {
+            int id = obj - pools[s];
+            if (id >= 0 && id < elePerNuma) {
+                bool r = freeObjs[s]->push(id);
+                assert(r);
+                return;
+            }
+        }
+    }
+
+    template<typename Func>
+    void foreach(Func && func){
+        for(int s=0;s<nNuma;++s){
+            auto &p=pools[s];
+            for(int i=0;i<elePerNuma;++i){
+                std::forward<Func>(func)(p[i]);
+            }
+        }
+    }
+
+protected:
+    int nNuma;
+    int elePerNuma;
+    std::vector<std::unique_ptr<boost::lockfree::queue<int>>> freeObjs;
+    std::vector<T *> pools;
 };
 
 #endif //BI_INDEX_COMMON_UTILS_H
