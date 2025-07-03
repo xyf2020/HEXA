@@ -695,7 +695,8 @@ public:
         data.reserve(nNuma);
         elePerSocket = (size_t) n / nNuma * bytePerVec * 256;
         for (int s = 0; s < nNuma; ++s) {
-            data.emplace_back((float *) numa_alloc_onnode(sizeof(float) * elePerSocket, 512));
+            rawData.emplace_back(numa_alloc_onnode(sizeof(float) * elePerSocket + 512, s));
+            data.emplace_back((float *) ((uintptr_t(rawData.back()) + 511) & ~511));
             assert(data.back());
             for (int i = 0; i < N_WAY; ++i) {
                 ptrs.emplace_back();
@@ -714,8 +715,9 @@ public:
 
     ~DistTablePool() {
         for (int s = 0; s < nNuma; ++s) {
-            if (data[s]) {
-                numa_free(data[s], (size_t) n / nNuma * sizePerTable);
+            if (rawData[s]) {
+                numa_free(rawData[s], (size_t) n / nNuma * sizePerTable + 512);
+                rawData[s] = nullptr;
                 data[s] = nullptr;
             }
         }
@@ -763,7 +765,69 @@ protected:
     int sizePerTable;
     size_t elePerSocket;
     std::vector<float *> data;
+    std::vector<void *> rawData;
     std::vector<ConcurrentContainer<float *>> ptrs;//(nNuma,N_WAY)
+};
+
+// todo 元素T的构造函数发生异常时，因为没有捕获，会导致id没有被添加会freeId，进而导致id丢失
+template<typename T, int CAPACITY = 256, int ALIGNAS = 64> requires std::move_constructible<T>
+class NontrivialConcurrentQueue {
+public:
+    NontrivialConcurrentQueue():usedId(CAPACITY),freeId(CAPACITY) {
+        data = (T *) std::aligned_alloc(ALIGNAS, sizeof(T) * CAPACITY);
+        assert(data);
+        for (int i = 0; i < CAPACITY; ++i) {
+            if (!freeId.push(i)) {
+                assert(false);
+            }
+        }
+    }
+    NontrivialConcurrentQueue(const NontrivialConcurrentQueue&)=delete;
+    NontrivialConcurrentQueue(NontrivialConcurrentQueue&&)=delete;
+
+    ~NontrivialConcurrentQueue() {
+        if (data) {
+            while (!usedId.empty()) {
+                int id;
+                if (!usedId.pop(id)) { assert(false); }
+                data[id].~T();
+            }
+            std::free(data);
+            data = 0;
+        }
+    }
+
+    bool push(const T &x) requires std::copy_constructible<T> {
+        int id;
+        if (!freeId.pop(id)) { return false; }
+        new(&data[id]) T(x);
+        if (!usedId.push(id)) { assert(false); }
+        return true;
+    }
+
+    bool push(T &&x) {
+        int id;
+        if (!freeId.pop(id)) {
+            return false;
+        }
+        new(&data[id]) T(std::move(x));
+        if (!usedId.push(id)) { assert(false); }
+        return true;
+    }
+
+    bool pop(T &x) {
+        int id;
+        if (!usedId.pop(id)) { return false; }
+        x = std::move(data[id]);
+        data[id].~T();
+        if (!freeId.push(id)) { assert(false); }
+        return true;
+    }
+
+protected:
+    T *data = 0;
+    boost::lockfree::queue<int> usedId;
+    boost::lockfree::queue<int> freeId;
 };
 
 #endif //BI_INDEX_COMMON_UTILS_H

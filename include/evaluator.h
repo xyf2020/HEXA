@@ -10,6 +10,7 @@
 #include <numeric>
 #include <chrono>
 #include <unordered_set>
+#include <omp.h>
 
 using std::string;
 
@@ -102,7 +103,7 @@ public:
         auto g2 = in.tellg();
     }
 
-    [[maybe_unused]] double evaluate(int k, const std::vector<std::vector<int>> &ans, int nThreads = 32) {
+    [[maybe_unused]] double evaluate(int k, const std::vector<std::vector<int>> &ans, int nThreads = omp_get_max_threads()) {
         assert(ans.size() <= nq);
         assert(k <= maxK);
         hits.resize(nq);

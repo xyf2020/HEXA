@@ -132,6 +132,9 @@ namespace reader_ns {
                 postGraphAdj.resize(nPostList * m);
                 in.read((char *) postGraphAdj.data(), sizeof(int) * postGraphAdj.size());
                 assert(post2cls.size() == nPostList);
+                // 读取postlist  graph 推荐的entry points
+                postGraphEntries.resize(nCls);
+                in.read((char *) postGraphEntries.data(), sizeof(int) * nCls);
             }
         }
 
@@ -163,6 +166,7 @@ namespace reader_ns {
         float *postListCentroids;
         vector<uint8_t> codes;
         vector<int> postGraphAdj;
+        vector<int> postGraphEntries;
     private:
         size_t groupOfs;
         size_t codesOfs;
@@ -394,7 +398,7 @@ namespace reader_ns {
             }
         }
 
-        inline size_t getLoadSize(int c)const {
+        inline size_t getLoadSize(int c) const {
             return NUM_ITER((size_t) efValueSize[c] + 4, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
         }
 
@@ -438,6 +442,10 @@ namespace reader_ns {
             }
         }
 
+        inline bool isLoaded(int c) const{
+            return efValues[c] != nullptr;
+        }
+
         void setTotalMemory(size_t totalMemory) {
             assert(memUsed <= totalMemory);
             memReserved = totalMemory;
@@ -449,7 +457,7 @@ namespace reader_ns {
             RandomUtils::sampleInteger(clsSamples, nCls, nSample);
             RandomUtils::shuffle(clsSamples.data(), clsSamples.size());
             vector<pair<double, double>> clsSizeTime;
-            std::cout<<"test load time: ";
+            std::cout << "test load time: ";
             for (auto c: clsSamples) {
                 size_t s = NUM_ITER((size_t) efValueSize[c] + 4, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
                 Timer timer;
@@ -458,12 +466,12 @@ namespace reader_ns {
                 timer.stop();
                 clsSizeTime.emplace_back((double) s / 1024 / 1024, timer.elapsed_milliseconds());
                 releaseGraph(c);
-                std::cout<<"( "<<c<<": "<<s/1024/1024<<"MB, "<<timer.elapsed_milliseconds()<<"ms ), ";
+                std::cout << "( " << c << ": " << s / 1024 / 1024 << "MB, " << timer.elapsed_milliseconds() << "ms ), ";
             }
-            std::cout<<std::endl;
+            std::cout << std::endl;
             clsSizeTime.erase(clsSizeTime.begin());
-            double a=regression_ns::linearFitNoIntercept(clsSizeTime,true);
-            std::cout<<"estimate load time: "<<a<<"MB/ms"<<std::endl<<std::endl;
+            double a = regression_ns::linearFitNoIntercept(clsSizeTime, true);
+            std::cout << "estimate load time: " << a << "MB/ms" << std::endl << std::endl;
             for (int c = 0; c < nCls; ++c) {
                 size_t s = NUM_ITER((size_t) efValueSize[c] + 4, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
                 estLoadTime.emplace_back((int) std::round(a * (double) s / 1024 / 1024));

@@ -35,7 +35,8 @@ public:
     ) : PhysicalMemoryMonitor(gb * 1024), reader(reader), CompressedClsGraphReader(graphFilename), qbs(queryBatchSize),
         RPQPivotReader(pivotFilename), PostListReader(codesFilename), memConstraint(gb * 1024),
         visitedTablePool(omp_get_max_threads(), std::max(maxClsSize, nPostList) + 1), pqResPerQuery(queryBatchSize),
-        largeHeapsPerThread(omp_get_max_threads()), mtxPqResPerQuery(queryBatchSize), distBooks(queryBatchSize) {
+        largeHeapsPerThread(omp_get_max_threads()), mtxPqResPerQuery(queryBatchSize), distBooks(queryBatchSize),
+        freeDistBookPool(queryBatchSize * 4, RPQPivotReader::bytePerVec), localPostTasks(omp_get_max_threads()),clsTasks(RPQPivotReader::nCls,ClsTask(queryBatchSize)){
         if constexpr (!std::is_same_v<vec_t, float>) {
             fQueries = (float *) std::aligned_alloc(std::min(SSD_BLOCK_SIZE, (dim & (-dim))),
                                                     sizeof(float) * dim * qbs);
@@ -53,13 +54,14 @@ public:
 #endif
         r = PhysicalMemoryMonitor::checkRemainingMem();
         std::cout << "remaining mem after estimating graph loading speed: " << r << "mb" << std::endl;
-        hitPosts.resize(omp_get_max_threads());
-        counters.resize(omp_get_max_threads(), vector<int>(nCls));
         clsWeights.reserve(nCls);
         clsQuery.reserve(nCls);
         for (int c = 0; c < nCls; ++c) {
             clsWeights.emplace_back(std::make_unique<std::atomic<int64_t>>(0));
             clsQuery.emplace_back(vector<int>(), std::make_unique<std::mutex>());
+        }
+        for (auto x: localPostTasks) {
+            x.reserve(std::max((int)x.capacity(), (qbs * 4 / omp_get_max_threads())));
         }
         // 测速
         getGraphSearchVelocity(16, qbs / 2);
@@ -88,7 +90,6 @@ public:
         std::for_each(clsQuery.begin(), clsQuery.end(), [](auto &x) {
             x.first.clear();
         });
-        //  第一步，搜索postList
 #pragma omp parallel for schedule(dynamic, 1) proc_bind(spread)
         for (int iq = 0; iq < nq; ++iq) {
             int tid = omp_get_thread_num();
@@ -102,14 +103,20 @@ public:
             }
             auto visitedTable = visitedTablePool.getWrapperNoWait();
             visitedTable.reset();
-            auto _wrapper = largeHeapsPerThread.getWrapperNoWait();
-            auto &pstCentRes = *_wrapper.get();
+            auto _wrapper1 = largeHeapsPerThread.getWrapperNoWait();
+            // 搜索最近的postlist
             std::function<float(const float *, const float *,
                                 int)> distFunc = QueryDistanceComputer<float, float, DistanceType::l2>::l2;
+            auto &pstCentRes = *_wrapper1.get();
+            vector<pair<float, int>> en(std::min(nCls, pstEfSearch)); // graph 搜索的entry points
+            for (int i = 0; i < en.size(); ++i) {
+                en[i] = {distFunc(fq, postListCentroids + (size_t) dim * postGraphEntries[i], dim),
+                         postGraphEntries[i]};
+            }
             beamSearch<float, float, std::function<float(const float *, const float *, int)>>(pstEfSearch, lookPst,
                                                                                               PostListReader::m,
                                                                                               nPostList, dim,
-                                                                                              nullptr,
+                                                                                              &en,
                                                                                               PostListReader::postGraphAdj,
                                                                                               pstCentRes,
                                                                                               visitedTable,
@@ -117,26 +124,48 @@ public:
                                                                                               postListCentroids,
                                                                                               distFunc);
             assert(pstCentRes.size() == lookPst);
-            auto &counter = counters[tid]; // 每个cls中需要查看的postlist数目。也就是在当前query下每个cls的权重
-            auto &hitPost = hitPosts[tid]; // 一共需要遍历的postlist数目
-            hitPost.clear();
-            hitPost.reserve(pstCentRes.size());
-            std::fill(counter.begin(), counter.end(), 0);
+            // 遍历搜索结果，映射到cls. 按照postlist id升序排列
+            vector<Unit> arr1;
+            arr1.reserve(lookPst);
             PRIORITY_QUEUE_TRAVERSE_AND_DELETE(pstCentRes, e, {
-                auto &i = e.second; // post list 编号
-                hitPost.emplace_back(i);
-                counter[post2cls[e.second]] += getPostListSize(i); // 这里表示的是，cls包含的postlist中，所有需要被查看的post list的大小之和
+                arr1.emplace_back(e);
             });
-            for (int c = 0; c < nCls; ++c) {
-                if (counter[c]) {
-                    clsWeights[c]->fetch_add(counter[c]);
-                    auto &t = clsQuery[c];
-                    std::lock_guard<std::mutex> lock(*t.second);
-                    t.first.emplace_back(iq);
+            std::sort(arr1.begin(), arr1.end(), [](const auto &a, const auto &b) -> bool {
+                return a.second < b.second;
+            });
+            {
+                bool flag = true; // globalPostTask是否还有空余空间供插入
+                auto &pstTasks = localPostTasks[tid];
+                auto assignTaskFunc = [&](PostListTask &&task) {
+                    if (task.nCodeOfBackFinished > 2000) { //  todo 简单的指标 之后可以修改
+                        clsTasks[task.cls].push(std::move(task));
+                    } else {
+                        if (flag) {
+                            flag = globalPostTasks.push(std::move(task));
+                        }
+                        if (!flag) {
+                            pstTasks.emplace_back(std::move(task));
+                        }
+                    }
+                };
+                PostListTask task(iq, post2cls[arr1.front().second]);
+                for (int i = 0; i < arr1.size(); ++i) {
+                    const auto &e = arr1[i];
+                    int c = post2cls[e.second];
+                    if (c != task.cls) {
+                        assignTaskFunc(std::move(task));
+                        assert(task.pids.empty());
+                        task.cls = c;
+                        task.nCodeOfBackFinished = 0;
+                    }
+                    task.pids.emplace_back(e.first, e.second - cls2postOffset[c]);
+                    task.nCodeOfBackFinished += post2IndicesOffset[e.second + 1] - post2IndicesOffset[e.second];
                 }
+                assignTaskFunc(std::move(task));
             }
+            // 现在已经切分到了每个cls，下面逐一判断每个cls的任务由谁执行
         }
-        // 现在得到了每个cls的权重
+
 #ifdef OUT_MEM_SEARCH_H_DEBUG
         std::cout << "cls weights: ";
         std::for_each(clsWeights.begin(), clsWeights.end(), [](auto &x) {
@@ -163,6 +192,7 @@ protected:
     using PostListReader::allIndices;
     using PostListReader::postListCentroids;
     using PostListReader::post2cls;
+
     struct PostListTask {
         /*
          *  每个线程工作的时候，把这个task从队列中取出来。然后每次从后向前取出要扫描的postlist id。完成一个就pop_back一下。
@@ -172,18 +202,54 @@ protected:
         int qid;
         int cls;
         int nCodeOfBackFinished;
+        int totalCodes; // 下面所有postlist的长度之和
         vector<std::pair<float, int>> pids; // float为query到postlist centroid的距离，int为postlist在cls内部的id
+        PostListTask():qid(-1),cls(-1),nCodeOfBackFinished(0){}
+        PostListTask(int qid, int cls) : qid(qid), cls(cls), nCodeOfBackFinished(0) {}
     };
 
+    // push支持并发安全，但是没有提供并发安全的读取方法
+    struct alignas(64) ClsTask {
+        std::atomic<int> count;
+        vector<PostListTask> postTasks;
+
+        explicit ClsTask(int qbs) : postTasks(qbs) {}
+
+        ClsTask(const ClsTask & other){
+            postTasks.assign(other.postTasks.begin(),other.postTasks.end());
+            count.store(other.count.load());
+        }
+
+        ClsTask(ClsTask && other):postTasks(std::move(other.postTasks)){
+            count.store(other.count.load());
+        }
+
+        void push(PostListTask &&task) {
+            int pos = count.fetch_add(1, std::memory_order_relaxed);
+            assert(pos < postTasks.size());
+            postTasks[pos] = std::move(task);
+        }
+
+        void push(const PostListTask &task) {
+            int pos = count.fetch_add(1, std::memory_order_relaxed);
+            assert(pos < postTasks.size());
+            postTasks[pos] = task;
+        }
+    };
+
+    static int constexpr globalPostTaskSize = 256;
+    vector<ClsTask> clsTasks;
     VisitedTablePoolNUM visitedTablePool;
     NumaAwarePool<priority_queue<Unit>> largeHeapsPerThread;
     vector<priority_queue<Unit>> pqResPerQuery; // 每个query的pq结果
-    vector<std::mutex> mtxPqResPerQuery;
-    static constexpr int maxNStoreDistBooks = 16; // 也就是下边每个map最大装几个
+    vector<std::mutex> mtxPqResPerQuery; // 访问pqResPerQuery的锁
+//    boost::lockfree::queue<PostListTask> globalPostTasks;
+    NontrivialConcurrentQueue<PostListTask,globalPostTaskSize,64> globalPostTasks;
+    vector<vector<PostListTask>> localPostTasks;// 每个线程自己的，减少并发度
+
+    DistTablePool<2> freeDistBookPool;
     vector<unordered_map<int, float *>> distBooks; // 每个query对应一个map，key是cls，value是distbook，尺寸为bytePerVec*256
 
-    vector<vector<int>> counters; // 每个线程
-    vector<vector<int>> hitPosts;// 每个线程
     vector<std::unique_ptr<std::atomic<int64_t>>> clsWeights;
     vector<pair<vector<int>, std::unique_ptr<std::mutex>>> clsQuery; // 每个cls包含哪些query
 

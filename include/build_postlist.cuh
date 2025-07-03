@@ -179,7 +179,8 @@ public:
                         // todo 解决不均衡的问题
 
                     }
-                    //这里对cls内不同postlist之间的顺序进行调整，作用待测试
+                    //这里对cls内不同postlist之间的顺序进行调整，可以增加压缩编码的压缩率。
+                    // 每个cls中，距离cls 中心最近的postlist centroids放在第一个，然后下一个postlist是还没有被添加的当中距离最后被添加的最近的那一个
                     {
                         auto fl2 = [](const float *x, const float *y, int dim) -> float {
                             float ans = 0;
@@ -372,7 +373,7 @@ public:
                     hnswlib::HierarchicalNSW<vec_t> alg(&space, totalPostlist, m / 2, efConstruction);
                     vector<int> order;
                     order.reserve(totalPostlist);
-                    {
+                    {// 设置插入顺序，避免一个postlist接着一个postlist的插入，因为这会产生分布漂移
                         std::list<vector<int>> tmpList;
                         int t = 0;
                         for (int c = 0; c < nCls; ++c) {
@@ -383,7 +384,7 @@ public:
                             }
                             std::reverse(tmpList.back().begin(), tmpList.back().end());
                         }
-                        assert(t==totalPostlist);
+                        assert(t == totalPostlist);
                         while (!tmpList.empty()) {
                             for (auto it = tmpList.begin(); it != tmpList.end();) {
                                 if (it->empty()) {
@@ -425,6 +426,72 @@ public:
             assert(extractor.getN() == totalPostlist);
             vector<int> adj((size_t) totalPostlist * m);
             extractor.extractLevel0(adj.data());
+            // 寻找合适的entrypoints
+            vector<int> entries;
+            entries.reserve(nCls);
+            {
+                vector<int> candidates(1, 0);
+                candidates.reserve(nCls);
+                for (int i = 0; i < nCls - 1; ++i) {
+                    candidates.emplace_back(candidates.back() + postlistSizeList[i].size());
+                }
+                assert(candidates.back() + postlistSizeList[nCls - 1].size() == totalPostlist);
+                vector<float> cddVecs;
+                cddVecs.reserve(nCls * dim);
+                vector<float> ctr(dim);
+                {
+                    vector<double> dctr(dim, 0);
+                    for (int c = 0; c < nCls; ++c) {
+                        auto p = allCentroids.data() + (size_t) dim * candidates[c];
+                        cddVecs.insert(cddVecs.end(), p, p + dim);
+                        for (int d = 0; d < dim; ++d) {
+                            dctr[d] += static_cast<double>(p[d]);
+                        }
+                    }
+                    for (int d = 0; d < dim; ++d) {
+                        ctr[d] = dctr[d] / nCls;
+                    }
+                }
+                vector<bool> visited(nCls, false);
+                vector<float> minDistToEps(nCls);
+                {// 找到第一个ep
+                    vector<float> tmp(nCls);
+                    for (int i = 0; i < nCls; ++i) {
+                        tmp[i] = l2(ctr.data(), cddVecs.data() + (size_t) i * dim,dim);
+                    }
+                    int firstEp = std::distance(tmp.begin(), std::min_element(tmp.begin(), tmp.end()));
+                    entries.emplace_back(firstEp);
+                    visited[firstEp] = true;
+                    for (int i = 0; i < nCls; ++i) {
+                        if (visited[i]) {
+                            minDistToEps[i] = std::numeric_limits<float>::min();
+                        } else {
+                            minDistToEps[i] = l2(cddVecs.data() + dim * firstEp, cddVecs.data() + dim * i, dim);
+                        }
+                    }
+                }
+                while (entries.size() < nCls) {
+                    auto it = std::max_element(minDistToEps.begin(), minDistToEps.end());
+                    assert(*it >= 0);
+                    int ep = std::distance(minDistToEps.begin(), it);
+                    assert(!visited[ep]);
+                    entries.emplace_back(ep);
+                    visited[ep] = true;
+                    for (int i = 0; i < nCls; ++i) {
+                        if (visited[i]) {
+                            minDistToEps[i] = std::numeric_limits<float>::min();
+                        } else {
+                            minDistToEps[i] = std::min(minDistToEps[i],
+                                                       l2(cddVecs.data() + dim * ep, cddVecs.data() + dim * i, dim));
+                        }
+                    }
+                }
+                // 现在entries中装的是cls的编号，需要转化为postlist的编号
+                for (int c = 0; c < nCls; ++c) {
+                    entries[c] = candidates[entries[c]];
+                }
+            }
+
             // 写入文件
             std::cout << "m pos: " << out.tellp() << std::endl;
             write(m);
@@ -433,6 +500,7 @@ public:
             write(graphOffset);
             out.seekp(graphOffset, out.beg);
             out.write((const char *) adj.data(), sizeof(int) * totalPostlist * m);
+            out.write((const char *) entries.data(), sizeof(int) * nCls);
         }
     }
 
