@@ -26,7 +26,7 @@ using std::vector, std::list, std::unordered_map;
 template<typename T>
 class FileVectorReader {
 public:
-    FileVectorReader(const std::string &filename) : rings(MAX_NUM_THREAD), filename(filename) {
+    FileVectorReader(const std::string &filename) : rings(MAX_NUM_THREAD), filename(filename), batch(-1) ,batchRings(MAX_NUM_THREAD){
         fd = open(filename.c_str(), O_RDONLY);
         if (fd == -1) {
             biindex::cerr << "error when open file: " << filename << std::endl;
@@ -54,6 +54,33 @@ public:
         close(fd);
     }
 
+    // 获取到的ctx取值就是0到batch-1
+    bool batchRegister(int batch) {
+        assert(batch > 0);
+        assert(batch<=MAX_NUM_THREAD);
+        assert(this->batch == -1);
+        this->batch=batch;
+        for (int i = 0; i < batch; ++i) {
+            if (io_uring_queue_init(URING_QUEUE_DEPTH, &(batchRings[i]), 0)) {
+                for (int j = 0; j < i; ++j) {
+                    io_uring_queue_exit(&(batchRings[j]));
+                }
+                batch = -1;
+                batchRings.clear();
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void batchDeregister() {
+        assert(batch > 0);
+        for (int j = 0; j < batch; ++j) {
+            io_uring_queue_exit(&(batchRings[j]));
+        }
+        batch = -1;
+    };
+
     // return the ctx -1 for failed
     int registerThread() {
         auto threadId = std::this_thread::get_id();
@@ -69,7 +96,7 @@ public:
         freeRing.pop_front();
         ringIndices.insert(std::make_pair(threadId, ctx));
         io_uring_queue_init(URING_QUEUE_DEPTH, &(rings[ctx]), 0); // flag?
-        return ctx;
+        return -1-ctx;
     }
 
     void deregisterThread() {
@@ -90,7 +117,15 @@ public:
     }
 
     void readVectors(int ctx, uint32_t n, const uint32_t *indices, T *data) {
-        auto pring = &(rings[ctx]);
+        decltype(&(rings[0])) pring;
+        if(ctx<=-1){
+            ctx = -1-ctx;
+            pring = &(rings[ctx]);
+        }else if(ctx<batch){
+            pring = &(batchRings[ctx]);
+        }else{
+            assert(false && "wrong ctx");
+        }
         struct io_uring_sqe *sqe;
         struct io_uring_cqe *cqe;
         int start = 0, complete = 0, expect = n;
@@ -136,7 +171,15 @@ public:
 // len为子向量的长度，元素个数
 // data 长度: n*len
     void readSubVectors(int ctx, uint32_t n, const uint32_t *indices, int offset, int len, T *data) {
-        auto pring = &(rings[ctx]);
+        decltype(&(rings[0])) pring;
+        if(ctx<=-1){
+            ctx = -1-ctx;
+            pring = &(rings[ctx]);
+        }else if(ctx<batch){
+            pring = &(batchRings[ctx]);
+        }else{
+            assert(false && "wrong ctx");
+        }
         struct io_uring_sqe *sqe;
         struct io_uring_cqe *cqe;
         int start = 0, complete = 0, expect = n;
@@ -202,6 +245,9 @@ private:
     list<int> freeRing;
     unordered_map<std::thread::id, int> ringIndices;
     std::string filename;
+    int batch;
+    vector<struct io_uring> batchRings;
+
 };
 
 #endif //BI_INDEX_ABSTRACT_VECTOR_READER_H

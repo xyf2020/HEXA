@@ -11,6 +11,8 @@
 #include<fstream>
 #include <cstdlib>
 #include <mutex>
+#include <numeric>
+#include <ranges>
 #include <fcntl.h>
 #include "defaults.h"
 #include "random_utils.h"
@@ -135,6 +137,13 @@ namespace reader_ns {
                 // 读取postlist  graph 推荐的entry points
                 postGraphEntries.resize(nCls);
                 in.read((char *) postGraphEntries.data(), sizeof(int) * nCls);
+                for (int i = 0; i < nPostList; ++i) {
+                    int c = post2cls[i];
+                    int j = post2IndicesOffset[i] - cls2IndicesOffset[c];
+                    assert(j >= 0);
+                    assert(j < getClsSize(c));
+                    post2clsLocalIndices.emplace_back(j);
+                }
             }
         }
 
@@ -162,6 +171,7 @@ namespace reader_ns {
         vector<int> cls2IndicesOffset;
         vector<int> cls2postOffset;
         vector<int> post2IndicesOffset;
+        vector<int> post2clsLocalIndices; // global postlist编号映射到所属的cls内的postlist中心最近的向量的编号，向量编号为cls内的编号，所以其最大值为cls的size-1
         vector<uint16_t> post2cls;
         float *postListCentroids;
         vector<uint8_t> codes;
@@ -382,6 +392,11 @@ namespace reader_ns {
             for (int c = 0; c < nCls; ++c) {
                 mtxes.emplace_back(std::make_unique<std::mutex>());
             }
+            auto range = std::views::iota(0, nCls) | std::views::transform([this](int c) {
+                return this->getLoadSize(c);
+            });
+            std::cout << "total graph size: " << std::accumulate(range.begin(), range.end(), 0) / (1024 * 1024) << "mb"
+                      << std::endl;
             efDecoders.resize(nCls, nullptr);
         }
 
@@ -398,6 +413,7 @@ namespace reader_ns {
             }
         }
 
+        // 单位byte
         inline size_t getLoadSize(int c) const {
             return NUM_ITER((size_t) efValueSize[c] + 4, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
         }
@@ -442,7 +458,7 @@ namespace reader_ns {
             }
         }
 
-        inline bool isLoaded(int c) const{
+        inline bool isLoaded(int c) const {
             return efValues[c] != nullptr;
         }
 
@@ -486,7 +502,6 @@ namespace reader_ns {
     protected:
         int nCls;
         vector<uint32_t> efValueSize;
-        vector<int> clsSize;
         vector<size_t> efValuesPos;
         vector<uint8_t> minCodeLens;
         vector<vector<HuffmanNode>> huffmanTrees;
@@ -500,6 +515,32 @@ namespace reader_ns {
         std::mutex readMtx;
         vector<std::unique_ptr<std::mutex>> mtxes;
         vector<int> estLoadTime; // 单位ms
+    private:
+        vector<int> clsSize;
+    };
+
+    class ClsGraphEPReader {
+    public:
+        ClsGraphEPReader(const std::string &filename) {
+            std::ifstream in(filename, std::ios::binary);
+            auto read = [&in](auto &x) {
+                in.read((char *) &x, sizeof(x));
+            };
+            read(nCls);
+            int t;
+            eps.resize(nCls);
+            for (int c = 0; c < nCls; ++c) {
+                read(t);
+                eps[c].resize(t);
+            }
+            for (int c = 0; c < nCls; ++c) {
+                in.read((char *) eps[c].data(), eps[c].size() * sizeof(int));
+            }
+        }
+
+    protected:
+        int nCls;
+        vector<vector<int>> eps; // 这里是points的cls-local id
     };
 }
 #endif //BI_INDEX_READER_H

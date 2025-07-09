@@ -13,13 +13,19 @@
 #include "graph_builder.cuh"
 #include "build_rpq.cuh"
 #include "in_mem_ivf_graph_searcher.cuh"
+
 #define BI_INDEX_BUILD_POSTLIST_CUH_DEBUG
+
 #include "build_postlist.cuh"
+
 #undef BI_INDEX_BUILD_POSTLIST_CUH_DEBUG
+
 #include "postlist_searcher.h"
 #include "reader.h"
 #include "elias_fano_compressor.h"
-int main(){
-    std::cout<<"hello world"<<std::endl;
+#include "build_ep_for_clsgraph.cuh"
+
+int main() {
+    std::cout << "hello world" << std::endl;
     return 0;
 }

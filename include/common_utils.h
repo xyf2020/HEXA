@@ -20,7 +20,9 @@
 #include <mutex>
 #include <numa.h>
 #include <boost/lockfree/queue.hpp>
+#include <boost/lockfree/spsc_queue.hpp>
 #include <boost/thread/sync_bounded_queue.hpp>
+#include <malloc.h>
 
 #ifdef  _DEBUG
 #define COLOR_WARNING "\033[33m"
@@ -43,7 +45,24 @@
         auto &__c=__pq.getContainer();            \
         for(auto &__ele:__c){                       \
             {__action;}                            \
-        }                                         \
+        }                                                        \
+        __c.clear();                                             \
+        __q = std::move(static_cast<decltype(__q)>(__pq));       \
+    assert(__q.size()==0);                                                    \
+    }while(0);
+
+#define PRIORITY_QUEUE_REVERSED_TRAVERSE_AND_DELETE(__q, __ele, __action) \
+    do{                                                        \
+        static_assert(is_priority_queue<std::remove_cvref_t<decltype(__q)>>::value, "Must be a std::priority_queue!"); \
+        __PriorityQueue __pq(std::move(__q));       \
+        auto &__c=__pq.getContainer();            \
+        for(auto __it=__c.rbegin();__it!=__c.rend();++__it){              \
+            auto &__ele = *(__it);                                                              \
+            {__action;}                            \
+        }                                                        \
+        __c.clear();                                             \
+        __q = std::move(static_cast<decltype(__q)>(__pq));       \
+    assert(__q.size()==0);                                                    \
     }while(0);
 
 // 维度topk，x为待插入元素，k为队列长度限制。如果是大顶堆，那么久维护最小的k个；如果是小顶堆，就维护最大的k个
@@ -63,11 +82,26 @@
     }while(0);
 
 #define CLEAR_PRIORITY_QUEUE(__q) \
-    {                             \
-        while(!(__q).empty()){    \
-            (__q).pop();                          \
-        }                              \
-    }
+    do{                             \
+        static_assert(is_priority_queue<std::remove_cvref_t<decltype(__q)>>::value, "Must be a std::priority_queue!"); \
+        if(!__q.empty()){                          \
+        __PriorityQueue __pq(std::move(__q));                                                                          \
+        __pq.getContainer().clear();\
+        __q=std::move(__pq);      \
+        assert(__pq.empty());     \
+        }\
+    }while(0)
+
+#define PRIORITY_QUEUE_GET_CONTENT_AND_DELETE(__q, __vec) \
+    do{                                                   \
+        static_assert(is_priority_queue<std::remove_cvref_t<decltype(__q)>>::value, "Must be a std::priority_queue!"); \
+        static_assert(std::is_same_v<std::remove_reference_t<decltype(__q)>::container_type, decltype(__vec)>);                                                 \
+       __PriorityQueue __pq(std::move(__q));              \
+       if(__vec.capacity()){__vec.clear();__q = std::move(__vec);}                                                   \
+       __vec = std::move(__pq.getContainer());\
+    }while(0);
+
+uint32_t getNCPUs() noexcept;
 
 template<typename T>
 struct is_priority_queue : std::false_type {
@@ -478,9 +512,11 @@ protected:
 
     // 单位mb
     size_t _checkMem() {
-        struct rusage usage;
-        getrusage(RUSAGE_SELF, &usage);
-        return usage.ru_maxrss / 1024;
+//        struct rusage usage;
+//        getrusage(RUSAGE_SELF, &usage);
+//        return usage.ru_maxrss / 1024;
+        struct mallinfo2 mi = mallinfo2();
+        return (mi.uordblks + mi.hblkhd) / (1024 * 1024);
     }
 };
 
@@ -773,7 +809,7 @@ protected:
 template<typename T, int CAPACITY = 256, int ALIGNAS = 64> requires std::move_constructible<T>
 class NontrivialConcurrentQueue {
 public:
-    NontrivialConcurrentQueue():usedId(CAPACITY),freeId(CAPACITY) {
+    NontrivialConcurrentQueue() : usedId(CAPACITY), freeId(CAPACITY) {
         data = (T *) std::aligned_alloc(ALIGNAS, sizeof(T) * CAPACITY);
         assert(data);
         for (int i = 0; i < CAPACITY; ++i) {
@@ -782,8 +818,10 @@ public:
             }
         }
     }
-    NontrivialConcurrentQueue(const NontrivialConcurrentQueue&)=delete;
-    NontrivialConcurrentQueue(NontrivialConcurrentQueue&&)=delete;
+
+    NontrivialConcurrentQueue(const NontrivialConcurrentQueue &) = delete;
+
+    NontrivialConcurrentQueue(NontrivialConcurrentQueue &&) = delete;
 
     ~NontrivialConcurrentQueue() {
         if (data) {
@@ -828,6 +866,72 @@ protected:
     T *data = 0;
     boost::lockfree::queue<int> usedId;
     boost::lockfree::queue<int> freeId;
+};
+
+// todo 构造如果发生异常，会造成数据丢失
+template<typename T, int CAPACITY = 256, int ALIGNAS = 64> requires std::move_constructible<T> && (CAPACITY > 0)
+class NontrivialSPSCQueue {
+public:
+    NontrivialSPSCQueue() : usedId(CAPACITY), freeId(CAPACITY) {
+        data = (T *) std::aligned_alloc(ALIGNAS, sizeof(T) * CAPACITY);
+        assert(data);
+        for (int i = 0; i < CAPACITY; ++i) {
+            if (!freeId.push(i)) {
+                assert(false);
+            }
+        }
+    }
+
+    ~NontrivialSPSCQueue() {
+        if (data) {
+            while (!usedId.empty()) {
+                int id;
+                if (!usedId.pop(id)) { assert(false); }
+                data[id].~T();
+            }
+            std::free(data);
+            data = 0;
+        }
+    }
+
+    bool push(T &&x) {
+        int id;
+        if (!freeId.pop(id)) { return false; }
+        new(&data[id]) T(std::move(x));
+        if (!usedId.push(id)) { assert(false); }
+        return true;
+    }
+
+    bool push(const T &x) requires std::copy_constructible<T> {
+        int id;
+        if (!freeId.pop(id)) { return false; }
+        new(&data[id]) T(x);
+        if (!usedId.push(id)) { assert(false); }
+        return true;
+    }
+
+    bool pop(T &x) {
+        int id;
+        if (!usedId.pop(id)) { return false; }
+        x = std::move(data[id]);
+        data[id].~T();
+        if (!freeId.push(id)) { assert(false); }
+        return true;
+    }
+
+    int getSizeFromConsumer() {
+        return usedId.read_available();
+    }
+
+    int getSizeFromProducer() {
+        return CAPACITY - usedId.write_available();
+    }
+
+
+protected:
+    T *data = 0;
+    boost::lockfree::spsc_queue<int> freeId;
+    boost::lockfree::spsc_queue<int> usedId;
 };
 
 #endif //BI_INDEX_COMMON_UTILS_H

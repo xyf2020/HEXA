@@ -15,8 +15,9 @@ add_executable(build_index main_build_index.cu ${SOURCE_FILES})
 #)
 
 set(PARAM_SETS
-    "build_index_sift1m::--config /home/xuyifei/projects/bi_index/inis/sift1m.ini --clear_middle_result false"
-    "build_index_sift10m::--config /home/xuyifei/projects/bi_index/inis/sift10m.ini --clear_middle_result false"
+    "build_index_sift1m::--config /home/xuyifei/projects/bi_index/inis/sift1m.ini --clear_middle_result false --reuse true"
+    "build_index_sift10m::--config /home/xuyifei/projects/bi_index/inis/sift10m.ini --clear_middle_result false --reuse true"
+        "build_index_sift100m::--config /home/xuyifei/projects/bi_index/inis/sift100m.ini --clear_middle_result false --reuse true"
 )
 # 为每组参数生成脚本
 foreach(param_set ${PARAM_SETS})
@@ -62,6 +63,7 @@ add_executable(search main_search.cpp ${SOURCE_FILES})
 set(PARAM_SETS
         "search_sift1m::--config /home/xuyifei/projects/bi_index/inis/sift1m.ini"
         "search_sift10m::--config /home/xuyifei/projects/bi_index/inis/sift10m.ini"
+        "search_sift100m::--config /home/xuyifei/projects/bi_index/inis/sift100m.ini"
 )
 foreach(param_set ${PARAM_SETS})
     # 解析参数组名称和参数

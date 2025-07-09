@@ -3,25 +3,27 @@
 //
 #include <cstdint>
 #include <fstream>
+#include <thread>
 #include "common_utils.h"
 
-namespace biindex{
-    void stringToLower(std::string &str){
-        std::transform(str.begin(),str.end(),str.begin(),::tolower);
+namespace biindex {
+    void stringToLower(std::string &str) {
+        std::transform(str.begin(), str.end(), str.begin(), ::tolower);
     }
 
-    void checkPathPrefix(std::string &str){
+    void checkPathPrefix(std::string &str) {
         if (!str.ends_with('/')) {
             str += '/';
         }
-        if(!std::filesystem::exists(str)){
+        if (!std::filesystem::exists(str)) {
             std::filesystem::create_directory(str);
-            std::cout<<"build directory: "<<str<<std::endl;
+            std::cout << "build directory: " << str << std::endl;
         }
     }
 }
-std::string getUniqueTmpFile(const std::string &path){
-    namespace fs=std::filesystem;
+
+std::string getUniqueTmpFile(const std::string &path) {
+    namespace fs = std::filesystem;
     static int counter = 1;
     std::string filename;
     fs::path filepath;
@@ -34,7 +36,7 @@ std::string getUniqueTmpFile(const std::string &path){
     return filepath.string();
 }
 
-uint32_t alignToPowerOfTwo(uint32_t x){
+uint32_t alignToPowerOfTwo(uint32_t x) {
     if (x == 0) return 1;  // 处理0的特殊情况
     x--;                   // 处理已经是2的幂的情况
     x |= x >> 1;  // 填充低位1
@@ -43,4 +45,8 @@ uint32_t alignToPowerOfTwo(uint32_t x){
     x |= x >> 8;
     x |= x >> 16;
     return x + 1;
+}
+
+uint32_t getNCPUs() noexcept{
+    return std::thread::hardware_concurrency();
 }

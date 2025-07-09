@@ -250,8 +250,8 @@ public:
                 break;
             }
             work.pop();
-            neighborGetter->getNeighbor(u.second,nbs);
-            for (const auto v:nbs) {
+            neighborGetter->getNeighbor(u.second, nbs);
+            for (const auto v: nbs) {
                 const uint8_t *pc = codes + (size_t) v * bytePerVec;
                 __builtin_prefetch(pc, 0, 0);
                 if (!visitedTable.checkAndSet(v)) {
@@ -279,14 +279,14 @@ public:
         while (candidates.size() > K) {
             candidates.pop();
         }
-        while (!candidates.empty()) {
-            auto u = candidates.top();
-            candidates.pop();
-            res.emplace(u.first, indices[u.second]);
-            if (res.size() > K) {
+        PRIORITY_QUEUE_REVERSED_TRAVERSE_AND_DELETE(candidates, e, {
+            if(res.size()<K){
+                res.emplace(e.first, indices[e.second]);
+            }else if(res.top().first>e.first){
                 res.pop();
+                res.emplace(e.first, indices[e.second]);
             }
-        }
+        });
     }
 
     // 通过distFunc指定的距离度量进行搜索，要求距离越近越好。如果是cosine距离，要取负
@@ -357,9 +357,14 @@ public:
         while (candidates.size() > K) {
             candidates.pop();
         }
-        PRIORITY_QUEUE_TRAVERSE_AND_DELETE(candidates, u, {
-            PRIORITY_QUEUE_MAINTAIN_TOP_K(res, u, K);
-        });
+        if(res.empty()){
+            std::swap(res,candidates);
+            CLEAR_PRIORITY_QUEUE(candidates);
+        }else {
+            PRIORITY_QUEUE_REVERSED_TRAVERSE_AND_DELETE(candidates, u, {
+                PRIORITY_QUEUE_MAINTAIN_TOP_K(res, u, K);
+            });
+        }
     }
 };
 

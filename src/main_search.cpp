@@ -8,7 +8,12 @@
 #include "config.h"
 #include "evaluator.h"
 #include "file_vector_reader.h"
+
+#define OUT_MEM_SEARCH_H_DEBUG
+
 #include "out_mem_searcher.h"
+
+#undef OUT_MEM_SEARCH_H_DEBUG
 
 namespace po = boost::program_options;
 using std::string, std::priority_queue, std::pair;
@@ -30,29 +35,33 @@ void run() {
     int qbs = std::min(config.query.queryBatchSize, nq);
     OutMemSearcher<vec_t, res_t, distanceType> searcher(config.query.memoryLimit, qbs, config.basic.pivotFilename,
                                                         config.basic.codePostListFilename,
-                                                        config.basic.compressGraphFilename, reader);
+                                                        config.basic.compressGraphFilename,
+                                                        config.basic.clsgraphEntriesFilename, reader);
     vector<priority_queue<pair<res_t, int>>> resQ;
     vector<vector<int>> res;
     resQ.resize(qbs);
     res.resize(nq);
     int64_t totalTime = 0;
     FOREACH_BLOCK(start, end, nq, qbs) {
+        std::cout << std::endl << "start to query [" << start << ", " << end << "]" << std::endl;
         Timer timer;
         timer.start();
         searcher.search(end - start, queryVecs.data() + (size_t) start * dim, config.query.K, config.query.lookVec,
                         config.query.lookPost, config.query.efSearchTop, config.query.efSearchBottom, resQ);
         timer.stop();
-        totalTime+=timer.elapsed_milliseconds();
-        for(int i=start;i<end;++i){
+        std::cout<<"time: "<<timer.elapsed_milliseconds()<<"ms"<<std::endl;
+        totalTime += timer.elapsed_milliseconds();
+        for (int i = start; i < end; ++i) {
             res[i].reserve(config.query.K);
-            PRIORITY_QUEUE_TRAVERSE_AND_DELETE(resQ[i-start],ele,{
+            PRIORITY_QUEUE_TRAVERSE_AND_DELETE(resQ[i - start], ele, {
                 res[i].emplace_back(ele.second);
             });
+            assert(resQ[i-start].empty());
         }
     }
-    std::cout<<"total search time: "<<totalTime<<"ms"<<std::endl;
+    std::cout << "total search time: " << totalTime << "ms" << std::endl;
     RecallEvaluator evaluator(config.basic.groundTruthFilename);
-    evaluator.evaluate(config.query.K,res);
+    evaluator.evaluate(config.query.K, res);
 
 
     std::cout << "search done" << std::endl;

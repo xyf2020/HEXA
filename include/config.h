@@ -28,6 +28,7 @@ public:
         string codePostListFilename;
         string graphFilename;
         string compressGraphFilename;
+        string clsgraphEntriesFilename;
     } basic;
     struct {
         int nCls;
@@ -107,7 +108,8 @@ protected:
                 prefix + "_pq_codes.bin",
                 prefix + "_pq_codes_postlist.bin",
                 prefix + "_graph.bin",
-                prefix + "_cp_graph.bin"
+                prefix + "_cp_graph.bin",
+                prefix + "_clsgraph_eps.bin"
         };
         buildRPQ = {
                 (int32_t) iniReader.GetInteger("build_rpq", "nCls", 1000),
@@ -127,7 +129,7 @@ protected:
                 (int32_t) iniReader.GetInteger("build_cls_graph", "degree", 32),
                 (int32_t) iniReader.GetInteger("build_cls_graph", "efConstruction", 100)
         };
-        query={
+        query = {
                 (int32_t) iniReader.GetInteger("query", "queryBatchSize", 1000),
                 (int32_t) iniReader.GetInteger("query", "memoryLimit", 10),
                 (int32_t) iniReader.GetInteger("query", "K", 100),

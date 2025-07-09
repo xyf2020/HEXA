@@ -32,6 +32,7 @@ test(int qbs, int gb, int pstEfSearch, int vecEfSearch, int lookPst, int lookVec
     string pivotsFilename = prefix + "_pivots_rpq.bin";
     string codesFilename = prefix + "_pq_codes_subgroup.bin";
     string graphFilename = prefix + "_graph.bin";
+    string clsGraphEPFilename=prefix +"_clsgraph_eps.bin";
     int nq, dim;
     vector<vec_t> queryVecs;
     {
@@ -44,7 +45,7 @@ test(int qbs, int gb, int pstEfSearch, int vecEfSearch, int lookPst, int lookVec
     }
     FileVectorReader<vec_t> reader(baseFilename);
     vector<priority_queue<pair<res_t,int>>> ans;
-    OutMemSearcher<vec_t, res_t, distanceType> searcher(gb, qbs, pivotsFilename, codesFilename, graphFilename, reader);
+    OutMemSearcher<vec_t, res_t, distanceType> searcher(gb, qbs, pivotsFilename, codesFilename, graphFilename,clsGraphEPFilename, reader);
     int64_t totalTime=0;
     FOREACH_BLOCK(st, ed, nq, qbs) {
         Timer timer;
