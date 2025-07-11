@@ -398,9 +398,18 @@ namespace reader_ns {
             std::cout << "total graph size: " << std::accumulate(range.begin(), range.end(), 0) / (1024 * 1024) << "mb"
                       << std::endl;
             efDecoders.resize(nCls, nullptr);
+            awake.forceStopSignal = false;
+            readerThread = std::thread(&CompressedClsGraphReader::readerThreadFunc, this);
         }
 
         ~CompressedClsGraphReader() {
+            awake.forceStopSignal = true;
+            {
+                std::lock_guard<std::mutex> l(awake.mtx);
+                awake.cv.notify_one();
+            }
+            readerThread.join();
+            std::cout << "readerThread exited" << std::endl;
             close(fd);
             for (int c = 0; c < nCls; ++c) {
                 if (efDecoders[c]) {
@@ -413,6 +422,68 @@ namespace reader_ns {
             }
         }
 
+        // 专门处理异步的读取请求
+        void readerThreadFunc() {
+            while (true) {
+                if (tasks.empty() && !awake.forceStopSignal) {
+                    std::unique_lock l1(awake.mtx);
+                    if (this->tasks.empty() && !this->awake.forceStopSignal) {
+                        awake.cv.wait(l1, [this]() -> bool {
+                            return !this->tasks.empty() || this->awake.forceStopSignal;
+                        });
+                    }
+                }
+                if (awake.forceStopSignal) { return; }
+                assert(!tasks.empty());
+                decltype(tasks)::value_type task;
+                {
+                    std::lock_guard l2(tasksMtx);
+                    task = std::move(tasks.front());
+                    tasks.pop_front();
+                }
+                auto &[c, m, cv] = task;
+                if (efDecoders[c]) { continue; }
+                {
+                    std::unique_lock<std::mutex> l3(*(mtxes[c])); // 对c的访问安全
+                    if (!efDecoders[c]) {
+                        assert(!efValues[c]);
+                        size_t s = getLoadSize(c);
+                        if (memUsed + s > memReserved) { // 如果空间不够
+                            needMoreMemoryFlag.store(true);
+                            std::unique_lock l1(awake.mtx); // 等待直到空间够用
+                            if (memUsed + s > memReserved) {
+                                awake.cv.wait(l1, [this, s]() -> bool {
+                                    return memUsed + s <= memReserved;
+                                });
+                            }
+                            needMoreMemoryFlag.store(false);
+                        }
+                        assert(memUsed + s <= memReserved);
+                        efValues[c] = (uint8_t *) std::aligned_alloc(SSD_BLOCK_SIZE, s);
+                        assert(efValues[c]);
+                        memUsed += s;
+                        {
+                            std::lock_guard l4(readMtx); // read ssd 安全
+                            lseek(fd, efValuesPos[c], SEEK_SET);
+                            ssize_t byteRead = read(fd, efValues[c], s);
+                            assert(byteRead != -1);
+                            assert(NUM_ITER(byteRead, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE == s);
+                        }
+                        efValues[c][efValueSize[c]] = 0;
+                        efValues[c][efValueSize[c] + 1] = 0;
+                        efValues[c][efValueSize[c] + 2] = 0;
+                        efDecoders[c] = new EliasFanoDecoder(clsSize[c], minCodeLens[c], huffmanTrees[c],
+                                                             efOffsets[c].data(), efValues[c], directMaps[c]);
+                    }
+                }
+                // 现在load完了，通知外边
+                if (m && cv) {
+                    std::unique_lock l(*m);
+                    cv->notify_one();
+                }
+            }
+        }
+
         // 单位byte
         inline size_t getLoadSize(int c) const {
             return NUM_ITER((size_t) efValueSize[c] + 4, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
@@ -420,46 +491,70 @@ namespace reader_ns {
 
         inline EliasFanoDecoder *getGraph(int c) {
             assert(c >= 0 && c < nCls);
-            {
-                std::lock_guard l1(*(mtxes[c]));
-                if (efValues[c]) {
-                    assert(efDecoders[c]);
-                } else {
-                    size_t s = getLoadSize(c);
-                    assert(memUsed + s <= memReserved);
-                    memUsed += s;
-                    efValues[c] = (uint8_t *) std::aligned_alloc(SSD_BLOCK_SIZE, s);
-                    {
-                        std::lock_guard l2(readMtx);
-                        lseek(fd, efValuesPos[c], SEEK_SET);
-                        ssize_t byteRead = read(fd, efValues[c], s);
-                        assert(byteRead != -1);
-                        assert(NUM_ITER(byteRead, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE == s);
-                    }
-                    efValues[c][efValueSize[c]] = 0;
-                    efValues[c][efValueSize[c] + 1] = 0;
-                    efValues[c][efValueSize[c] + 2] = 0;
-                    efDecoders[c] = new EliasFanoDecoder(clsSize[c], minCodeLens[c], huffmanTrees[c],
-                                                         efOffsets[c].data(), efValues[c], directMaps[c]);
-                }
+            std::unique_lock l1(*(mtxes[c]));
+            if (efValues[c]) {
+                assert(efDecoders[c]);
+                return efDecoders[c];
             }
+            size_t s = getLoadSize(c);
+            assert(memUsed + s <= memReserved);
+            efValues[c] = (uint8_t *) std::aligned_alloc(SSD_BLOCK_SIZE, s);
+            if (!efValues[c]) {
+                throw std::runtime_error("mempry alloc failed");
+            }
+            memUsed += s;
+            {
+                std::lock_guard l2(readMtx);
+                lseek(fd, efValuesPos[c], SEEK_SET);
+                ssize_t byteRead = read(fd, efValues[c], s);
+                assert(byteRead != -1);
+                assert(NUM_ITER(byteRead, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE == s);
+            }
+            efValues[c][efValueSize[c]] = 0;
+            efValues[c][efValueSize[c] + 1] = 0;
+            efValues[c][efValueSize[c] + 2] = 0;
+            efDecoders[c] = new EliasFanoDecoder(clsSize[c], minCodeLens[c], huffmanTrees[c],
+                                                 efOffsets[c].data(), efValues[c], directMaps[c]);
             return efDecoders[c];
         }
 
         void releaseGraph(int c) {
             assert(c >= 0 && c < nCls);
-            std::lock_guard l1(*(mtxes[c]));
-            if (efValues[c]) {
-                delete efDecoders[c];
-                efDecoders[c] = nullptr;
-                std::free(efValues[c]);
-                efValues[c] = nullptr;
-                memUsed -= NUM_ITER(efValueSize[c] + 4, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
+            {
+                if (!efValues[c]) { return; }
+                std::lock_guard l1(*(mtxes[c]));
+                if (efValues[c]) {
+                    delete efDecoders[c];
+                    efDecoders[c] = nullptr;
+                    std::free(efValues[c]);
+                    efValues[c] = nullptr;
+                    memUsed -= NUM_ITER(efValueSize[c] + 4, SSD_BLOCK_SIZE) * SSD_BLOCK_SIZE;
+                } else {
+                    return;
+                }
+            }
+            {
+                std::unique_lock l2(awake.mtx);
+                if (needMoreMemoryFlag.load()) {
+                    awake.cv.notify_one();
+                }
+            }
+        }
+
+        void loadAsync(int c, std::mutex *m, std::condition_variable *cv) {
+            if (efValues[c]) { return; } // 如果数据本身就在
+            {
+                std::lock_guard l(tasksMtx);
+                tasks.emplace_back(c, m, cv);
+            }
+            if (tasks.size() <= 3) {
+                std::unique_lock l1(awake.mtx);
+                awake.cv.notify_one();
             }
         }
 
         inline bool isLoaded(int c) const {
-            return efValues[c] != nullptr;
+            return efDecoders[c] != nullptr;
         }
 
         void setTotalMemory(size_t totalMemory) {
@@ -500,6 +595,7 @@ namespace reader_ns {
         int fd;
 
     protected:
+        std::atomic<bool> needMoreMemoryFlag{false};
         int nCls;
         vector<uint32_t> efValueSize;
         vector<size_t> efValuesPos;
@@ -513,8 +609,17 @@ namespace reader_ns {
         vector<uint8_t *> efValues;
         vector<EliasFanoDecoder *> efDecoders;
         std::mutex readMtx;
-        vector<std::unique_ptr<std::mutex>> mtxes;
+        vector<std::unique_ptr<std::mutex>> mtxes; // 确保对graph修改的并发安全
         vector<int> estLoadTime; // 单位ms
+        std::mutex tasksMtx; // 用于确保对tasks队列的访问的并发安全
+        std::deque<std::tuple<int, std::mutex *, std::condition_variable *>> tasks;
+        struct {
+            bool forceStopSignal = false;
+            std::mutex mtx;
+            std::condition_variable cv;
+        } awake; // 用于唤醒readerThread。唤醒的条件包括，1. tasks中加入了新的任务，需要处理。 2. 需要从外部中断
+        std::thread readerThread;
+
     private:
         vector<int> clsSize;
     };

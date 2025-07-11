@@ -221,9 +221,10 @@ public:
         if (!entries || entries->size() <= efSearch) {
             if (entries) {
                 for (const auto &u: *entries) {
-                    work.emplace(u);
-                    candidates.emplace(u);
-                    visitedTable.set(u.second);
+                    if(!visitedTable.checkAndSet(u.second)) { // 防止entry point重复
+                        work.emplace(u);
+                        candidates.emplace(u);
+                    }
                 }
             }
             for (int i = 0; work.size() < efSearch && i < n; ++i) {
