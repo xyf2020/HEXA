@@ -103,7 +103,7 @@ public:
         auto g2 = in.tellg();
     }
 
-    [[maybe_unused]] double evaluate(int k, const std::vector<std::vector<int>> &ans, int nThreads = omp_get_max_threads()) {
+    [[maybe_unused]] double evaluate(int k, const std::vector<std::vector<int>> &ans, int nThreads = omp_get_max_threads(),std::vector<float>* detailRecall=nullptr) {
         assert(ans.size() <= nq);
         assert(k <= maxK);
         hits.resize(nq);
@@ -111,6 +111,13 @@ public:
 #pragma omp parallel for num_threads(nThreads)
         for (int i = 0; i < t; ++i) {
             hits[i] = getHit(k, data.data() + i * maxK, ans[i]);
+        }
+        if(detailRecall){
+            detailRecall->clear();
+            detailRecall->reserve(t);
+            for(int i=0;i<t;++i){
+                detailRecall->emplace_back((float)hits[i]/k);
+            }
         }
         int totalHit = std::accumulate(hits.data(), hits.data() + t, 0);
         double avgRecall = (double) totalHit / (t * k);

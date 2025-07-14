@@ -9,6 +9,8 @@
 #include <liburing.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <errno.h>
+#include <string.h>
 #include <mutex>
 #include <cassert>
 #include<vector>
@@ -29,7 +31,7 @@ public:
     FileVectorReader(const std::string &filename) : rings(MAX_NUM_THREAD), filename(filename), batch(-1) ,batchRings(MAX_NUM_THREAD){
         fd = open(filename.c_str(), O_RDONLY);
         if (fd == -1) {
-            biindex::cerr << "error when open file: " << filename << std::endl;
+            biindex::cerr << "error when open file: " << filename<<": " <<strerror(errno)<< std::endl;
             std::terminate();
         }
         fileSize = lseek(fd, 0, SEEK_END);

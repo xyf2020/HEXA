@@ -92,6 +92,16 @@
         }\
     }while(0)
 
+#define PRIORITY_QUEUE_RESERVE(__q, __n) \
+    do{                                  \
+       static_assert(is_priority_queue<std::remove_cvref_t<decltype(__q)>>::value, "Must be a std::priority_queue!"); \
+       __PriorityQueue __pq(std::move(__q));                                                                          \
+       auto &c = __pq.getContainer();    \
+       if(c.capacity()<__n){               \
+            c.reserve(__n);                                  \
+       }                                 \
+        __q = std::move(__pq);                                     \
+    }while(0)
 #define PRIORITY_QUEUE_GET_CONTENT_AND_DELETE(__q, __vec) \
     do{                                                   \
         static_assert(is_priority_queue<std::remove_cvref_t<decltype(__q)>>::value, "Must be a std::priority_queue!"); \
@@ -933,5 +943,24 @@ protected:
     boost::lockfree::spsc_queue<int> freeId;
     boost::lockfree::spsc_queue<int> usedId;
 };
+
+inline size_t getProcessPeakRSS() {
+    struct rusage rusage;
+    getrusage(RUSAGE_SELF, &rusage);
+    return (size_t) rusage.ru_maxrss / 1024L;
+}
+
+inline size_t getCurrentRSS() {
+    long rss = 0L;
+    FILE *fp = NULL;
+    if ((fp = fopen("/proc/self/statm", "r")) == NULL)
+        return (size_t) 0L;      /* Can't open? */
+    if (fscanf(fp, "%*s%ld", &rss) != 1) {
+        fclose(fp);
+        return (size_t) 0L;      /* Can't read? */
+    }
+    fclose(fp);
+    return (size_t) (rss * (size_t) sysconf(_SC_PAGESIZE))/1024/1024L;
+}
 
 #endif //BI_INDEX_COMMON_UTILS_H

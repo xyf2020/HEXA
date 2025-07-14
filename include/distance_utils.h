@@ -9,6 +9,7 @@
 #include <cassert>
 #include <xmmintrin.h>
 #include <pmmintrin.h>
+#include <smmintrin.h>
 
 enum class DistanceType {
     l2,
@@ -22,11 +23,89 @@ namespace distance_utils {
                                                                                !std::is_same_v<res_t, float>))
     class QueryDistanceComputer {
     public:
+        class Querier {
+        public:
+            Querier(int dim, const res_t *query) : dim(dim), query(query), f(dim % 4 == 0) {
+                assert(dim % 4 == 0);
+                assert(reinterpret_cast<uintptr_t>(query) % 16 == 0);
+            }
+
+            float operator()(const vec_t *px) const {
+                res_t res;
+                if (f && reinterpret_cast<uintptr_t>(px) % 16 == 0)[[likely]] {
+                    if constexpr (std::is_same_v<res_t, float> && std::is_same_v<vec_t, float>) {
+                        __m128 res128 = _mm_setzero_ps();
+                        for (int d = 0; d < dim; d += 4) {
+                            __m128 mq = _mm_load_ps(query + d);
+                            __m128 mx = _mm_load_ps(px + d);
+                            if constexpr (distType == DistanceType::l2) {
+                                mx = _mm_sub_ps(mq, mx);
+                                mx = _mm_mul_ps(mx, mx);
+                            } else if constexpr (distType == DistanceType::cosine) {
+                                mx = _mm_mul_ps(mq, mx);
+                            }
+                            res128 = _mm_add_ps(res128, mx);
+                        }
+                        res128 = _mm_hadd_ps(res128, res128);
+                        res128 = _mm_hadd_ps(res128, res128);
+                        _mm_store_ss(&res, res128);
+                    } else if constexpr (std::is_same_v<res_t, int> && std::is_same_v<vec_t, uint8_t>) {
+                        __m128i res128 = _mm_setzero_si128();
+                        for (int d = 0; d < dim; d += 4) {
+                            __m128i mq = _mm_load_si128(query + d);
+                            __m128i mx = _mm_loadu_si32(px + d);
+                            mx = _mm_cvtepu8_epi32(mx);
+                            if constexpr (distType == DistanceType::l2) {
+                                mx = _mm_sub_epi32(mq, mx);
+                                mx = _mm_mullo_epi32(mx, mx);
+                            } else if constexpr (distType == DistanceType::cosine) {
+                                mx = _mm_mullo_epi32(mq, mx);
+                            }
+                            res128 = _mm_add_epi32(res128, mx);
+                        }
+                        res128 = _mm_hadd_epi32(res128, res128);
+                        res128 = _mm_hadd_epi32(res128, res128);
+                        _mm_storeu_si32(&res, res128);
+                    } else {
+                        res = 0;
+                        for (int i = 0; i < dim; ++i) {
+                            if constexpr (distType == DistanceType::l2) {
+                                res_t t = static_cast<res_t>(px[i]) - query[i];
+                                res += t * t;
+                            } else if constexpr (distType == DistanceType::cosine) {
+                                res += static_cast<res_t>(px[i]) * query[i];
+                            }
+                        }
+                    }
+                } else {
+                    res = 0;
+                    for (int i = 0; i < dim; ++i) {
+                        if constexpr (distType == DistanceType::l2) {
+                            res_t t = static_cast<res_t>(px[i]) - query[i];
+                            res += t * t;
+                        } else if constexpr (distType == DistanceType::cosine) {
+                            res += static_cast<res_t>(px[i]) * query[i];
+                        }
+                    }
+                }
+                if constexpr (distType == DistanceType::l2) {
+                    return res;
+                } else {
+                    return -res;
+                }
+            }
+
+        protected:
+            bool f;
+            int dim;
+            const res_t *query;
+        };
+
         static inline res_t dist(const vec_t *px, const vec_t *py, int dim) {
             if constexpr (distType == DistanceType::l2) {
                 if constexpr (std::is_same_v<vec_t, res_t> && std::is_same_v<res_t, float>) {
-                    if (dim >= 32 && reinterpret_cast<uintptr_t>(px) & 15 == 0 &&
-                        reinterpret_cast<uintptr_t>(py) & 15 == 0) {
+                    if (dim >= 32 && (reinterpret_cast<uintptr_t>(px) & 15) == 0 &&
+                        (reinterpret_cast<uintptr_t>(py) & 15) == 0) {
                         return l2F4(px, py, dim);
                     }
                 }
@@ -76,9 +155,9 @@ namespace distance_utils {
                 res128 = _mm_add_ps(res128, _mm_mul_ps(diff, diff));
             }
             float res;
-            _mm_hadd_ps(res128,res128);
-            _mm_hadd_ps(res128,res128);
-            _mm_store_ps(&res,res128);
+            _mm_hadd_ps(res128, res128);
+            _mm_hadd_ps(res128, res128);
+            _mm_store_ps(&res, res128);
             for (; i < dim; ++i) {
                 res += (px[i] - py[i]) * (px[i] - py[i]);
             }
@@ -92,17 +171,17 @@ namespace distance_utils {
         makeDistBook(int bytePerVec, int subDim, const float *query, const float *pivots, float *distBook) {
             if (subDim == 4) {
                 makeDistBookSD4(bytePerVec, query, pivots, distBook);
-            }else{
-                for(int b=0;b<bytePerVec;++b){
-                    auto q=query+b*subDim;
-                    auto pv=pivots+b*256*subDim;
-                    auto pr=distBook+b*256;
-                    for(int i=0;i<256;++i){
-                        float r=0;
-                        for(int d=0;d<subDim;++d){
-                            r+=(q[d]-pv[i*subDim+d])*(q[d]-pv[i*subDim+d]);
+            } else {
+                for (int b = 0; b < bytePerVec; ++b) {
+                    auto q = query + b * subDim;
+                    auto pv = pivots + b * 256 * subDim;
+                    auto pr = distBook + b * 256;
+                    for (int i = 0; i < 256; ++i) {
+                        float r = 0;
+                        for (int d = 0; d < subDim; ++d) {
+                            r += (q[d] - pv[i * subDim + d]) * (q[d] - pv[i * subDim + d]);
                         }
-                        pr[i]=r;
+                        pr[i] = r;
                     }
                 }
             }
@@ -117,15 +196,15 @@ namespace distance_utils {
             for (int b = 0; b < bytePerVec; ++b) {
                 __m128 mq = _mm_load_ps(query + b * 4);
                 auto pv = pivots + b * 256 * 4;
-                auto pr=distBook+b*256;
+                auto pr = distBook + b * 256;
 #pragma unroll 4
                 for (int i = 0; i < 256; ++i) {
                     __m128 mv = _mm_load_ps(pv + i * 4);
                     auto mr = _mm_sub_ps(mq, mv);
                     mr = _mm_mul_ps(mr, mr);
-                    mr= _mm_hadd_ps(mr,mr);
-                    mr= _mm_hadd_ps(mr,mr);
-                    _mm_store_ss(pr+i,mr);
+                    mr = _mm_hadd_ps(mr, mr);
+                    mr = _mm_hadd_ps(mr, mr);
+                    _mm_store_ss(pr + i, mr);
                 }
             }
         }

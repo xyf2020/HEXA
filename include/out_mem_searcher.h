@@ -42,9 +42,18 @@ public:
         ClsGraphEPReader(clsGraphEPFilename), qbs(queryBatchSize),
         RPQPivotReader(pivotFilename), PostListReader(codesFilename), memConstraint(gb * 1024),
         visitedTablePool(omp_get_max_threads(), std::max(maxClsSize, nPostList) + 1), pqResPerQuery(queryBatchSize),
-        largeHeapsPerThread(omp_get_max_threads()), mtxPqResPerQuery(queryBatchSize), distBooks(queryBatchSize),
+        largeHeapsPerThread(omp_get_max_threads() * 2),
+        mtxPqResPerQuery(queryBatchSize),
+        distBooks(getNCPUs() * 2), // 这里先这么设置
         freeDistBookPool(queryBatchSize * 4, RPQPivotReader::bytePerVec), localPostTasks(omp_get_max_threads()),
-        clsTasks(RPQPivotReader::nCls, ClsTask(queryBatchSize)), nCPUs(getNCPUs()) {
+        clsTasks(RPQPivotReader::nCls, ClsTask(queryBatchSize)), nCPUs(getNCPUs()),
+        worstPQRes(queryBatchSize, std::numeric_limits<float>::max()) {
+        std::cout<<"nPostlist: "<<nPostList<<std::endl;
+        int r = PhysicalMemoryMonitor::checkRemainingMem();
+        std::cout<<"memory usage at the beginning "<<r<<"mb"<<std::endl;
+        assert(r > 0);
+        CompressedClsGraphReader::setTotalMemory(r * 1024ull * 1024ull);
+        assert(queryBatchSize <= std::numeric_limits<uint16_t>::max());
         omp_set_num_threads(nCPUs);
         workerThreadParams = (WorkerThreadParam *) malloc(sizeof(WorkerThreadParam) * nCPUs);
         assert(workerThreadParams);
@@ -52,7 +61,7 @@ public:
             new(&workerThreadParams[i])WorkerThreadParam(i, this);
         }
         assert(omp_get_max_threads() == nCPUs);
-        int r = PhysicalMemoryMonitor::checkRemainingMem();
+        r = PhysicalMemoryMonitor::checkRemainingMem();
         std::cout << "remaining mem after loading data: " << r << "mb" << std::endl;
         CompressedClsGraphReader::prepareForEstimate(std::min(nCls, 30));
 #ifdef OUT_MEM_SEARCH_H_DEBUG
@@ -84,7 +93,7 @@ public:
         std::cout << "remaining mem after create visited tables: " << r << "mb" << std::endl;
         //用于测试，将部分graph load到内存
         {
-            for (int c = 0; c < nCls; c+=2) { // 这里是所有id为偶数的cls graph load到内存
+            for (int c = 0; c < nCls; c += 1) { // 这里是所有id为偶数的cls graph load到内存
                 CompressedClsGraphReader::getGraph(c);
             }
             r = PhysicalMemoryMonitor::checkRemainingMem();
@@ -128,6 +137,8 @@ public:
         assert(nq <= qbs);
         assert(K <= n);
         assert(lookVec >= K);
+        this->lookVec = lookVec;
+        this->vecEfSearch = vecEfSearch;
 #endif
         vQueries = queries;
         if constexpr (std::is_same_v<vec_t, float>) {
@@ -153,29 +164,34 @@ public:
             visitedTable.reset();
             auto _wrapper1 = largeHeapsPerThread.getWrapperNoWait();
             // 搜索最近的postlist
-            std::function<float(const float *, const float *,
-                                int)> distFunc = QueryDistanceComputer<float, float, DistanceType::l2>::l2;
+            QueryDistanceComputer<float, float, DistanceType::l2>::Querier querier(dim, fq);
             auto &pstCentRes = *_wrapper1.get();
             vector<pair<float, int>> en(std::min(nCls, pstEfSearch)); // graph 搜索的entry points
-            for (int i = 0; i < en.size(); ++i) {
-                en[i] = {distFunc(fq, postListCentroids + (size_t) dim * postGraphEntries[i], dim),
-                         postGraphEntries[i]};
+            assert(!en.empty());
+            {
+                auto pnext = postListCentroids + (size_t) dim * postGraphEntries[0];
+                __builtin_prefetch(pnext, 0, 3);
+                for (int i = 0; i < en.size() - 1; ++i) {
+                    auto p = pnext;
+                    pnext = postListCentroids + (size_t) dim * postGraphEntries[i + 1];
+                    __builtin_prefetch(pnext, 0, 2);
+                    en[i] = {querier(p), postGraphEntries[i]};
+                }
+                en[en.size() - 1] = {querier(pnext), postGraphEntries[en.size() - 1]};
             }
-            beamSearch<float, float, std::function<float(const float *, const float *, int)>>(pstEfSearch, lookPst,
-                                                                                              PostListReader::m,
-                                                                                              nPostList, dim,
-                                                                                              &en,
-                                                                                              PostListReader::postGraphAdj,
-                                                                                              pstCentRes,
-                                                                                              visitedTable,
-                                                                                              fq,
-                                                                                              postListCentroids,
-                                                                                              distFunc);
-            assert(pstCentRes.size() == lookPst);
+            beamSearch<float, float, DistanceType::l2>(pstEfSearch, lookPst, PostListReader::m, nPostList, dim, &en,
+                                                       PostListReader::postGraphAdj, pstCentRes, visitedTable,
+                                                       postListCentroids, querier);
             // 遍历搜索结果，映射到cls. 按照postlist id升序排列
             vector<int> arr1;
             arr1.reserve(pstCentRes.size() + 1);
+            float bestDist = std::numeric_limits<float>::max();
+            int bestPst = -1;
             PRIORITY_QUEUE_TRAVERSE_AND_DELETE(pstCentRes, e, {
+                if (e.first < bestDist) {
+                    bestDist = e.first;
+                    bestPst = e.second;
+                }
                 arr1.emplace_back(e.second);
             });
             std::sort(arr1.begin(), arr1.end());
@@ -183,15 +199,20 @@ public:
                 bool flag = true; // globalPostTask是否还有空余空间供插入
                 auto &pstTasks = localPostTasks[tid];
                 auto assignTaskFunc = [&](PostListTask &&task) {
-                    if (task.totalCodes > 100) { //  todo 简单的指标 之后可以修改
+                    if (task.totalCodes > 3000) { //  todo 简单的指标 之后可以修改
                         clsTasks[task.cls].push(std::move(task));
                     } else {
-                        if (flag) { // todo
-                            flag = globalPostTasks.push(std::move(task));
-                        }
-                        if (!flag) { // todo
+                        if (pstTasks.size() < nq / nCPUs) {
                             pstTasks.emplace_back(std::move(task));
+                        } else {
+                            if (flag) { // todo
+                                flag = globalPostTasks.push(std::move(task));
+                            }
+                            if (!flag) { // todo
+                                pstTasks.emplace_back(std::move(task));
+                            }
                         }
+//                        pstTasks.emplace_back(std::move(task));
                     }
                 };
                 PostListTask task(iq, post2cls[arr1.front()]);
@@ -203,9 +224,11 @@ public:
                         assert(task.pids.empty());
                         task.cls = c;
                         task.totalCodes = 0;
+                        task.isContainBestPst = false;
                     }
-                    task.pids.emplace_back(e);
+                    task.pids.emplace_back(e); // global postlist id
                     task.totalCodes += post2IndicesOffset[e + 1] - post2IndicesOffset[e];
+                    task.isContainBestPst |= (e == bestPst);
                 }
                 assignTaskFunc(std::move(task));
             }
@@ -215,6 +238,10 @@ public:
                   << std::accumulate(clsTasks.begin(), clsTasks.end(), 0, [](int acc, auto &x) -> int {
                       return x.size() + acc;
                   }) << std::endl;
+        for (int i = 0; i < nCPUs; ++i) {
+            std::cout << localPostTasks[i].size() << " ";
+        }
+        std::cout << std::endl;
 #endif
         std::thread controlThread(controlThreadFunc, this);
         std::vector<std::thread> workerThreads;
@@ -230,65 +257,8 @@ public:
         for (auto &t: workerThreads) {
             t.join();
         }
-        /*{// todo only for testing
-#pragma omp parallel
-            {
-                int tid = omp_get_thread_num();
-                auto &tasks = localPostTasks[tid];
-                auto visitedTable = visitedTablePool.getWrapperNoWait();
-                auto _wrapper1 = largeHeapsPerThread.getWrapperNoWait();
-                auto &largeHeap = *_wrapper1.get();
-                auto distbook = freeDistBookPool.getNoWait();
-                PostListTask task;
-                while (workerThreadParams[tid].graphSearchMessages.pop(task)) {
-                    visitedTable.reset();
-                    int c = task.cls;
-                    QueryDistanceComputer<vec_t, res_t, distType>::makeDistBook(bytePerVec, subDim,
-                                                                                fQueries + task.qid * dim, pivots[c],
-                                                                                distbook);
-                    auto nbGetter = CompressedClsGraphReader::getGraph(c);
-                    CLEAR_PRIORITY_QUEUE(largeHeap);
-                    vector<pair<res_t,int>> entries;
-                    auto pqDistFunc = [&](const int globalVecId) {
-                        const auto co = codes.data() + (size_t) bytePerVec * globalVecId;
-                        float ans = 0.0;
-                        for (int b = 0; b < bytePerVec; ++b) {
-                            ans += distbook[b * 256 + co[b]];
-                        }
-                        return ans;
-                    };
-                     {
-                        for (const auto &e: task.pids) {
-                            entries.emplace_back(pqDistFunc(post2IndicesOffset[e.second]),
-                                                 post2clsLocalIndices[e.second]);
-                            visitedTable.set(entries.back().second);
-                        }
-                        const auto &recEp = ClsGraphEPReader::eps[c];
-                        auto t = cls2IndicesOffset[c];
-                        for (auto &x: recEp) {
-                            if (entries.size() >= vecEfSearch) { break; }
-                            if (visitedTable.checkAndSet(x)) {
-                                entries.emplace_back(pqDistFunc(x + t), x);
-                            }
-                        }
-                        visitedTable.reset();
-                    }
-                    beamSearchWithPQ_NeighborGetter(getClsSize(c), vecEfSearch, lookVec, bytePerVec, nullptr,
-                                                    allIndices.data() + cls2IndicesOffset[c], nbGetter,
-                                                    codes.data() + (size_t) bytePerVec * cls2IndicesOffset[c],
-                                                    distbook, largeHeap, visitedTable);
-                    {
-                        auto &res = pqResPerQuery[task.qid];
-                        std::lock_guard lock(mtxPqResPerQuery[task.qid]);
-                        PRIORITY_QUEUE_TRAVERSE_AND_DELETE(largeHeap, e, {
-                            PRIORITY_QUEUE_MAINTAIN_TOP_K(res, e, lookVec);
-                        });
-                    }
-                }
-                freeDistBookPool.release(distbook);
-            }
-        }*/
         // 下面开始精排，pq结果保存在pqResPerQuery
+        using Querier = QueryDistanceComputer<vec_t, res_t, distType>::Querier;
 #pragma omp parallel
         {
             const auto ctx = omp_get_thread_num();
@@ -301,24 +271,25 @@ public:
                 auto &pqRes = pqResPerQuery[iq];
                 auto &res = result[iq];
                 assert(res.empty());
-                PRIORITY_QUEUE_TRAVERSE_AND_DELETE(pqRes, e, {
+                PRIORITY_QUEUE_REVERSED_TRAVERSE_AND_DELETE(pqRes, e, {
                     vecIds.emplace_back(e.second);
                 });
-                std::reverse(vecIds.begin(), vecIds.end());
                 reader.readVectors(ctx, vecIds, vecs.data());
+                Querier qer(dim, rQueries + dim * iq);
                 for (int i = 0; i < vecIds.size(); ++i) {
-                    auto r = std::make_pair(
-                            QueryDistanceComputer<vec_t, res_t, distType>::dist(vq, vecs.data() + i * dim, dim),
-                            vecIds[i]);
+                    auto r = std::make_pair(qer(vecs.data() + dim * i), vecIds[i]);
                     PRIORITY_QUEUE_MAINTAIN_TOP_K(res, r, K);
                 }
+                worstPQRes[iq] = std::numeric_limits<float>::max();
             }
         };
     }
 
 protected:
-    size_t memConstraint; // mb
     int qbs;
+    int lookVec;
+    int vecEfSearch;
+    size_t memConstraint; // mb
     FileVectorReader<vec_t> &reader;
     using CompressedClsGraphReader::nCls;
     using RPQPivotReader::bytePerVec;
@@ -344,21 +315,27 @@ protected:
          *  如果还没来得及完成扫描vector的最后一个postlist就就被迫中止，nCodeOfBackFinished记录了这个postlist中已经完成了多少个code的扫描任务
          *  每次开始扫描之前，需要检查nCodeOfBackFinished，从nCodeOfBackFinished的位置开始扫描，避免重复扫描。
          * */
-        int qid;
+        bool isContainBestPst;
+        bool endSignal;
+        uint16_t qid;
         int cls;
         int nCodeOfBackFinished;
         int totalCodes; // 下面所有postlist的长度之和
         vector<int> pids; // int为postlist的全局id，范围是0到nPostlist-1
-        PostListTask() : qid(-1), cls(-1), nCodeOfBackFinished(0), totalCodes(0) {}
+        PostListTask() : qid(-1), cls(-1), nCodeOfBackFinished(0), totalCodes(0), isContainBestPst(false),
+                         endSignal(false) {}
 
-        PostListTask(int qid, int cls) : qid(qid), cls(cls), nCodeOfBackFinished(0), totalCodes(0) {}
+        PostListTask(int qid, int cls) : qid(qid), cls(cls), nCodeOfBackFinished(0), totalCodes(0),
+                                         isContainBestPst(false), endSignal(false) {}
 
         static PostListTask getEndSignal() {
-            return PostListTask(-1, -1);
+            PostListTask ans(-1, -1);
+            ans.endSignal = true;
+            return std::move(ans);
         }
 
         inline bool isEndSignal() const {
-            return qid == -1 && cls == -1;
+            return endSignal;
         }
     };
 
@@ -446,17 +423,14 @@ protected:
         int cnt = 0;
         vector<pair<int, int>> arr1;// 第一个是相对时间提升，单位ms，第二个是cls
         // 遍历所有的cls，看是不是已经被load进来了
-        int a = 0, b = 0;
         for (int c = 0; c < obj.nCls; ++c) {
             int s = obj.clsTasks[c].size();
             if (s) {
                 clsSearchFinishSignal.counts[c].val.store(s);
-                ++a;
                 auto &clsTask = obj.clsTasks[c];
                 if (obj.CompressedClsGraphReader::isLoaded(c)) {
                     for (int i = 0; i < s; ++i) {
                         auto &x = clsTask.postTasks[i];
-                        b += x.pids.size();
                         bool r = obj.workerThreadParams[cnt++].graphSearchMessages.push(std::move(x));
                         assert(r);
                         if (cnt == obj.nCPUs) { cnt = 0; }
@@ -475,9 +449,6 @@ protected:
                 }
             }
         }
-#ifdef OUT_MEM_SEARCH_H_DEBUG
-        std::cout << "at most #graph search: " << a << " graphs, cover " << b << "postlist" << std::endl;
-#endif
         {
             // 处理arr1 的内容
             std::sort(arr1.begin(), arr1.end(), [](const auto &x, const auto &y) -> bool {
@@ -487,14 +458,14 @@ protected:
             std::mutex mtx;
             std::condition_variable cv;
             while (true) {
-                if(iArr1==arr1.size()){
+                if (iArr1 == arr1.size()) {
                     break;
                 }
                 int c = arr1[iArr1++].second;
                 if (!obj.CompressedClsGraphReader::isLoaded(c)) {
                     obj.CompressedClsGraphReader::loadAsync(c, &mtx, &cv);
                     std::unique_lock l(mtx);
-                    cv.wait(l,[&]()->bool{
+                    cv.wait(l, [&]() -> bool {
                         return obj.CompressedClsGraphReader::isLoaded(c);
                     });
                 }
@@ -504,14 +475,13 @@ protected:
                 auto &clsTask = obj.clsTasks[c];
                 for (int i = 0; i < s; ++i) {
                     auto &x = clsTask.postTasks[i];
-                    b += x.pids.size();
                     bool r = obj.workerThreadParams[cnt++].graphSearchMessages.push(std::move(x));
                     assert(r);
                     if (cnt == obj.nCPUs) { cnt = 0; }
                     clsTask.count.store(0); // 清空
                 }
                 clsTask.count.store(0, std::memory_order_relaxed);
-                if(iArr1>=arr1.size()){
+                if (iArr1 >= arr1.size()) {
                     break;
                 }
             }
@@ -528,27 +498,122 @@ protected:
 
 //    friend void workerThreadFunc(WorkerThreadParam *);
     static void workerThreadFunc(WorkerThreadParam *param) {
-        int efSearch = 200;
-        int lookVec = 200;
         OutMemSearcher &obj = *(param->obj);
+        const auto &lookVec = obj.lookVec;
+        const auto &efSearch = obj.vecEfSearch;
         auto &clsSearchFinishedSignal = obj.clsSearchFinishSignal;
         const int tid = param->tid;
         auto &searchTaskQueue = param->graphSearchMessages;
+        auto &localPostTasks = obj.localPostTasks[tid];
+        auto &globalPostTasks = obj.globalPostTasks;
         const auto &bytePerVec = obj.bytePerVec;
-        // todo 先考虑最简单的情况，没有postlist scan
+        const int bytePerVecMid = bytePerVec * 3 / 4;
         vector<pair<float, int>> entries;
         entries.reserve(efSearch);
         auto visitedTable = obj.visitedTablePool.getWrapperNoWait();
         auto _wrapper1 = obj.largeHeapsPerThread.getWrapperNoWait();
-        auto &largeHeap = *_wrapper1.get();
+        auto &largeHeap = *_wrapper1.get(); // graph search 用的
+        auto _wrapper2 = obj.largeHeapsPerThread.getWrapperNoWait();
+        auto &scanHeap = *_wrapper2.get(); // postlist scan用的
+        auto &worstPQRes = obj.worstPQRes;
         PostListTask searchTask;
+        PostListTask scanTask;
+        if (!localPostTasks.empty()) {
+            std::move(localPostTasks.back());
+            localPostTasks.pop_back();
+        }
+        auto scanDistbook = obj.freeDistBookPool.getNoWait();
+        auto pqDistFunc = [&](const int globalVecId, const float *distbook) {
+            const auto co = obj.codes.data() + (size_t) bytePerVec * globalVecId;
+            float ans = 0.0;
+            for (int b = 0; b < bytePerVec; ++b) {
+                ans += distbook[b * 256 + co[b]];
+            }
+            return ans;
+        };
+        // 如果结果超过阈值，就直接返回阈值就行
+        auto pqDistFuncWithThreshold = [&](const float &threshold, const int globalVecId, const float *distbook) {
+            const auto co = obj.codes.data() + (size_t) bytePerVec * globalVecId;
+            float ans = 0.0;
+            int b = 0;
+            for (; b < bytePerVecMid; ++b) {
+                ans += distbook[b * 256 + co[b]];
+            }
+            if (ans >= threshold) {
+                return ans;
+            }
+            for (; b < bytePerVec; ++b) {
+                ans += distbook[b * 256 + co[b]];
+            }
+            return ans;
+        };
+        bool searchTaskEndFlag = false;
         while (true) {
-            if (!searchTaskQueue.pop(searchTask)) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if (searchTaskEndFlag || !searchTaskQueue.pop(searchTask)) {
+                if (scanTask.pids.empty()) { // 上一个scan任务已经结束了,下面创建下一个任务
+                    if (localPostTasks.empty()) {
+                        if (!globalPostTasks.pop(scanTask)) {
+                            if (searchTaskEndFlag) { break; }// 创建失败，所有scan任务都已经完成
+                            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                            continue;
+                        }
+                    } else {
+                        scanTask = std::move(localPostTasks.back());
+                        localPostTasks.pop_back();
+                    }
+                    auto p = obj.pivots[scanTask.cls];
+                    __builtin_prefetch(p, 0, 3);
+                    assert(!scanTask.pids.empty());
+                    obj.QueryDistanceComputer<vec_t, res_t, distType>::makeDistBook(bytePerVec, obj.subDim,
+                                                                                    obj.fQueries +
+                                                                                    scanTask.qid * obj.dim,
+                                                                                    p,
+                                                                                    scanDistbook);
+                } else {
+                    auto pid = scanTask.pids.back();
+                    scanTask.pids.pop_back();
+                    // 下面执行scan
+                    auto threshold = obj.worstPQRes[scanTask.qid];
+                    if (threshold == std::numeric_limits<float>::max()) {
+                        int i = obj.post2IndicesOffset[pid];
+                        int t = std::min(i + lookVec - (int) scanHeap.size(), obj.post2IndicesOffset[pid + 1]);
+                        for (; i < t; ++i) {
+                            scanHeap.emplace(pqDistFunc(i, scanDistbook), obj.allIndices[i]);
+                        }
+                        t = obj.post2IndicesOffset[pid + 1];
+                        for (; i < t; ++i) {
+                            float d = pqDistFuncWithThreshold(scanHeap.top().first, i, scanDistbook);
+                            if (d < scanHeap.top().first) {
+                                scanHeap.pop();
+                                scanHeap.emplace(d, obj.allIndices[i]);
+                            }
+                        }
+                    } else {
+                        if (scanHeap.size() >= lookVec) {
+                            threshold = std::min(scanHeap.top().first, threshold);
+                        }
+                        for (int i = obj.post2IndicesOffset[pid]; i < obj.post2IndicesOffset[pid + 1]; ++i) {
+                            float d = pqDistFuncWithThreshold(threshold, i, scanDistbook);
+                            if (scanHeap.size() < lookVec) {
+                                if (d < threshold) {
+                                    scanHeap.emplace(std::make_pair(d, obj.allIndices[i]));
+                                }
+                            } else if (scanHeap.top().first > d) {
+                                scanHeap.pop();
+                                scanHeap.emplace(std::make_pair(d, obj.allIndices[i]));
+                                threshold = std::min(threshold, scanHeap.top().first);
+                            }
+                        }
+                    }
+                    if (scanTask.pids.empty() && !scanHeap.empty()) { // 当前cls中的所有scan任务已经完成 需要写回
+                        obj.updatePQResAndClear(scanTask.qid, lookVec, scanHeap);
+                    }
+                }
                 continue;
             }
             if (searchTask.isEndSignal()) {
-                break;
+                searchTaskEndFlag = true;
+                continue;
             }
             { // 执行graph search
                 // 第一步，计算distbook
@@ -562,18 +627,11 @@ protected:
                 auto nbGetter = obj.CompressedClsGraphReader::getGraph(c);
                 assert(largeHeap.empty());
                 entries.clear();
-//                 searchTask.pids 里边是cls内部的post list编码，需要转化成cls内的node编码; e.first是距离虚拟的中心的距离，需要转化为距离pq code的距离
-                auto pqDistFunc = [&](const int globalVecId) {
-                    const auto co = obj.codes.data() + (size_t) bytePerVec * globalVecId;
-                    float ans = 0.0;
-                    for (int b = 0; b < bytePerVec; ++b) {
-                        ans += distbook[b * 256 + co[b]];
-                    }
-                    return ans;
-                };
+//                 searchTask.pids 里边是global的post list编码，需要转化成cls内的node编码; e.first是距离虚拟的中心的距离，需要转化为距离pq code的距离
                 if (searchTask.pids.size() < efSearch) {
                     for (const auto &e: searchTask.pids) {
-                        entries.emplace_back(pqDistFunc(obj.post2IndicesOffset[e]), obj.post2clsLocalIndices[e]);
+                        entries.emplace_back(pqDistFunc(obj.post2IndicesOffset[e], distbook),
+                                             obj.post2clsLocalIndices[e]);
                         visitedTable.set(entries.back().second);
                     }
                     const auto &recEp = obj.ClsGraphEPReader::eps[c];
@@ -581,42 +639,41 @@ protected:
                     for (auto &x: recEp) {
                         if (entries.size() >= efSearch) { break; }
                         if (!visitedTable.checkAndSet(x)) {
-                            entries.emplace_back(pqDistFunc(x + t), x);
+                            entries.emplace_back(pqDistFunc(x + t, distbook), x);
                         }
                     }
                     visitedTable.reset();
                 } else {
                     for (const auto &e: searchTask.pids) {
-                        entries.emplace_back(pqDistFunc(obj.post2IndicesOffset[e]),
+                        entries.emplace_back(pqDistFunc(obj.post2IndicesOffset[e], distbook),
                                              obj.post2clsLocalIndices[e]);
                     }
                 }
-                assert(largeHeap.empty());
-                obj.beamSearchWithPQ_NeighborGetter(obj.getClsSize(c), efSearch, lookVec, bytePerVec, &entries,
-                                                    obj.allIndices.data() + obj.cls2IndicesOffset[c], nbGetter,
-                                                    obj.codes.data() + (size_t) bytePerVec * obj.cls2IndicesOffset[c],
-                                                    distbook, largeHeap, visitedTable);
-                {
-                    auto &res = obj.pqResPerQuery[searchTask.qid];
-                    {
-                        std::lock_guard lock(obj.mtxPqResPerQuery[searchTask.qid]);
-                        if (res.empty() && largeHeap.size() <= lookVec) {
-                            std::swap(res, largeHeap);
-                        } else {
-                            PRIORITY_QUEUE_TRAVERSE_AND_DELETE(largeHeap, e, {
-                                PRIORITY_QUEUE_MAINTAIN_TOP_K(res, e, lookVec);
-                            });
-                        }
-                    }
-                    if (!largeHeap.empty()) { CLEAR_PRIORITY_QUEUE(largeHeap); }
+                if (searchTask.isContainBestPst || worstPQRes[searchTask.qid] == std::numeric_limits<float>::max()) {
+                    obj.beamSearchWithPQ_NeighborGetter(obj.getClsSize(c), efSearch, lookVec, bytePerVec, &entries,
+                                                        obj.allIndices.data() + obj.cls2IndicesOffset[c], nbGetter,
+                                                        obj.codes.data() +
+                                                        (size_t) bytePerVec * obj.cls2IndicesOffset[c],
+                                                        distbook, largeHeap, visitedTable);
+                } else {
+                    obj.beamSearchWithPQ_NeighborGetter<true>(obj.getClsSize(c), efSearch, lookVec, bytePerVec,
+                                                              &entries,
+                                                              obj.allIndices.data() + obj.cls2IndicesOffset[c],
+                                                              nbGetter,
+                                                              obj.codes.data() +
+                                                              (size_t) bytePerVec * obj.cls2IndicesOffset[c],
+                                                              distbook, largeHeap, visitedTable,
+                                                              worstPQRes[searchTask.qid]);
                 }
+                obj.updatePQResAndClear(searchTask.qid, lookVec, largeHeap);
                 obj.freeDistBookPool.release(distbook);
                 auto r = clsSearchFinishedSignal.counts[c].val.fetch_sub(1, std::memory_order_relaxed);
                 if (r == 1) {
-                    obj.CompressedClsGraphReader::releaseGraph(c);
+//                    obj.CompressedClsGraphReader::releaseGraph(c);
                 }
             }
         }
+        obj.freeDistBookPool.release(scanDistbook);
     }
 
     static int constexpr globalPostTaskSize = 256;
@@ -624,11 +681,11 @@ protected:
     vector<ClsTask> clsTasks;
     VisitedTablePoolNUM visitedTablePool;
     NumaAwarePool<priority_queue<Unit>> largeHeapsPerThread;
+    vector<float> worstPQRes; // 和pqResQuery配合使用，记录最差的那一个
     vector<priority_queue<Unit>> pqResPerQuery; // 每个query的pq结果！！！ 这里的结果是原始向量的编码，而不是pq编码中的次序
     vector<std::mutex> mtxPqResPerQuery; // 访问pqResPerQuery的锁
     NontrivialConcurrentQueue<PostListTask, globalPostTaskSize, 64> globalPostTasks;
     vector<vector<PostListTask>> localPostTasks;// 每个线程自己的，减少并发度
-
 
     DistTablePool<2> freeDistBookPool;
     vector<unordered_map<int, float *>> distBooks; // 每个query对应一个map，key是cls，value是distbook，尺寸为bytePerVec*256
@@ -657,6 +714,28 @@ protected:
         vector<std::tuple<int, float, float>> graphCoes;
 
     } speed;
+
+    // 更新pqRes并清空data
+    void updatePQResAndClear(int iq, int lookVec, decltype(pqResPerQuery)::value_type &data) {
+        auto &res = pqResPerQuery[iq];
+        {
+            std::lock_guard lock(mtxPqResPerQuery[iq]);
+            if (res.empty() && data.size() >= lookVec) {
+                worstPQRes[iq] = data.top().first;
+            } else if (!res.empty() && res.size() + data.size() >= lookVec) {
+                worstPQRes[iq] = std::min(worstPQRes[iq], data.top().first);
+            }
+            if (res.empty() && data.size() <= lookVec) {
+                std::swap(res, data);
+            } else {
+                PRIORITY_QUEUE_TRAVERSE_AND_DELETE(data, e, {
+                    PRIORITY_QUEUE_MAINTAIN_TOP_K(res, e, lookVec);
+                });
+                worstPQRes[iq] = res.top().first;
+            }
+        }
+        if (!data.empty()) { CLEAR_PRIORITY_QUEUE(data); }
+    }
 
     void getGraphSearchVelocity(int nGraph, int nQuery) {
         assert(nQuery >= omp_get_max_threads());

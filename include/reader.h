@@ -14,6 +14,8 @@
 #include <numeric>
 #include <ranges>
 #include <fcntl.h>
+#include <thread>
+#include <condition_variable>
 #include "defaults.h"
 #include "random_utils.h"
 #include "evaluator.h"
@@ -50,6 +52,7 @@ namespace reader_ns {
                 assert(pivotsSize == sizeof(float) * nCls * bytePerVec * 256 * subDim);
                 for (int c = 0; c < nCls; ++c) {
                     pivots[c] = (float *) std::aligned_alloc(512, sizeof(float) * bytePerVec * 256 * subDim);
+                    assert(pivots[c]);
                     in.read(reinterpret_cast<char *>(pivots[c]), sizeof(float) * bytePerVec * 256 * subDim);
                 }
             }
@@ -352,6 +355,7 @@ namespace reader_ns {
 
     class CompressedClsGraphReader {
     public:
+        // memReserved单位byte
         CompressedClsGraphReader(const string &filename, size_t memReserved = -1) : memReserved(memReserved) {
             std::ifstream in(filename, std::ios::binary);
             auto read = [&in](auto &x) { in.read(reinterpret_cast<char *>(&x), sizeof(x)); };
@@ -556,7 +560,7 @@ namespace reader_ns {
         inline bool isLoaded(int c) const {
             return efDecoders[c] != nullptr;
         }
-
+        // 单位byte
         void setTotalMemory(size_t totalMemory) {
             assert(memUsed <= totalMemory);
             memReserved = totalMemory;

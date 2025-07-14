@@ -36,6 +36,8 @@ find_library(CUTENSOR_LIB cutensor)
 message(STATUS "Found cutensor library: ${CUTENSOR_LIB}")
 link_libraries(${CUTENSOR_LIB})
 
+add_compile_options("-msse4.1")
+
 find_package(OpenMP 4.5 REQUIRED)
 if(OpenMP_CXX_FOUND)
     link_libraries(OpenMP::OpenMP_CXX)

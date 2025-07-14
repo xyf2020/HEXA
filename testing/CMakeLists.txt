@@ -258,3 +258,9 @@ add_test(NAME test_compress_graph_sift1m COMMAND test_compress_graph
 #)
 add_executable(verify_graph_pruning verify_graph_pruning.cu ${SOURCE_FILES})
 add_test(NAME verify_graph_pruning COMMAND verify_graph_pruning)
+
+add_executable(test_graph_search_distance test_graph_search_distance.cpp ${SOURCE_FILES})
+target_link_libraries(test_graph_search_distance PRIVATE Python::Python)
+target_include_directories(test_graph_search_distance PRIVATE ${Python_INCLUDE_DIRS} ${NUMPY_INCLUDE_DIR})
+
+add_test(NAME test_graph_search_distance COMMAND test_graph_search_distance)

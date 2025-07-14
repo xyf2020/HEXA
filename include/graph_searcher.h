@@ -9,6 +9,7 @@
 #include <cassert>
 #include <vector>
 #include "common_utils.h"
+#include "distance_utils.h"
 
 using std::vector, std::pair;
 
@@ -198,10 +199,13 @@ public:
         }
     }
 
+    template<bool useThreshold = false, int slack = 32>
+    // 这里的slack表示当最佳邻居稳定了多少次迭代以后就认为进入了phase2. 对于出度32的graph来说，slack=32意味着最近的点的二阶邻居已经被遍历了，几乎可以认定这就是最近的点了
     static void
     beamSearchWithPQ_NeighborGetter(int n, int efSearch, int K, int bytePerVec, vector<Unit> *entries,
                                     const int *indices, NeighborGetter *neighborGetter, const uint8_t *codes,
-                                    const float *distBook, std::priority_queue<Unit> &res, VisitedTable &visitedTable) {
+                                    const float *distBook, std::priority_queue<Unit> &res, VisitedTable &visitedTable,
+                                    float threshold = std::numeric_limits<float>::max()) {
         auto pqDistFunc = [&codes, &distBook, &bytePerVec](int idx) -> float {
             const uint8_t *pc = codes + (size_t) idx * bytePerVec;
             float ans = 0;
@@ -221,7 +225,7 @@ public:
         if (!entries || entries->size() <= efSearch) {
             if (entries) {
                 for (const auto &u: *entries) {
-                    if(!visitedTable.checkAndSet(u.second)) { // 防止entry point重复
+                    if (!visitedTable.checkAndSet(u.second)) { // 防止entry point重复
                         work.emplace(u);
                         candidates.emplace(u);
                     }
@@ -245,10 +249,21 @@ public:
             }
         }
         vector<int> nbs;
+        float bestCddDist; // 用于判断搜索过程是否进入了phase2. 如果不用阈值判断就不需要这个了
+        int unChange = 0; // 检测是否进入phase 2
+        if constexpr (useThreshold) {
+            bestCddDist = work.top().first;
+        }
         while (!work.empty()) {
             auto u = work.top();
-            if (u.first > candidates.top().first) {
-                break;
+            if constexpr (useThreshold) {
+                if (unChange > slack && u.first > threshold || u.first > candidates.top().first) {
+                    break;
+                }
+            } else {
+                if (u.first > candidates.top().first) {
+                    break;
+                }
             }
             work.pop();
             neighborGetter->getNeighbor(u.second, nbs);
@@ -262,7 +277,7 @@ public:
                     for (; b < bytePerVec_1_2; ++b) {
                         dist += distBook[b * 256 + pc[b]];
                     }
-                    if (dist >= limit) { continue; }
+                    if (dist >= limit)[[unlikely]] { continue; }
                     for (; b < bytePerVec_3_4; ++b) {
                         dist += distBook[b * 256 + pc[b]];
                     }
@@ -276,14 +291,22 @@ public:
                     work.emplace(dist, v);
                 }
             }
+            if constexpr (useThreshold) {
+                if (work.top().first < bestCddDist) {
+                    bestCddDist = work.top().first;
+                    unChange = 0;
+                } else {
+                    ++unChange;
+                }
+            }
         }
         while (candidates.size() > K) {
             candidates.pop();
         }
         PRIORITY_QUEUE_REVERSED_TRAVERSE_AND_DELETE(candidates, e, {
-            if(res.size()<K){
+            if (res.size() < K) {
                 res.emplace(e.first, indices[e.second]);
-            }else if(res.top().first>e.first){
+            } else if (res.top().first > e.first) {
                 res.pop();
                 res.emplace(e.first, indices[e.second]);
             }
@@ -358,10 +381,83 @@ public:
         while (candidates.size() > K) {
             candidates.pop();
         }
-        if(res.empty()){
-            std::swap(res,candidates);
+        if (res.empty()) {
+            std::swap(res, candidates);
             CLEAR_PRIORITY_QUEUE(candidates);
-        }else {
+        } else {
+            PRIORITY_QUEUE_REVERSED_TRAVERSE_AND_DELETE(candidates, u, {
+                PRIORITY_QUEUE_MAINTAIN_TOP_K(res, u, K);
+            });
+        }
+    }
+
+    template<typename vec_t, typename res_t, DistanceType distanceType>
+    static void
+    beamSearch(int efSearch, int K, int m, int n, int dim, vector<pair<res_t, int>> *const entries,
+               const vector<int> &adj, std::priority_queue<pair<res_t, int>> &res, VisitedTable &visitedTable,
+               const vec_t *vecs, distance_utils::QueryDistanceComputer<vec_t, res_t, distanceType>::Querier &querier) {
+        static_assert(is_priority_queue<std::remove_cvref_t<decltype(res)>>::value, "Must be a std::priority_queue!");
+        efSearch = std::max(efSearch, K);
+        assert(efSearch < n && K > 0);
+        assert(visitedTable.getN() >= n);
+        visitedTable.reset();
+        std::priority_queue<pair<res_t, int>, vector<pair<res_t, int>>, std::greater<pair<res_t, int>>> work; // 小顶堆
+        std::priority_queue<pair<res_t, int>> candidates;// 大顶堆
+        if (!entries || entries->size() <= efSearch) {
+            if (entries) {
+                for (const auto &u: *entries) {
+                    work.emplace(u);
+                    candidates.emplace(u);
+                    visitedTable.set(u.second);
+                }
+            }
+            for (int i = 0; work.size() < efSearch && i < n; ++i) {
+                if (!visitedTable.isSet(i)) {
+                    visitedTable.set(i);
+                    auto u = pair<res_t, int>(querier(vecs + (size_t) i * dim), i);
+                    work.emplace(u);
+                    candidates.emplace(u);
+                }
+            }
+        } else {
+            std::sort(entries->begin(), entries->end());
+            for (int i = 0; i < efSearch; ++i) {
+                const auto &u = entries->at(i);
+                work.emplace(u);
+                candidates.emplace(u);
+                visitedTable.set(u.second);
+            }
+        }
+        while (!work.empty()) {
+            auto u = work.top();
+            if (u.first > candidates.top().first) {
+                break;
+            }
+            work.pop();
+            const int *nb = adj.data() + (size_t) m * u.second;
+            for (int i = 0; i < m; ++i) {
+                int v = nb[i];
+                if (v < 0) { break; }
+                auto pv = vecs + (size_t) v * dim;
+                __builtin_prefetch(pv, 0, 0);
+                if (!visitedTable.isSet(v)) {
+                    visitedTable.set(v);
+                    auto dist = querier(pv);
+                    if (dist < candidates.top().first) {
+                        candidates.pop();
+                        candidates.emplace(dist, v);
+                        work.emplace(dist, v);
+                    }
+                }
+            }
+        }
+        while (candidates.size() > K) {
+            candidates.pop();
+        }
+        if (res.empty()) {
+            std::swap(res, candidates);
+            CLEAR_PRIORITY_QUEUE(candidates);
+        } else {
             PRIORITY_QUEUE_REVERSED_TRAVERSE_AND_DELETE(candidates, u, {
                 PRIORITY_QUEUE_MAINTAIN_TOP_K(res, u, K);
             });
