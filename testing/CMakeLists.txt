@@ -264,3 +264,6 @@ target_link_libraries(test_graph_search_distance PRIVATE Python::Python)
 target_include_directories(test_graph_search_distance PRIVATE ${Python_INCLUDE_DIRS} ${NUMPY_INCLUDE_DIR})
 
 add_test(NAME test_graph_search_distance COMMAND test_graph_search_distance)
+
+add_executable(test_lru_cache test_lru_cache.cpp ${SOURCE_FILES})
+add_test(NAME test_lru_cache COMMAND test_lru_cache)

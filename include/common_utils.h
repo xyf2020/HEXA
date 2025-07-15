@@ -114,13 +114,14 @@
 
 struct PairFirstLessCmp { // 根据pair的第一个元素的大顶堆
     template<typename T1, typename T2>
-    bool operator()(const std::pair <T1, T2> &x, const std::pair <T1, T2> &y) {
+    bool operator()(const std::pair<T1, T2> &x, const std::pair<T1, T2> &y) {
         return x.first < y.first;
     }
 };
+
 struct PairFirstGreaterCmp { // 根据pair的第一个元素的小顶堆
     template<typename T1, typename T2>
-    bool operator()(const std::pair <T1, T2> &x, const std::pair <T1, T2> &y) {
+    bool operator()(const std::pair<T1, T2> &x, const std::pair<T1, T2> &y) {
         return x.first > y.first;
     }
 };
@@ -976,5 +977,51 @@ inline size_t getCurrentRSS() {
     fclose(fp);
     return (size_t) (rss * (size_t) sysconf(_SC_PAGESIZE)) / 1024 / 1024L;
 }
+
+// last recent use
+class LRUContainer {
+public:
+    LRUContainer(int n) : n(n), nodes(n + 2), inCache(n, false) {
+        assert(n>0);
+        nodes[n] = {-1, n + 1};// tail
+        nodes[n + 1] = {n, -1};
+    }
+
+    void push_back(int x) {
+        assert(x >= 0 && x < n);
+        if (inCache[x]) {
+            auto &t = nodes[x];
+            nodes[t.next].prev = t.prev;
+            nodes[t.prev].next = t.next;
+        } else {
+            inCache[x] = true;
+        }
+        // 从 tail一侧插入
+        auto &tail = nodes[n];
+        nodes[x].prev = n;
+        nodes[x].next = tail.next;
+        nodes[tail.next].prev=x;
+        tail.next = x;
+    }
+
+    bool pop_front(int &ans) {
+        auto &head = nodes[n + 1];
+        if (head.prev == n) { return false; }
+        ans = head.prev;
+        inCache[ans] = false;
+        head.prev = nodes[ans].prev;
+        nodes[head.prev].next = n + 1;
+        return true;
+    }
+
+protected:
+    int n;
+    struct Node {
+        int prev;
+        int next;
+    };
+    std::vector<bool> inCache;
+    std::vector<Node> nodes; // 位置n是tail，位置n+1是head
+};
 
 #endif //BI_INDEX_COMMON_UTILS_H

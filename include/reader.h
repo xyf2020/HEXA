@@ -353,6 +353,7 @@ namespace reader_ns {
         }
     };
 
+    template<bool LaunchReaderThread = false>
     class CompressedClsGraphReader {
     public:
         // memReserved单位byte
@@ -402,18 +403,22 @@ namespace reader_ns {
             std::cout << "total graph size: " << std::accumulate(range.begin(), range.end(), 0) / (1024 * 1024) << "mb"
                       << std::endl;
             efDecoders.resize(nCls, nullptr);
-            awake.forceStopSignal = false;
-            readerThread = std::thread(&CompressedClsGraphReader::readerThreadFunc, this);
+            if constexpr (LaunchReaderThread) {
+                awake.forceStopSignal = false;
+                readerThread = std::thread(&CompressedClsGraphReader::readerThreadFunc, this);
+            }
         }
 
         ~CompressedClsGraphReader() {
-            awake.forceStopSignal = true;
-            {
-                std::lock_guard<std::mutex> l(awake.mtx);
-                awake.cv.notify_one();
+            if constexpr (LaunchReaderThread) {
+                awake.forceStopSignal = true;
+                {
+                    std::lock_guard<std::mutex> l(awake.mtx);
+                    awake.cv.notify_one();
+                }
+                readerThread.join();
+                std::cout << "readerThread exited" << std::endl;
             }
-            readerThread.join();
-            std::cout << "readerThread exited" << std::endl;
             close(fd);
             for (int c = 0; c < nCls; ++c) {
                 if (efDecoders[c]) {
@@ -439,7 +444,7 @@ namespace reader_ns {
                 }
                 if (awake.forceStopSignal) { return; }
                 assert(!tasks.empty());
-                decltype(tasks)::value_type task;
+                typename decltype(tasks)::value_type task;
                 {
                     std::lock_guard l2(tasksMtx);
                     task = std::move(tasks.front());
@@ -545,21 +550,30 @@ namespace reader_ns {
             }
         }
 
+        void fakeReleaseGraph(int c){
+            // todo
+        }
+
         void loadAsync(int c, std::mutex *m, std::condition_variable *cv) {
-            if (efValues[c]) { return; } // 如果数据本身就在
-            {
-                std::lock_guard l(tasksMtx);
-                tasks.emplace_back(c, m, cv);
-            }
-            if (tasks.size() <= 3) {
-                std::unique_lock l1(awake.mtx);
-                awake.cv.notify_one();
+            if constexpr (LaunchReaderThread) {
+                if (efValues[c]) { return; } // 如果数据本身就在
+                {
+                    std::lock_guard l(tasksMtx);
+                    tasks.emplace_back(c, m, cv);
+                }
+                if (tasks.size() <= 3) {
+                    std::unique_lock l1(awake.mtx);
+                    awake.cv.notify_one();
+                }
+            } else {
+                WARNING("load async is not supported because the value template argument is false");
             }
         }
 
         inline bool isLoaded(int c) const {
             return efDecoders[c] != nullptr;
         }
+
         // 单位byte
         void setTotalMemory(size_t totalMemory) {
             assert(memUsed <= totalMemory);
@@ -624,6 +638,8 @@ namespace reader_ns {
         } awake; // 用于唤醒readerThread。唤醒的条件包括，1. tasks中加入了新的任务，需要处理。 2. 需要从外部中断
         std::thread readerThread;
 
+        
+        
     private:
         vector<int> clsSize;
     };

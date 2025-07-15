@@ -29,7 +29,7 @@ template<typename vec_t, typename res_t, DistanceType distType>
 class OutMemSearcher
         : protected PhysicalMemoryMonitor,
           public GraphSearcher,
-          protected CompressedClsGraphReader,
+          protected CompressedClsGraphReader<true>,
           protected RPQPivotReader,
           protected PostListReader,
           protected QueryDistanceComputer<vec_t, res_t, distType>,
@@ -319,13 +319,12 @@ protected:
         bool endSignal;
         uint16_t qid;
         int cls;
-        int nCodeOfBackFinished;
         int totalCodes; // 下面所有postlist的长度之和
         vector<int> pids; // int为postlist的全局id，范围是0到nPostlist-1
-        PostListTask() : qid(-1), cls(-1), nCodeOfBackFinished(0), totalCodes(0), isContainBestPst(false),
+        PostListTask() : qid(-1), cls(-1),  totalCodes(0), isContainBestPst(false),
                          endSignal(false) {}
 
-        PostListTask(int qid, int cls) : qid(qid), cls(cls), nCodeOfBackFinished(0), totalCodes(0),
+        PostListTask(int qid, int cls) : qid(qid), cls(cls), totalCodes(0),
                                          isContainBestPst(false), endSignal(false) {}
 
         static PostListTask getEndSignal() {

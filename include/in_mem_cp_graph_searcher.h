@@ -17,7 +17,7 @@ using std::string, std::vector, reader_ns::CompressedClsGraphReader, reader_ns::
 template<typename vec_t, typename res_t, DistanceType distanceType>
 class InMemCPGraphSearcher
         : public GraphSearcher,
-          protected CompressedClsGraphReader,
+          protected CompressedClsGraphReader<false>,
           protected RPQPivotReader,
           protected PostListReader,
           protected QueryDistanceComputer<vec_t, res_t, distanceType> {
