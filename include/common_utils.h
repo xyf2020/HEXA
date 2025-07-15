@@ -111,6 +111,20 @@
        __vec = std::move(__pq.getContainer());\
     }while(0);
 
+
+struct PairFirstLessCmp { // 根据pair的第一个元素的大顶堆
+    template<typename T1, typename T2>
+    bool operator()(const std::pair <T1, T2> &x, const std::pair <T1, T2> &y) {
+        return x.first < y.first;
+    }
+};
+struct PairFirstGreaterCmp { // 根据pair的第一个元素的小顶堆
+    template<typename T1, typename T2>
+    bool operator()(const std::pair <T1, T2> &x, const std::pair <T1, T2> &y) {
+        return x.first > y.first;
+    }
+};
+
 uint32_t getNCPUs() noexcept;
 
 template<typename T>
@@ -960,7 +974,7 @@ inline size_t getCurrentRSS() {
         return (size_t) 0L;      /* Can't read? */
     }
     fclose(fp);
-    return (size_t) (rss * (size_t) sysconf(_SC_PAGESIZE))/1024/1024L;
+    return (size_t) (rss * (size_t) sysconf(_SC_PAGESIZE)) / 1024 / 1024L;
 }
 
 #endif //BI_INDEX_COMMON_UTILS_H

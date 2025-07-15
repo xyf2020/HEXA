@@ -48,9 +48,9 @@ public:
         freeDistBookPool(queryBatchSize * 4, RPQPivotReader::bytePerVec), localPostTasks(omp_get_max_threads()),
         clsTasks(RPQPivotReader::nCls, ClsTask(queryBatchSize)), nCPUs(getNCPUs()),
         worstPQRes(queryBatchSize, std::numeric_limits<float>::max()) {
-        std::cout<<"nPostlist: "<<nPostList<<std::endl;
+        std::cout << "nPostlist: " << nPostList << std::endl;
         int r = PhysicalMemoryMonitor::checkRemainingMem();
-        std::cout<<"memory usage at the beginning "<<r<<"mb"<<std::endl;
+        std::cout << "memory usage at the beginning " << r << "mb" << std::endl;
         assert(r > 0);
         CompressedClsGraphReader::setTotalMemory(r * 1024ull * 1024ull);
         assert(queryBatchSize <= std::numeric_limits<uint16_t>::max());
@@ -680,9 +680,9 @@ protected:
     const int nCPUs;
     vector<ClsTask> clsTasks;
     VisitedTablePoolNUM visitedTablePool;
-    NumaAwarePool<priority_queue<Unit>> largeHeapsPerThread;
+    NumaAwarePool<priority_queue<Unit, vector<Unit>, PairFirstLessCmp>> largeHeapsPerThread;
     vector<float> worstPQRes; // 和pqResQuery配合使用，记录最差的那一个
-    vector<priority_queue<Unit>> pqResPerQuery; // 每个query的pq结果！！！ 这里的结果是原始向量的编码，而不是pq编码中的次序
+    vector<priority_queue<Unit, vector<Unit>, PairFirstLessCmp>> pqResPerQuery; // 每个query的pq结果！！！ 这里的结果是原始向量的编码，而不是pq编码中的次序
     vector<std::mutex> mtxPqResPerQuery; // 访问pqResPerQuery的锁
     NontrivialConcurrentQueue<PostListTask, globalPostTaskSize, 64> globalPostTasks;
     vector<vector<PostListTask>> localPostTasks;// 每个线程自己的，减少并发度

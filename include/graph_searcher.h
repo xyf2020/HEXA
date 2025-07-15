@@ -204,8 +204,11 @@ public:
     static void
     beamSearchWithPQ_NeighborGetter(int n, int efSearch, int K, int bytePerVec, vector<Unit> *entries,
                                     const int *indices, NeighborGetter *neighborGetter, const uint8_t *codes,
-                                    const float *distBook, std::priority_queue<Unit> &res, VisitedTable &visitedTable,
+                                    const float *distBook, auto &res, VisitedTable &visitedTable,
                                     float threshold = std::numeric_limits<float>::max()) {
+        using _t = std::remove_cvref_t<decltype(res)>;
+        static_assert(is_priority_queue<_t>::value, "Must be a std::priority_queue!");
+        static_assert(std::is_same_v<typename _t::value_type, std::pair<float, int>>);
         auto pqDistFunc = [&codes, &distBook, &bytePerVec](int idx) -> float {
             const uint8_t *pc = codes + (size_t) idx * bytePerVec;
             float ans = 0;
@@ -220,8 +223,10 @@ public:
         assert(efSearch >= K);
         assert(visitedTable.getN() >= n);
         visitedTable.reset();
-        std::priority_queue<Unit, vector<Unit>, std::greater<Unit>> work; // 小顶堆
-        std::priority_queue<Unit> candidates;// 大顶堆
+        std::priority_queue<Unit, vector<Unit>, PairFirstGreaterCmp> work; // 小顶堆
+        _t candidates;// 大顶堆
+        PRIORITY_QUEUE_RESERVE(candidates,efSearch+1);
+        PRIORITY_QUEUE_RESERVE(work,2*efSearch);
         if (!entries || entries->size() <= efSearch) {
             if (entries) {
                 for (const auto &u: *entries) {
@@ -328,6 +333,8 @@ public:
         visitedTable.reset();
         std::priority_queue<pair<res_t, int>, vector<pair<res_t, int>>, std::greater<pair<res_t, int>>> work; // 小顶堆
         std::priority_queue<pair<res_t, int>> candidates;// 大顶堆
+        PRIORITY_QUEUE_RESERVE(candidates,efSearch+1);
+        PRIORITY_QUEUE_RESERVE(work,2*efSearch);
         if (!entries || entries->size() <= efSearch) {
             if (entries) {
                 for (const auto &u: *entries) {
@@ -394,15 +401,19 @@ public:
     template<typename vec_t, typename res_t, DistanceType distanceType>
     static void
     beamSearch(int efSearch, int K, int m, int n, int dim, vector<pair<res_t, int>> *const entries,
-               const vector<int> &adj, std::priority_queue<pair<res_t, int>> &res, VisitedTable &visitedTable,
-               const vec_t *vecs, distance_utils::QueryDistanceComputer<vec_t, res_t, distanceType>::Querier &querier) {
+               const vector<int> &adj, auto &res, VisitedTable &visitedTable, const vec_t *vecs,
+               distance_utils::QueryDistanceComputer<vec_t, res_t, distanceType>::Querier &querier) {
         static_assert(is_priority_queue<std::remove_cvref_t<decltype(res)>>::value, "Must be a std::priority_queue!");
+        using _t = std::remove_cvref_t<decltype(res)>;
+        static_assert(std::is_same_v<typename _t::value_type, std::pair<res_t, int>>);
         efSearch = std::max(efSearch, K);
         assert(efSearch < n && K > 0);
         assert(visitedTable.getN() >= n);
         visitedTable.reset();
-        std::priority_queue<pair<res_t, int>, vector<pair<res_t, int>>, std::greater<pair<res_t, int>>> work; // 小顶堆
-        std::priority_queue<pair<res_t, int>> candidates;// 大顶堆
+        std::priority_queue<pair<res_t, int>, vector<pair<res_t, int>>, PairFirstGreaterCmp> work; // 小顶堆
+        _t candidates;// 大顶堆
+        PRIORITY_QUEUE_RESERVE(candidates,efSearch+1);
+        PRIORITY_QUEUE_RESERVE(work,2*efSearch);
         if (!entries || entries->size() <= efSearch) {
             if (entries) {
                 for (const auto &u: *entries) {
