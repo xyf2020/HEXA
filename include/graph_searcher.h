@@ -16,6 +16,7 @@ using std::vector, std::pair;
 class NeighborGetter {
 public:
     inline virtual void getNeighbor(uint32_t x, vector<int> &nb) = 0;
+    inline virtual void prefetch(uint32_t x)=0;
 };
 
 class GraphSearcher {
@@ -259,6 +260,7 @@ public:
         if constexpr (useThreshold) {
             bestCddDist = work.top().first;
         }
+        neighborGetter->prefetch(work.top().second);
         while (!work.empty()) {
             auto u = work.top();
             if constexpr (useThreshold) {
@@ -272,6 +274,7 @@ public:
             }
             work.pop();
             neighborGetter->getNeighbor(u.second, nbs);
+            neighborGetter->prefetch(work.top().second);
             for (const auto v: nbs) {
                 const uint8_t *pc = codes + (size_t) v * bytePerVec;
                 __builtin_prefetch(pc, 0, 0);

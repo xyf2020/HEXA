@@ -417,10 +417,14 @@ public:
         _getNeighbor(x, nb);
     }
 
+    inline void prefetch(uint32_t x) override {
+        __builtin_prefetch(efValues + efOffsets[x], 0, 2);
+    }
+
     inline void _getNeighbor(uint32_t x, vector<int> &nb) {
         assert(x < n);
-        __builtin_prefetch(directMap.data(),0,1);
-        __builtin_prefetch(huffmanTree.data(),0,1);
+        __builtin_prefetch(directMap.data(), 0, 1);
+        __builtin_prefetch(huffmanTree.data(), 0, 1);
         auto *data = efValues + efOffsets[x];
         int nNb = data[3] + 1;
         nb.resize(nNb);

@@ -20,6 +20,7 @@
 #include "distance_utils.h"
 #include "graph_searcher.h"
 #include "reader.h"
+#include "reusable_thread.h"
 
 using std::string, std::vector, std::unordered_map;
 using reader_ns::CompressedClsGraphReader, reader_ns::RPQPivotReader, reader_ns::PostListReader, std::priority_queue, distance_utils::QueryDistanceComputer, reader_ns::ClsGraphEPReader;
@@ -47,7 +48,8 @@ public:
         distBooks(getNCPUs() * 2), // 这里先这么设置
         freeDistBookPool(queryBatchSize * 4, RPQPivotReader::bytePerVec), localPostTasks(omp_get_max_threads()),
         clsTasks(RPQPivotReader::nCls, ClsTask(queryBatchSize)), nCPUs(getNCPUs()),
-        worstPQRes(queryBatchSize, std::numeric_limits<float>::max()) {
+        worstPQRes(queryBatchSize, std::numeric_limits<float>::max()),
+        threadPool(getNCPUs()) {
         std::cout << "nPostlist: " << nPostList << std::endl;
         int r = PhysicalMemoryMonitor::checkRemainingMem();
         std::cout << "memory usage at the beginning " << r << "mb" << std::endl;
@@ -56,9 +58,11 @@ public:
         assert(queryBatchSize <= std::numeric_limits<uint16_t>::max());
         omp_set_num_threads(nCPUs);
         workerThreadParams = (WorkerThreadParam *) malloc(sizeof(WorkerThreadParam) * nCPUs);
+        workerThreadParamPtr.resize(nCPUs);
         assert(workerThreadParams);
         for (int i = 0; i < nCPUs; ++i) {
             new(&workerThreadParams[i])WorkerThreadParam(i, this);
+            workerThreadParamPtr[i] = &(workerThreadParams[i]);
         }
         assert(omp_get_max_threads() == nCPUs);
         r = PhysicalMemoryMonitor::checkRemainingMem();
@@ -93,7 +97,7 @@ public:
         std::cout << "remaining mem after create visited tables: " << r << "mb" << std::endl;
         //用于测试，将部分graph load到内存
         {
-            for (int c = 0; c < nCls; c += 1) { // 这里是所有id为偶数的cls graph load到内存
+            for (int c = 0; c < nCls; c += 2) { // 这里是所有id为偶数的cls graph load到内存
                 CompressedClsGraphReader::getGraph(c);
             }
             r = PhysicalMemoryMonitor::checkRemainingMem();
@@ -244,19 +248,21 @@ public:
         std::cout << std::endl;
 #endif
         std::thread controlThread(controlThreadFunc, this);
-        std::vector<std::thread> workerThreads;
-        workerThreads.reserve(nCPUs);
-        cpu_set_t cpuset;
-        for (int i = 0; i < nCPUs; ++i) {
-            CPU_ZERO(&cpuset);
-            CPU_SET(i, &cpuset);
-            workerThreads.emplace_back(workerThreadFunc, &(workerThreadParams[i]));
-            pthread_setaffinity_np(workerThreads.back().native_handle(), sizeof(cpu_set_t), &cpuset);
-        }
+//        std::vector<std::thread> workerThreads;
+//        workerThreads.reserve(nCPUs);
+//        cpu_set_t cpuset;
+//        for (int i = 0; i < nCPUs; ++i) {
+//            CPU_ZERO(&cpuset);
+//            CPU_SET(i, &cpuset);
+//            workerThreads.emplace_back(workerThreadFunc, &(workerThreadParams[i]));
+//            pthread_setaffinity_np(workerThreads.back().native_handle(), sizeof(cpu_set_t), &cpuset);
+//        }
+        threadPool.submitAll(nCPUs,workerThreadFunc,workerThreadParamPtr.data());
         controlThread.join();
-        for (auto &t: workerThreads) {
-            t.join();
-        }
+        threadPool.syncAll();
+//        for (auto &t: workerThreads) {
+//            t.join();
+//        }
         // 下面开始精排，pq结果保存在pqResPerQuery
         using Querier = QueryDistanceComputer<vec_t, res_t, distType>::Querier;
 #pragma omp parallel
@@ -321,7 +327,7 @@ protected:
         int cls;
         int totalCodes; // 下面所有postlist的长度之和
         vector<int> pids; // int为postlist的全局id，范围是0到nPostlist-1
-        PostListTask() : qid(-1), cls(-1),  totalCodes(0), isContainBestPst(false),
+        PostListTask() : qid(-1), cls(-1), totalCodes(0), isContainBestPst(false),
                          endSignal(false) {}
 
         PostListTask(int qid, int cls) : qid(qid), cls(cls), totalCodes(0),
@@ -462,11 +468,12 @@ protected:
                 }
                 int c = arr1[iArr1++].second;
                 if (!obj.CompressedClsGraphReader::isLoaded(c)) {
-                    obj.CompressedClsGraphReader::loadAsync(c, &mtx, &cv);
-                    std::unique_lock l(mtx);
-                    cv.wait(l, [&]() -> bool {
-                        return obj.CompressedClsGraphReader::isLoaded(c);
-                    });
+                    if (obj.CompressedClsGraphReader::loadAsync(c, &mtx, &cv) == nullptr) {
+                        std::unique_lock l(mtx);
+                        cv.wait(l, [&]() -> bool {
+                            return obj.CompressedClsGraphReader::isLoaded(c);
+                        });
+                    }
                 }
                 // assign task
                 int s = obj.clsTasks[c].size();
@@ -494,15 +501,16 @@ protected:
     }
 
     WorkerThreadParam *workerThreadParams = nullptr;
+    vector<WorkerThreadParam *> workerThreadParamPtr;
 
 //    friend void workerThreadFunc(WorkerThreadParam *);
-    static void workerThreadFunc(WorkerThreadParam *param) {
-        OutMemSearcher &obj = *(param->obj);
+    static void workerThreadFunc(void *param) {
+        OutMemSearcher &obj = *(((WorkerThreadParam*)param)->obj);
         const auto &lookVec = obj.lookVec;
         const auto &efSearch = obj.vecEfSearch;
         auto &clsSearchFinishedSignal = obj.clsSearchFinishSignal;
-        const int tid = param->tid;
-        auto &searchTaskQueue = param->graphSearchMessages;
+        const int tid = ((WorkerThreadParam*)param)->tid;
+        auto &searchTaskQueue = ((WorkerThreadParam*)param)->graphSearchMessages;
         auto &localPostTasks = obj.localPostTasks[tid];
         auto &globalPostTasks = obj.globalPostTasks;
         const auto &bytePerVec = obj.bytePerVec;
@@ -668,7 +676,7 @@ protected:
                 obj.freeDistBookPool.release(distbook);
                 auto r = clsSearchFinishedSignal.counts[c].val.fetch_sub(1, std::memory_order_relaxed);
                 if (r == 1) {
-//                    obj.CompressedClsGraphReader::releaseGraph(c);
+                    obj.CompressedClsGraphReader::fakeReleaseGraph(c);
                 }
             }
         }
@@ -688,6 +696,8 @@ protected:
 
     DistTablePool<2> freeDistBookPool;
     vector<unordered_map<int, float *>> distBooks; // 每个query对应一个map，key是cls，value是distbook，尺寸为bytePerVec*256
+
+    ReusableThreadPool threadPool;
 
     struct {
         // 给定nVec的向量，使用pq进行scan，返回预计的时间，单位ms

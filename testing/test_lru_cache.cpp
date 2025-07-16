@@ -11,7 +11,7 @@ void test_LRUContainer() {
     // Test 1: Basic functionality
     {
         std::cout << "Test 1: Basic functionality..." << std::endl;
-        LRUContainer lru(3);
+        LRUIndex lru(3);
         lru.push_back(0);
         lru.push_back(1);
         lru.push_back(2);
@@ -27,7 +27,7 @@ void test_LRUContainer() {
     // Test 2: Duplicate elements
     {
         std::cout << "Test 2: Duplicate elements..." << std::endl;
-        LRUContainer lru(3);
+        LRUIndex lru(3);
         lru.push_back(0);
         lru.push_back(1);
         lru.push_back(0); // Move 0 to MRU position
@@ -50,7 +50,7 @@ void test_LRUContainer() {
     // Test 3: Boundary case (capacity = 1)
     {
         std::cout << "Test 3: Boundary case (capacity=1)..." << std::endl;
-        LRUContainer lru(1);
+        LRUIndex lru(1);
         lru.push_back(0);
 
         int ans;

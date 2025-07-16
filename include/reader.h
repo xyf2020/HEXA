@@ -357,7 +357,8 @@ namespace reader_ns {
     class CompressedClsGraphReader {
     public:
         // memReserved单位byte
-        CompressedClsGraphReader(const string &filename, size_t memReserved = -1) : memReserved(memReserved) {
+        CompressedClsGraphReader(const string &filename, size_t memReserved = -1) : memReserved(memReserved),
+                                                                                    lruContainer(10) {
             std::ifstream in(filename, std::ios::binary);
             auto read = [&in](auto &x) { in.read(reinterpret_cast<char *>(&x), sizeof(x)); };
             read(nCls);
@@ -371,6 +372,8 @@ namespace reader_ns {
             huffmanTrees.resize(nCls);
             directMaps.resize(nCls);
             efOffsets.resize(nCls);
+            lruContainer.resize(nCls);
+            lruContainer.resize(nCls);
             for (int c = 0; c < nCls; ++c) {
                 in.seekg(graphPos[c]);
                 uint32_t t;
@@ -433,6 +436,7 @@ namespace reader_ns {
 
         // 专门处理异步的读取请求
         void readerThreadFunc() {
+            std::pair<uint8_t *, EliasFanoDecoder *> p;
             while (true) {
                 if (tasks.empty() && !awake.forceStopSignal) {
                     std::unique_lock l1(awake.mtx);
@@ -454,18 +458,34 @@ namespace reader_ns {
                 if (efDecoders[c]) { continue; }
                 {
                     std::unique_lock<std::mutex> l3(*(mtxes[c])); // 对c的访问安全
+                    if (lruContainer.pop(c, p)) {
+                        efValues[c] = p.first;
+                        efDecoders[c] = p.second;
+                        continue;
+                    }
                     if (!efDecoders[c]) {
                         assert(!efValues[c]);
                         size_t s = getLoadSize(c);
-                        if (memUsed + s > memReserved) { // 如果空间不够
-                            needMoreMemoryFlag.store(true);
-                            std::unique_lock l1(awake.mtx); // 等待直到空间够用
-                            if (memUsed + s > memReserved) {
-                                awake.cv.wait(l1, [this, s]() -> bool {
-                                    return memUsed + s <= memReserved;
-                                });
+                        if (memUsed + s > memReserved) {
+                            int rc;
+                            while (lruContainer.pop(rc, p)) {
+                                delete p.second;
+                                std::free(p.first);
+                                memUsed -= getLoadSize(rc);
+                                if (memUsed + s <= memReserved) {
+                                    break;
+                                }
                             }
-                            needMoreMemoryFlag.store(false);
+                            if (memUsed + s > memReserved) { // 如果空间不够
+                                needMoreMemoryFlag.store(true);
+                                std::unique_lock l1(awake.mtx); // 等待直到空间够用
+                                if (memUsed + s > memReserved) {
+                                    awake.cv.wait(l1, [this, s]() -> bool {
+                                        return memUsed + s <= memReserved;
+                                    });
+                                }
+                                needMoreMemoryFlag.store(false);
+                            }
                         }
                         assert(memUsed + s <= memReserved);
                         efValues[c] = (uint8_t *) std::aligned_alloc(SSD_BLOCK_SIZE, s);
@@ -504,6 +524,12 @@ namespace reader_ns {
             if (efValues[c]) {
                 assert(efDecoders[c]);
                 return efDecoders[c];
+            }
+            std::pair<uint8_t *, EliasFanoDecoder *> p;
+            if (lruContainer.pop(c, p)) {
+                efValues[c] = p.first;
+                efDecoders[c] = p.second;
+                return p.second;
             }
             size_t s = getLoadSize(c);
             assert(memUsed + s <= memReserved);
@@ -550,13 +576,35 @@ namespace reader_ns {
             }
         }
 
-        void fakeReleaseGraph(int c){
-            // todo
+        void fakeReleaseGraph(int c) {
+            if (!efDecoders[c]) { return; }
+            uint8_t* v;
+            EliasFanoDecoder* d;
+            {
+                std::lock_guard l1(*(mtxes[c]));
+                v = efValues[c];
+                efValues[c] = nullptr;
+                d = efDecoders[c];
+                efDecoders[c] = nullptr;
+            }
+            assert(v);
+            assert(d);
+            lruContainer.emplace_back(c, v, d);
         }
 
-        void loadAsync(int c, std::mutex *m, std::condition_variable *cv) {
+        // 如果数据本身就在，那么立刻返回
+        EliasFanoDecoder *loadAsync(int c, std::mutex *m, std::condition_variable *cv) {
             if constexpr (LaunchReaderThread) {
-                if (efValues[c]) { return; } // 如果数据本身就在
+                {
+                    std::lock_guard l(*(mtxes[c]));
+                    if (efValues[c]) { return efDecoders[c]; } // 如果数据本身就在
+                    std::pair<uint8_t *, EliasFanoDecoder *> p;
+                    if (lruContainer.pop(c, p)) {
+                        efValues[c] = p.first;
+                        efDecoders[c] = p.second;
+                        return p.second;
+                    }
+                }
                 {
                     std::lock_guard l(tasksMtx);
                     tasks.emplace_back(c, m, cv);
@@ -568,6 +616,7 @@ namespace reader_ns {
             } else {
                 WARNING("load async is not supported because the value template argument is false");
             }
+            return nullptr;
         }
 
         inline bool isLoaded(int c) const {
@@ -637,9 +686,8 @@ namespace reader_ns {
             std::condition_variable cv;
         } awake; // 用于唤醒readerThread。唤醒的条件包括，1. tasks中加入了新的任务，需要处理。 2. 需要从外部中断
         std::thread readerThread;
+        LRUContainer<std::pair<uint8_t *, EliasFanoDecoder *>> lruContainer;
 
-        
-        
     private:
         vector<int> clsSize;
     };

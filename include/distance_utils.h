@@ -193,10 +193,16 @@ namespace distance_utils {
             assert(reinterpret_cast<uintptr_t>(query) % 16 == 0);
             assert(reinterpret_cast<uintptr_t>(pivots) % 16 == 0);
             assert(reinterpret_cast<uintptr_t>(distBook) % 16 == 0);
+            __builtin_prefetch(pivots,0,1);
+            __builtin_prefetch(distBook,1,2);
             for (int b = 0; b < bytePerVec; ++b) {
                 __m128 mq = _mm_load_ps(query + b * 4);
                 auto pv = pivots + b * 256 * 4;
                 auto pr = distBook + b * 256;
+                if (b != bytePerVec - 1) {
+                    __builtin_prefetch(pv + 1024, 0, 3);
+                    __builtin_prefetch(pr+256,1,3);
+                }
 #pragma unroll 4
                 for (int i = 0; i < 256; ++i) {
                     __m128 mv = _mm_load_ps(pv + i * 4);

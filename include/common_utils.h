@@ -979,49 +979,196 @@ inline size_t getCurrentRSS() {
 }
 
 // last recent use
-class LRUContainer {
+template<bool threadSafe = true>
+class LRUIndex {
 public:
-    LRUContainer(int n) : n(n), nodes(n + 2), inCache(n, false) {
-        assert(n>0);
+    LRUIndex(int n) : n(n), nodes(n + 2), inCache(n, false), cnt(0) {
+        assert(n > 0);
         nodes[n] = {-1, n + 1};// tail
         nodes[n + 1] = {n, -1};
     }
 
-    void push_back(int x) {
+    inline void resize(int n) {
+        assert(cnt == 0);
+        assert(n > 0);
+        this->n = n;
+        nodes.resize(n + 2);
+        nodes[n] = {-1, n + 1};// tail
+        nodes[n + 1] = {n, -1};
+        inCache.resize(n);
+    }
+
+    inline void push_back(int x) {
         assert(x >= 0 && x < n);
+        if constexpr (threadSafe) {
+            mtx.lock();
+        }
         if (inCache[x]) {
             auto &t = nodes[x];
             nodes[t.next].prev = t.prev;
             nodes[t.prev].next = t.next;
         } else {
             inCache[x] = true;
+            ++cnt;
         }
         // 从 tail一侧插入
         auto &tail = nodes[n];
         nodes[x].prev = n;
         nodes[x].next = tail.next;
-        nodes[tail.next].prev=x;
+        nodes[tail.next].prev = x;
         tail.next = x;
+        if constexpr (!threadSafe) {
+            mtx.unlock();
+        }
     }
 
-    bool pop_front(int &ans) {
+    inline bool pop_front(int &ans) {
         auto &head = nodes[n + 1];
-        if (head.prev == n) { return false; }
+        if constexpr (threadSafe) {
+            mtx.lock();
+        }
+        if (head.prev == n) {
+            if constexpr (!threadSafe) {
+                mtx.unlock();
+            }
+            return false;
+        }
         ans = head.prev;
         inCache[ans] = false;
+        --cnt;
         head.prev = nodes[ans].prev;
         nodes[head.prev].next = n + 1;
+        if constexpr (!threadSafe) {
+            mtx.unlock();
+        }
         return true;
     }
 
+    // pop指定的一个元素
+    inline bool pop(int x) {
+        assert(0 <= x && x < n);
+        if constexpr (threadSafe) {
+            mtx.lock();
+        }
+        if (!inCache[x]) {
+            if constexpr (!threadSafe) {
+                mtx.unlock();
+            }
+            return false;
+        }
+        inCache[x] = false;
+        --cnt;
+        auto &t = nodes[x];
+        nodes[t.prev].next = t.next;
+        nodes[t.next].prev = t.prev;
+        if constexpr (!threadSafe) {
+            mtx.unlock();
+        }
+        return true;
+    }
+
+    [[nodiscard]] inline bool check(int x) const {
+        return inCache[x];
+    }
+
+    [[nodiscard]] inline int size() const {
+        return cnt;
+    }
+
+    [[nodiscard]] inline int getN() const {
+        return n;
+    }
+
+
 protected:
     int n;
+    int cnt;
     struct Node {
         int prev;
         int next;
     };
     std::vector<bool> inCache;
     std::vector<Node> nodes; // 位置n是tail，位置n+1是head
+private:
+    struct DynamicMutex {
+        void lock() {}    // 空实现
+        void unlock() {}  // 空实现
+    };
+    typename std::conditional<threadSafe, std::mutex, struct DynamicMutex>::type mtx;
+
+};
+
+template<typename T>
+class LRUContainer {
+public:
+    LRUContainer(int n) : lruIndex(n) {
+        data = (T *) aligned_alloc(sizeof(T), sizeof(T) * n);
+        assert(data);
+    }
+
+    ~LRUContainer() {
+        if (data) {
+            free(data);
+        }
+    }
+
+    void resize(int n) {
+        if (n != lruIndex.getN()) {
+            lruIndex.resize(n);
+            if (data) {
+                free(data);
+            }
+            data = (T *) aligned_alloc(sizeof(T), sizeof(T) * n);
+            assert(data);
+        }
+    }
+
+    void push_back(int key, const T &val) {
+        assert(key >= 0 && key < lruIndex.getN());
+        std::lock_guard l(mtx);
+        lruIndex.push_back(key);
+        data[key] = val;
+    }
+
+    void push_back(int key, T &&val) {
+        assert(key >= 0 && key < lruIndex.getN());
+        std::lock_guard l(mtx);
+        lruIndex.push_back(key);
+        data[key] = std::move(val);
+    }
+
+    template<typename... Args>
+    void emplace_back(int key, Args &... args) {
+        assert(key >= 0 && key < lruIndex.getN());
+        std::lock_guard l(mtx);
+        lruIndex.push_back(key);
+        new(&data[key]) T(args...);
+    }
+
+    bool pop_front(int &key, T &val) {
+        std::lock_guard l(mtx);
+        if (!lruIndex.pop_front(key)) {
+            return false;
+        }
+        val = std::move(data[key]);
+        data[key].~T();
+        return true;
+    }
+
+    bool pop(int key, T &val) {
+        std::lock_guard l(mtx);
+        if (!lruIndex.pop(key)) {
+            return false;
+        }
+        val = std::move(data[key]);
+        data[key].~T();
+        return true;
+    }
+
+protected:
+    T *data = nullptr;
+    std::mutex mtx;
+    LRUIndex<false> lruIndex;
 };
 
 #endif //BI_INDEX_COMMON_UTILS_H
