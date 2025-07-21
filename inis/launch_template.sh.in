@@ -4,5 +4,6 @@ exec > >(tee "$log_file") 2>&1
 echo "launch @TARGET_NAME@, parameter name: @PARAM_SET_NAME@"
 echo "parameters: @PARAMETERS@"
 sync
-echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
+sudo /bin/sh -c 'echo 3 > /proc/sys/vm/drop_caches'
+echo "drop cache done!"
 exec @TARGET_NAME@ @PARAMETERS@

@@ -16,6 +16,7 @@ set(CMAKE_CUDA_STANDARD 20)
 set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --extended-lambda")
 add_compile_options(-msse3)
 add_compile_options(-mbmi -mbmi2)
+add_compile_options(-mavx512f)
 
 link_libraries(numa)
 

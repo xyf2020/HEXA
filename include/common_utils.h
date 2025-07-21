@@ -887,6 +887,10 @@ public:
         return true;
     }
 
+    [[nodiscard]] bool empty() const {
+        return usedId.empty();
+    }
+
 protected:
     T *data = 0;
     boost::lockfree::queue<int> usedId;
@@ -1094,6 +1098,7 @@ private:
         void lock() {}    // 空实现
         void unlock() {}  // 空实现
     };
+
     typename std::conditional<threadSafe, std::mutex, struct DynamicMutex>::type mtx;
 
 };
@@ -1163,6 +1168,10 @@ public:
         val = std::move(data[key]);
         data[key].~T();
         return true;
+    }
+
+    [[nodiscard]] bool check(int key) const {
+        return lruIndex.check(key);
     }
 
 protected:

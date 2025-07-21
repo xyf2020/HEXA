@@ -10,6 +10,7 @@
 #include <xmmintrin.h>
 #include <pmmintrin.h>
 #include <smmintrin.h>
+#include <immintrin.h>
 
 enum class DistanceType {
     l2,
@@ -165,12 +166,32 @@ namespace distance_utils {
         }
 
         // query (bytePerVec,subDim)
-        // pivots (bytePerVce,256, subDim)
         // distBook (bytePerVec,256)
+        template<bool transpose = false>
+        // transpose=false: pivots (bytePerVce,256, subDim), transpose=true: pivots(bytePerVec,subDim,256)
         static inline void
         makeDistBook(int bytePerVec, int subDim, const float *query, const float *pivots, float *distBook) {
-            if (subDim == 4) {
-                makeDistBookSD4(bytePerVec, query, pivots, distBook);
+            if (!transpose && subDim == 4) {
+                makeDistBookSD4<transpose>(bytePerVec, query, pivots, distBook);
+            } else if constexpr (transpose) {
+                assert(reinterpret_cast<uintptr_t>(distBook) % 64==0);
+                assert(reinterpret_cast<uintptr_t>(pivots) % 64==0);
+                for (int b = 0; b < bytePerVec; ++b) {
+                    auto q = query + b * subDim; // (subDim,)
+                    auto pv = pivots + b * 256 * subDim; // (subDim,256)
+                    auto pr = distBook + b * 256; // (256,)
+#pragma unroll
+                    for (int i = 0; i < 256; i += 16) {
+                        __m512 mr = _mm512_setzero_ps();
+                        for (int d = 0; d < subDim; ++d) {
+                            __m512 m1 = _mm512_load_ps(pv + d * 256 + i);
+                            m1 = _mm512_sub_ps(m1, _mm512_set1_ps(q[d]));
+                            m1 = _mm512_mul_ps(m1, m1);
+                            mr = _mm512_add_ps(m1, mr);
+                        }
+                        _mm512_store_ps(pr + i, mr);
+                    }
+                }
             } else {
                 for (int b = 0; b < bytePerVec; ++b) {
                     auto q = query + b * subDim;
@@ -188,20 +209,22 @@ namespace distance_utils {
         }
 
     protected:
+        template<bool transpose = false>
+        // transpose=false: pivots (bytePerVce,256, subDim), transpose=true: pivots(bytePerVec,subDim,256)
         static inline void
         makeDistBookSD4(int bytePerVec, const float *query, const float *pivots, float *distBook) {
             assert(reinterpret_cast<uintptr_t>(query) % 16 == 0);
             assert(reinterpret_cast<uintptr_t>(pivots) % 16 == 0);
             assert(reinterpret_cast<uintptr_t>(distBook) % 16 == 0);
-            __builtin_prefetch(pivots,0,1);
-            __builtin_prefetch(distBook,1,2);
+            __builtin_prefetch(pivots, 0, 1);
+            __builtin_prefetch(distBook, 1, 2);
             for (int b = 0; b < bytePerVec; ++b) {
                 __m128 mq = _mm_load_ps(query + b * 4);
                 auto pv = pivots + b * 256 * 4;
                 auto pr = distBook + b * 256;
                 if (b != bytePerVec - 1) {
                     __builtin_prefetch(pv + 1024, 0, 3);
-                    __builtin_prefetch(pr+256,1,3);
+                    __builtin_prefetch(pr + 256, 1, 3);
                 }
 #pragma unroll 4
                 for (int i = 0; i < 256; ++i) {

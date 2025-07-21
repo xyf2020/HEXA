@@ -138,6 +138,14 @@ protected:
                 (int32_t) iniReader.GetInteger("query", "efSearchTop", 20),
                 (int32_t) iniReader.GetInteger("query", "efSearchBottom", 100)
         };
+        std::cout<<"====================configs======================"<<std::endl;
+        for(auto &section:iniReader.Sections()){
+            std::cout<<"Section "<<section<<": "<<std::endl;
+            for(auto &name:iniReader.Keys(section)){
+                std::cout<<"    "<<name<<" = "<<iniReader.Get(section,name,"")<<std::endl;
+            }
+        }
+        std::cout<<"====================end configs=================="<<std::endl;
     }
 };
 

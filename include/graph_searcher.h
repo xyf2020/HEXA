@@ -16,7 +16,8 @@ using std::vector, std::pair;
 class NeighborGetter {
 public:
     inline virtual void getNeighbor(uint32_t x, vector<int> &nb) = 0;
-    inline virtual void prefetch(uint32_t x)=0;
+
+    inline virtual void prefetch(uint32_t x) = 0;
 };
 
 class GraphSearcher {
@@ -200,8 +201,9 @@ public:
         }
     }
 
-    template<bool useThreshold = false, int slack = 32>
+    template<bool useThreshold = false, bool randomFill = true, int slack = 32>
     // 这里的slack表示当最佳邻居稳定了多少次迭代以后就认为进入了phase2. 对于出度32的graph来说，slack=32意味着最近的点的二阶邻居已经被遍历了，几乎可以认定这就是最近的点了
+    // randomFill 表示，如果给出了entry points但是数目小于efSearch，是否随即补全
     static void
     beamSearchWithPQ_NeighborGetter(int n, int efSearch, int K, int bytePerVec, vector<Unit> *entries,
                                     const int *indices, NeighborGetter *neighborGetter, const uint8_t *codes,
@@ -226,8 +228,8 @@ public:
         visitedTable.reset();
         std::priority_queue<Unit, vector<Unit>, PairFirstGreaterCmp> work; // 小顶堆
         _t candidates;// 大顶堆
-        PRIORITY_QUEUE_RESERVE(candidates,efSearch+1);
-        PRIORITY_QUEUE_RESERVE(work,2*efSearch);
+        PRIORITY_QUEUE_RESERVE(candidates, efSearch + 1);
+        PRIORITY_QUEUE_RESERVE(work, 2 * efSearch);
         if (!entries || entries->size() <= efSearch) {
             if (entries) {
                 for (const auto &u: *entries) {
@@ -237,12 +239,14 @@ public:
                     }
                 }
             }
-            for (int i = 0; work.size() < efSearch && i < n; ++i) {
-                if (!visitedTable.isSet(i)) {
-                    visitedTable.set(i);
-                    auto u = Unit(pqDistFunc(i), i);
-                    work.emplace(u);
-                    candidates.emplace(u);
+            if (randomFill || candidates.empty()) {
+                for (int i = 0; work.size() < efSearch && i < n; ++i) {
+                    if (!visitedTable.isSet(i)) {
+                        visitedTable.set(i);
+                        auto u = Unit(pqDistFunc(i), i);
+                        work.emplace(u);
+                        candidates.emplace(u);
+                    }
                 }
             }
         } else {
@@ -264,11 +268,12 @@ public:
         while (!work.empty()) {
             auto u = work.top();
             if constexpr (useThreshold) {
-                if (unChange > slack && u.first > threshold || u.first > candidates.top().first) {
+                if (unChange > slack && u.first > threshold ||
+                    (randomFill || candidates.size() >= efSearch) && u.first > candidates.top().first) {
                     break;
                 }
             } else {
-                if (u.first > candidates.top().first) {
+                if ((randomFill || candidates.size() >= efSearch) && u.first > candidates.top().first) {
                     break;
                 }
             }
@@ -282,10 +287,6 @@ public:
                     float limit = candidates.top().first;
                     float dist = 0;
                     int b = 0;
-                    for (; b < bytePerVec_1_2; ++b) {
-                        dist += distBook[b * 256 + pc[b]];
-                    }
-                    if (dist >= limit)[[unlikely]] { continue; }
                     for (; b < bytePerVec_3_4; ++b) {
                         dist += distBook[b * 256 + pc[b]];
                     }
@@ -293,10 +294,20 @@ public:
                     for (; b < bytePerVec; ++b) {
                         dist += distBook[b * 256 + pc[b]];
                     }
-                    if (dist >= limit) { continue; }
-                    candidates.pop();
-                    candidates.emplace(dist, v);
-                    work.emplace(dist, v);
+                    if constexpr (!randomFill) { //  这意味着candidates数目可能小于efSearch
+                        if (candidates.size() < efSearch) {
+                            candidates.emplace(dist, v);
+                            work.emplace(dist, v);
+                        } else if (dist < limit) {
+                            candidates.pop();
+                            candidates.emplace(dist, v);
+                            work.emplace(dist, v);
+                        }
+                    } else if (dist < limit) {
+                        candidates.pop();
+                        candidates.emplace(dist, v);
+                        work.emplace(dist, v);
+                    }
                 }
             }
             if constexpr (useThreshold) {
@@ -336,8 +347,8 @@ public:
         visitedTable.reset();
         std::priority_queue<pair<res_t, int>, vector<pair<res_t, int>>, std::greater<pair<res_t, int>>> work; // 小顶堆
         std::priority_queue<pair<res_t, int>> candidates;// 大顶堆
-        PRIORITY_QUEUE_RESERVE(candidates,efSearch+1);
-        PRIORITY_QUEUE_RESERVE(work,2*efSearch);
+        PRIORITY_QUEUE_RESERVE(candidates, efSearch + 1);
+        PRIORITY_QUEUE_RESERVE(work, 2 * efSearch);
         if (!entries || entries->size() <= efSearch) {
             if (entries) {
                 for (const auto &u: *entries) {
@@ -415,8 +426,8 @@ public:
         visitedTable.reset();
         std::priority_queue<pair<res_t, int>, vector<pair<res_t, int>>, PairFirstGreaterCmp> work; // 小顶堆
         _t candidates;// 大顶堆
-        PRIORITY_QUEUE_RESERVE(candidates,efSearch+1);
-        PRIORITY_QUEUE_RESERVE(work,2*efSearch);
+        PRIORITY_QUEUE_RESERVE(candidates, efSearch + 1);
+        PRIORITY_QUEUE_RESERVE(work, 2 * efSearch);
         if (!entries || entries->size() <= efSearch) {
             if (entries) {
                 for (const auto &u: *entries) {

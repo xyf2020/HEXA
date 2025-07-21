@@ -60,6 +60,9 @@ endforeach()
 
 
 add_executable(search main_search.cpp ${SOURCE_FILES})
+#target_compile_options(search PRIVATE -fsanitize=address -fno-omit-frame-pointer)
+#target_link_options(search PRIVATE -fsanitize=address)
+
 set(PARAM_SETS
         "search_sift1m::--config /home/xuyifei/projects/bi_index/inis/sift1m.ini"
         "search_sift10m::--config /home/xuyifei/projects/bi_index/inis/sift10m.ini"

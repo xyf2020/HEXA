@@ -67,8 +67,8 @@ void run() {
             assert(resQ[i - start].empty());
         }
     }
-    size_t m2 = getCurrentRSS();
-    std::cout << "total search time: " << totalTime << "ms, peak memory: " << m2 - m1 << "mb" << std::endl;
+    size_t m2 = getProcessPeakRSS();
+    std::cout << "total search time: " << totalTime << "ms, peak memory: " << m2 - m1 << "mb, QPS: "<<nq*1000/totalTime << std::endl;
     if (m1 == m2) {
         std::cout << m1 << " " << m2 << std::endl;
     }
