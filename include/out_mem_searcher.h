@@ -34,15 +34,13 @@ class OutMemSearcher
           protected RPQPivotReader<true>,
           protected PostListReader,
           protected QueryDistanceComputer<vec_t, res_t, distType>,
-          protected ClsGraphEPReader,
           protected ReusableThreadPool {
     using Unit = pair<float, int>;
 public:
     OutMemSearcher(int gb, int queryBatchSize, const string &pivotFilename, const string &codesFilename,
                    const string &graphFilename, const string &clsGraphEPFilename, FileVectorReader<vec_t> &reader
     ) : PhysicalMemoryMonitor(gb * 1024), reader(reader), CompressedClsGraphReader(graphFilename),
-        ClsGraphEPReader(clsGraphEPFilename), qbs(queryBatchSize),
-        RPQPivotReader(pivotFilename), PostListReader(codesFilename), memConstraint(gb * 1024),
+        qbs(queryBatchSize), RPQPivotReader(pivotFilename), PostListReader(codesFilename), memConstraint(gb * 1024),
         visitedTablePool(omp_get_max_threads(), std::max(maxClsSize, nPostList) + 1), pqResPerQuery(queryBatchSize),
         largeHeapsPerThread(omp_get_max_threads() * 2),
         mtxPqResPerQuery(queryBatchSize),
@@ -159,9 +157,10 @@ public:
         } else if constexpr (std::is_same_v<res_t, float>) {
             rQueries = queries;
         }
-#pragma omp parallel for schedule(dynamic, 1) proc_bind(spread)
-        for (int iq = 0; iq < nq; ++iq) {
-            int tid = omp_get_thread_num();
+//#pragma omp parallel for schedule(dynamic, 1) proc_bind(spread)
+//        for (int iq = 0; iq < nq; ++iq)
+        ReusableThreadPool::submitTasks(nq, [queries, pstEfSearch, lookPst, this](int iq, int tid) {
+//            int tid = omp_get_thread_num();
             auto fq = fQueries + dim * iq;
             if constexpr (!std::is_same_v<vec_t, float>) {
                 biindex::typeTransfer<float, vec_t>(const_cast<float *>(fq), queries + dim * iq, dim);
@@ -177,7 +176,6 @@ public:
             QueryDistanceComputer<float, float, DistanceType::l2>::Querier querier(dim, fq);
             auto &pstCentRes = *_wrapper1.get();
             vector<pair<float, int>> en(std::min(nCls, pstEfSearch)); // graph 搜索的entry points
-            assert(!en.empty());
             {
                 auto pnext = postListCentroids + (size_t) dim * postGraphEntries[0];
                 __builtin_prefetch(pnext, 0, 3);
@@ -218,7 +216,6 @@ public:
                         if (!flag) { // todo
                             pstTasks.emplace_back(std::move(task));
                         }
-//                        pstTasks.emplace_back(std::move(task));
                     }
                 };
                 PostListTask task(iq, post2cls[arr1.front()]);
@@ -237,7 +234,8 @@ public:
                 }
                 assignTaskFunc(std::move(task));
             }
-        }
+        });
+        ReusableThreadPool::syncAll();
 #ifdef OUT_MEM_SEARCH_H_DEBUG
         std::cout << "#cls search task being submitted: "
                   << std::accumulate(clsTasks.begin(), clsTasks.end(), 0, [](int acc, auto &x) -> int {
@@ -493,7 +491,7 @@ protected:
                             }
                         }
                         std::unique_lock l(mtx);
-                        if(!obj.CompressedClsGraphReader::isLoaded(c)){
+                        if (!obj.CompressedClsGraphReader::isLoaded(c)) {
                             cv.wait(l, [&]() -> bool {
                                 return obj.CompressedClsGraphReader::isLoaded(c);
                             });
@@ -674,14 +672,6 @@ protected:
                                              obj.post2clsLocalIndices[e]);
                         visitedTable.set(entries.back().second);
                     }
-//                    const auto &recEp = obj.ClsGraphEPReader::eps[c];
-//                    auto t = obj.cls2IndicesOffset[c];
-//                    for (auto &x: recEp) {
-//                        if (entries.size() >= efSearch) { break; }
-//                        if (!visitedTable.checkAndSet(x)) {
-//                            entries.emplace_back(pqDistFunc(x + t, distbook), x);
-//                        }
-//                    }
                     visitedTable.reset();
                 } else {
                     for (const auto &e: searchTask.pids) {

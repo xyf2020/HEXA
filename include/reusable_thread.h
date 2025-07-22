@@ -42,7 +42,7 @@ public:
 
     ~ReusableThread() {
         {
-            std::unique_lock lock(mtx);
+            std::unique_lock lock(__mtx);
             terminalFlag = true;
         }
         cv.notify_all();
@@ -50,7 +50,7 @@ public:
     }
 
     void execute(std::function<void(void *)> _func, void *param = nullptr) {
-        std::unique_lock lock(mtx);
+        std::unique_lock lock(__mtx);
         if (isWorking) {
             cv.wait(lock, [this]() {
                 return !this->isWorking;
@@ -65,7 +65,7 @@ public:
     }
 
     void sync() {
-        std::unique_lock lock(mtx);
+        std::unique_lock lock(__mtx);
         if (!this->isWorking) {
             return;
         }
@@ -82,7 +82,7 @@ protected:
 
     void execute(std::function<void(void *)> _func, void *param, std::atomic<int> *outerCounter,
                  std::condition_variable *outerCV) {
-        std::unique_lock lock(mtx);
+        std::unique_lock lock(__mtx);
         cv.wait(lock, [this]() {
             return !this->isWorking;
         });
@@ -98,7 +98,7 @@ protected:
         while (true) {
             std::function<void(void *)> task;
             {
-                std::unique_lock lock(mtx);
+                std::unique_lock lock(__mtx);
                 cv.wait(lock, [this]() -> bool {
                     return this->isWorking || this->terminalFlag;
                 });
@@ -109,7 +109,7 @@ protected:
             task = std::move(func);
             task(param);
             {
-                std::unique_lock lock(mtx);
+                std::unique_lock lock(__mtx);
                 isWorking = false;
                 cv.notify_all();
             }
@@ -123,13 +123,14 @@ protected:
         }
     }
 
+private:
     bool isWorking;
     bool terminalFlag;
     static uint32_t nCPU;
     static std::once_flag initFlag;
     void *param;
     std::thread thread;
-    std::mutex mtx;
+    std::mutex __mtx;
     std::function<void(void *)> func;
     std::condition_variable cv;
     // 下面是当计数为0通知外部
@@ -150,8 +151,6 @@ public:
         }
         numbers.resize(nThread);
         std::iota(numbers.begin(), numbers.end(), 0);
-        numbersPtr.resize(nThread);
-        std::iota(numbersPtr.begin(), numbersPtr.end(), numbers.data());
     }
 
     ~ReusableThreadPool() {
@@ -186,34 +185,51 @@ public:
         });
     }
 
+    // Function 可以有一或两个参数，第一个参数是任务id，范围是0到Task-1，必须的，第二个参数为线程id，范围是0到nThread-1，可以不要
     template<class _Function>
     void submitTasks(int nTask, _Function _func) {
+        constexpr bool takesOneArg = std::is_invocable_v<_Function, int>;
+        constexpr bool takesTwoArg = std::is_invocable_v<_Function, int, int>;
+        static_assert(takesOneArg || takesTwoArg, "_func must be invocable with int or int, int");
         assert(funcCounter == 0);
         assert(nTask > 0);
         if (nTask <= nCPU) {
-            auto f = [&](void *param) {
+            auto f = [_func](void *param) { // 传入指向线程id的指针
                 int tid = *((int *) param);
-                _func(tid);
+                if constexpr (takesOneArg) {
+                    _func(tid);
+                } else {
+                    _func(tid, tid);
+                }
             };
             funcCounter.store(nTask);
             for (int i = 0; i < nTask; ++i) {
                 threads[i].execute(f, numbers.data() + i, &funcCounter, &cv);
             }
         } else {
-            auto f = [&](void *param) {
-                auto &taskId = reinterpret_cast<std::pair<std::atomic<int>, int> *>(param)->first;
-                auto &nTask = reinterpret_cast<std::pair<std::atomic<int>, int> *>(param)->second;
+            auto f = [_func, tmp = &taskCounter](void *param) {
+                auto &taskCounter = *tmp;
+                int threadId = *reinterpret_cast<int *>(param);
+                if constexpr (takesOneArg) {
+                    _func(threadId);
+                } else {
+                    _func(threadId, threadId);
+                }
                 while (true) {
-                    int id = taskId.fetch_add(1, std::memory_order_relaxed);
-                    if (id >= nTask) { break; }
-                    _func(id);
+                    int id = taskCounter.first.fetch_add(1, std::memory_order_relaxed);
+                    if (id >= taskCounter.second) { break; }
+                    if constexpr (takesOneArg) {
+                        _func(id);
+                    } else {
+                        _func(id, threadId);
+                    }
                 }
             };
             funcCounter.store(nThread);
-            taskCounter.first.store(0);
+            taskCounter.first.store(nCPU);
             taskCounter.second = nTask;
             for (int i = 0; i < nThread; ++i) {
-                threads[i].execute(f, &taskCounter, &funcCounter, &cv);
+                threads[i].execute(f, numbers.data() + i, &funcCounter, &cv);
             }
         }
     }
@@ -223,7 +239,6 @@ private:
     int nThread;
     ReusableThread *threads;
     std::vector<int> numbers;
-    std::vector<int *> numbersPtr;
     std::atomic<int> funcCounter;
     std::pair<std::atomic<int>, int> taskCounter; // id，total number
     std::mutex mtx;
