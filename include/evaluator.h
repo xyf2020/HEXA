@@ -160,6 +160,8 @@ namespace distributionAnalysis_ns {
     void uniform(size_t n, const T *data, size_t nGap) {
         auto t = std::minmax_element(data, data + n);
         std::cout << "minval: " << *(t.first) << ", maxval: " << *(t.second) << std::endl;
+        double meanVal = std::accumulate(data,data+n,0.0)/n;
+        std::cout<<"meanVal: "<<meanVal<<std::endl;
         double minVal = static_cast<double>(*(t.first));
         double maxVal = static_cast<double>(*(t.second));
         if constexpr (std::is_integral_v<T>) {

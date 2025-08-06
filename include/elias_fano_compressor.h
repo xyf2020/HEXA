@@ -418,7 +418,7 @@ public:
     }
 
     inline void prefetch(uint32_t x) override {
-        __builtin_prefetch(efValues + efOffsets[x], 0, 2);
+        __builtin_prefetch(efValues + efOffsets[x], 0, 1);
     }
 
     inline void _getNeighbor(uint32_t x, vector<int> &nb) {

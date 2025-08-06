@@ -220,22 +220,22 @@ public:
             }
             return ans;
         };
-        int bytePerVec_1_2 = bytePerVec / 2;
         int bytePerVec_3_4 = bytePerVec * 3 / 4;
         assert(efSearch < n);
         assert(efSearch >= K);
         assert(visitedTable.getN() >= n);
         visitedTable.reset();
-        std::priority_queue<Unit, vector<Unit>, PairFirstGreaterCmp> work; // 小顶堆
-        _t candidates;// 大顶堆
-        PRIORITY_QUEUE_RESERVE(candidates, efSearch + 1);
-        PRIORITY_QUEUE_RESERVE(work, 2 * efSearch);
+        updatable_priority_queue<Unit, vector<Unit>, PairFirstGreaterCmp> work; // 小顶堆
+        work.reserve(2 * efSearch);
+//        _t candidates;// 大顶堆
+        updatable_priority_queue<typename _t::value_type, typename _t::container_type, typename _t::value_compare> candidates;
+        candidates.reserve(efSearch + 1);
+//        PRIORITY_QUEUE_RESERVE(candidates, efSearch + 1);
         if (!entries || entries->size() <= efSearch) {
             if (entries) {
                 for (const auto &u: *entries) {
                     if (!visitedTable.checkAndSet(u.second)) { // 防止entry point重复
                         work.emplace(u);
-                        candidates.emplace(u);
                     }
                 }
             }
@@ -243,9 +243,7 @@ public:
                 for (int i = 0; work.size() < efSearch && i < n; ++i) {
                     if (!visitedTable.isSet(i)) {
                         visitedTable.set(i);
-                        auto u = Unit(pqDistFunc(i), i);
-                        work.emplace(u);
-                        candidates.emplace(u);
+                        work.emplace(pqDistFunc(i), i);
                     }
                 }
             }
@@ -254,10 +252,10 @@ public:
             for (int i = 0; i < efSearch; ++i) {
                 const auto &u = entries->at(i);
                 work.emplace(u);
-                candidates.emplace(u);
                 visitedTable.set(u.second);
             }
         }
+        candidates.assign(work);
         vector<int> nbs;
         float bestCddDist; // 用于判断搜索过程是否进入了phase2. 如果不用阈值判断就不需要这个了
         int unChange = 0; // 检测是否进入phase 2
@@ -280,9 +278,15 @@ public:
             work.pop();
             neighborGetter->getNeighbor(u.second, nbs);
             neighborGetter->prefetch(work.top().second);
-            for (const auto v: nbs) {
-                const uint8_t *pc = codes + (size_t) v * bytePerVec;
-                __builtin_prefetch(pc, 0, 0);
+            const uint8_t *pcNext = codes + (size_t) nbs.front() * bytePerVec;
+            __builtin_prefetch(pcNext, 0, 1);
+            for (int i = 0; i < nbs.size(); ++i) {
+                const auto v = nbs[i];
+                const uint8_t *pc = pcNext;
+                if (i < nbs.size() - 1) {
+                    pcNext = codes + (size_t) nbs[i + 1] * bytePerVec;
+                    __builtin_prefetch(pcNext, 0, 1);
+                }
                 if (!visitedTable.checkAndSet(v)) {
                     float limit = candidates.top().first;
                     float dist = 0;
@@ -295,17 +299,12 @@ public:
                         dist += distBook[b * 256 + pc[b]];
                     }
                     if constexpr (!randomFill) { //  这意味着candidates数目可能小于efSearch
-                        if (candidates.size() < efSearch) {
-                            candidates.emplace(dist, v);
-                            work.emplace(dist, v);
-                        } else if (dist < limit) {
-                            candidates.pop();
-                            candidates.emplace(dist, v);
+                        if (candidates.size() < efSearch || dist < limit) {
                             work.emplace(dist, v);
                         }
+                        candidates.update(std::make_pair(dist, v), efSearch);
                     } else if (dist < limit) {
-                        candidates.pop();
-                        candidates.emplace(dist, v);
+                        candidates.update(std::make_pair(dist, v), efSearch);
                         work.emplace(dist, v);
                     }
                 }
@@ -316,20 +315,23 @@ public:
                     unChange = 0;
                 } else {
                     ++unChange;
+                    if (unChange == slack / 2) {
+                        work.deleteTail(candidates.top());
+                    }
                 }
             }
         }
         while (candidates.size() > K) {
             candidates.pop();
         }
-        PRIORITY_QUEUE_REVERSED_TRAVERSE_AND_DELETE(candidates, e, {
+        for (const auto &e: candidates.getContainer()) {
             if (res.size() < K) {
                 res.emplace(e.first, indices[e.second]);
             } else if (res.top().first > e.first) {
                 res.pop();
                 res.emplace(e.first, indices[e.second]);
             }
-        });
+        }
     }
 
     // 通过distFunc指定的距离度量进行搜索，要求距离越近越好。如果是cosine距离，要取负
@@ -346,9 +348,9 @@ public:
         assert(visitedTable.getN() >= n);
         visitedTable.reset();
         std::priority_queue<pair<res_t, int>, vector<pair<res_t, int>>, std::greater<pair<res_t, int>>> work; // 小顶堆
-        std::priority_queue<pair<res_t, int>> candidates;// 大顶堆
-        PRIORITY_QUEUE_RESERVE(candidates, efSearch + 1);
         PRIORITY_QUEUE_RESERVE(work, 2 * efSearch);
+        updatable_priority_queue<pair<res_t, int>> candidates;
+        candidates.reserve(efSearch + 1);
         if (!entries || entries->size() <= efSearch) {
             if (entries) {
                 for (const auto &u: *entries) {
@@ -389,11 +391,8 @@ public:
                 if (!visitedTable.isSet(v)) {
                     visitedTable.set(v);
                     auto dist = distFunc(query, pv, dim);
+                    candidates.update(std::move(std::make_pair(dist, v)), efSearch);
                     if (dist < candidates.top().first) {
-//                        if (candidates.size() > efSearch) {
-                        candidates.pop();
-//                        }
-                        candidates.emplace(dist, v);
                         work.emplace(dist, v);
                     }
                 }
@@ -404,11 +403,10 @@ public:
         }
         if (res.empty()) {
             std::swap(res, candidates);
-            CLEAR_PRIORITY_QUEUE(candidates);
         } else {
-            PRIORITY_QUEUE_REVERSED_TRAVERSE_AND_DELETE(candidates, u, {
+            for (const auto &u: candidates.getContainer()) {
                 PRIORITY_QUEUE_MAINTAIN_TOP_K(res, u, K);
-            });
+            }
         }
     }
 

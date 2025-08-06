@@ -10,4 +10,6 @@
 #define PQ_META_DATA_SIZE 4096
 #define SSD_BLOCK_SIZE 4096
 
+#define FLOAT_DELTA 1e-6
+
 #endif //BI_INDEX_DEFAULTS_H

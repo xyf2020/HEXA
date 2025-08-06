@@ -18,7 +18,7 @@ using reader_ns::RPQPivotReader, reader_ns::PostListReader, distance_utils::Quer
 template<typename vec_t, typename res_t, DistanceType distType>
 class PostListSearcher
         : public PostListReader,
-          public RPQPivotReader,
+          public RPQPivotReader<false>,
           public GraphSearcher,
           public QueryDistanceComputer<vec_t, res_t, distType> {
 public:

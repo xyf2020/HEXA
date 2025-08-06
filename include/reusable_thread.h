@@ -8,6 +8,7 @@
 #include <vector>
 #include <cassert>
 #include <iostream>
+#include <optional>
 #include <thread>
 #include <mutex>
 #include <condition_variable>
@@ -185,19 +186,30 @@ public:
         });
     }
 
-    // Function 可以有一或两个参数，第一个参数是任务id，范围是0到Task-1，必须的，第二个参数为线程id，范围是0到nThread-1，可以不要
-    template<class _Function>
-    void submitTasks(int nTask, _Function _func) {
-        constexpr bool takesOneArg = std::is_invocable_v<_Function, int>;
-        constexpr bool takesTwoArg = std::is_invocable_v<_Function, int, int>;
-        static_assert(takesOneArg || takesTwoArg, "_func must be invocable with int or int, int");
+    // Function两个参数，第一个参数是任务id，范围是0到Task-1，第二个参数为线程id，范围是0到nThread-1
+    template<bool preAndPost = false, typename ArgsTuple,class Function>
+    void submitTasks(int nTask, Function _func,
+                     std::optional<std::function<void(int,ArgsTuple*)>> preFunc = std::nullopt,
+                     std::optional<std::function<void(int, ArgsTuple*)>> postFunc = std::nullopt) {
+        static_assert(!preAndPost ||  std::tuple_size<ArgsTuple>::value > 0);
         assert(funcCounter == 0);
         assert(nTask > 0);
+        if (preAndPost) {
+            assert(preFunc.has_value());
+        } else {
+            assert(!preFunc.has_value());
+            assert(!postFunc.has_value());
+        }
         if (nTask <= nCPU) {
-            auto f = [_func](void *param) { // 传入指向线程id的指针
+            auto f = [_func, preFunc, postFunc](void *param) { // 传入指向线程id的指针
                 int tid = *((int *) param);
-                if constexpr (takesOneArg) {
-                    _func(tid);
+                if constexpr (preAndPost) {
+                    ArgsTuple args;
+                    preFunc.value()(tid,&args);
+                    _func(tid,tid,&args);
+                    if(postFunc.has_value()){
+                        postFunc.value()(tid,&args);
+                    }
                 } else {
                     _func(tid, tid);
                 }
@@ -207,20 +219,26 @@ public:
                 threads[i].execute(f, numbers.data() + i, &funcCounter, &cv);
             }
         } else {
-            auto f = [_func, tmp = &taskCounter](void *param) {
+            auto f = [preFunc, postFunc, _func, tmp = &taskCounter](void *param) {
                 auto &taskCounter = *tmp;
                 int threadId = *reinterpret_cast<int *>(param);
-                if constexpr (takesOneArg) {
-                    _func(threadId);
+                if constexpr (preAndPost) {
+                    ArgsTuple args;
+                    preFunc.value()(threadId,&args);
+                    _func(threadId,threadId,&args);
+                    while (true) {
+                        int id = taskCounter.first.fetch_add(1, std::memory_order_relaxed);
+                        if (id >= taskCounter.second) { break; }
+                        _func(id,threadId,&args);
+                    }
+                    if(postFunc.has_value()){
+                        postFunc.value()(threadId,&args);
+                    }
                 } else {
                     _func(threadId, threadId);
-                }
-                while (true) {
-                    int id = taskCounter.first.fetch_add(1, std::memory_order_relaxed);
-                    if (id >= taskCounter.second) { break; }
-                    if constexpr (takesOneArg) {
-                        _func(id);
-                    } else {
+                    while (true) {
+                        int id = taskCounter.first.fetch_add(1, std::memory_order_relaxed);
+                        if (id >= taskCounter.second) { break; }
                         _func(id, threadId);
                     }
                 }

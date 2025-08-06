@@ -269,3 +269,20 @@ add_executable(test_lru_cache test_lru_cache.cpp ${SOURCE_FILES})
 add_test(NAME test_lru_cache COMMAND test_lru_cache)
 
 add_executable(verify_recall_pstlook verify_recall_pstlook.cpp ${SOURCE_FILES})
+add_executable(test_updatable_priority_queue test_updatable_priority_queue.cpp ${SOURCE_FILES})
+add_test(NAME test_updatable_priority_queue COMMAND test_updatable_priority_queue)
+
+add_executable(test_random_utils test_random_utils.cpp ${SOURCE_FILES})
+add_test(NAME test_random_utils COMMAND test_random_utils)
+
+add_executable(test_rabitq test_rabitq.cu ${SOURCE_FILES})
+add_test(NAME test_rabitq_sift1m COMMAND test_rabitq
+        --base /home/xuyifei/ann_data/sift1m/base.fbin
+        --base_vector_type float
+        --query /home/xuyifei/ann_data/sift1m/sift1m_query.fbin
+        --groundtruth /home/xuyifei/ann_data/sift1m/sift1m_groundtruth.ibin
+        --index_prefix /home/xuyifei/projects/bi_index/test_data/rabitq_sift1m
+        --nCls 2000 --lookCls 300 --lookVec 400
+)
+
+add_executable(verify_adaq verify_adaQ.cpp ${SOURCE_FILES})

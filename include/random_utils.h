@@ -118,6 +118,58 @@ public:
             assert(false);
         }
     }
+    static std::vector<std::vector<float>> generateRandomOrthogonalMatrix(int n) {
+        // 初始化随机数生成器
+        std::random_device rd;
+        std::mt19937 gen(rd());
+        std::normal_distribution<double> dist(0.0, 1.0);  // 使用double生成随机数
+
+        // 创建并填充随机矩阵（使用double精度）
+        std::vector<std::vector<double>> A(n, std::vector<double>(n));
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j < n; ++j) {
+                A[i][j] = dist(gen);
+            }
+        }
+
+        // Gram-Schmidt正交化过程（使用double精度计算）
+        std::vector<std::vector<double>> Q(n, std::vector<double>(n, 0.0));
+
+        for (int j = 0; j < n; ++j) {
+            std::vector<double> v = A[j];
+
+            for (int i = 0; i < j; ++i) {
+                double dot = 0.0;
+                for (int k = 0; k < n; ++k) {
+                    dot += Q[i][k] * A[j][k];
+                }
+
+                for (int k = 0; k < n; ++k) {
+                    v[k] -= dot * Q[i][k];
+                }
+            }
+
+            double norm = 0.0;
+            for (double x : v) {
+                norm += x * x;
+            }
+            norm = std::sqrt(norm);
+
+            for (int k = 0; k < n; ++k) {
+                Q[j][k] = v[k] / norm;
+            }
+        }
+
+        // 转置并转换为float
+        std::vector<std::vector<float>> result(n, std::vector<float>(n));
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j < n; ++j) {
+                result[i][j] = static_cast<float>(Q[j][i]);
+            }
+        }
+
+        return result;
+    }
 };
 
 #endif //BI_INDEX_RANDOM_UTILS_H

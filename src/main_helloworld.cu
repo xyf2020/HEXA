@@ -7,6 +7,7 @@
 #include "common_utils.h"
 #include "build_pq.cuh"
 #include "scan_apq_gpu.cuh"
+#include "rabitq.cuh"
 #include "scan_pq_gpu.cuh"
 #include "evaluator.h"
 #include "scan_rapq_gpu.cuh"

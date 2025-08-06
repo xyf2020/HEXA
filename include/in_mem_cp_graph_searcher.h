@@ -18,7 +18,7 @@ template<typename vec_t, typename res_t, DistanceType distanceType>
 class InMemCPGraphSearcher
         : public GraphSearcher,
           protected CompressedClsGraphReader<false>,
-          protected RPQPivotReader,
+          protected RPQPivotReader<false>,
           protected PostListReader,
           protected QueryDistanceComputer<vec_t, res_t, distanceType> {
 public:

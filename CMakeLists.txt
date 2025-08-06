@@ -39,6 +39,10 @@ link_libraries(${CUTENSOR_LIB})
 
 add_compile_options("-msse4.1")
 
+#find_package(Eigen3 REQUIRED)
+#include_directories(${EIGEN3_INCLUDE_DIR})
+#link_libraries(Eigen3::Eigen)
+
 find_package(OpenMP 4.5 REQUIRED)
 if(OpenMP_CXX_FOUND)
     link_libraries(OpenMP::OpenMP_CXX)

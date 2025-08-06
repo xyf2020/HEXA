@@ -549,6 +549,7 @@ template<typename T, typename... Args>
 class NumaAwarePool {
 public:
     static constexpr int maxN = 128;
+    typedef T value_type;
 
     class Wrapper {
     public:
@@ -1178,6 +1179,106 @@ protected:
     T *data = nullptr;
     std::mutex mtx;
     LRUIndex<false> lruIndex;
+};
+
+template<typename _Tp, typename _Sequence = std::vector<_Tp>,
+        typename _Compare  = std::less<typename _Sequence::value_type> >
+class updatable_priority_queue : public std::priority_queue<_Tp, _Sequence, _Compare> {
+protected:
+//    using comp = std::priority_queue<_Tp, _Sequence, _Compare>::comp;
+public:
+    using std::priority_queue<_Tp, _Sequence, _Compare>::comp;
+    using value_type = std::priority_queue<_Tp, _Sequence, _Compare>::value_type;
+    using container_type = std::priority_queue<_Tp, _Sequence, _Compare>::container_type;
+
+    const container_type &getContainer() const {
+        return this->c;
+    }
+    container_type& _getContainer(){
+        return this->c;
+    }
+
+    void reserve(uint32_t x) {
+        if constexpr (std::is_same_v<_Sequence, std::vector<_Tp>>) {
+            if (this->c.size() < x) {
+                this->c.reserve(x);
+            }
+        }
+    }
+
+    template<typename _other_sequence, typename _other_compare>
+    void assign(const std::priority_queue<_Tp, _other_sequence, _other_compare> &other) {
+        auto &uOther = (const updatable_priority_queue<_Tp, _other_sequence, _other_compare> &) other; // todo unsafe
+        assert(this->c.empty());
+        this->c.assign(uOther.getContainer().begin(), uOther.getContainer().end());
+        std::make_heap(this->c.begin(), this->c.end(), this->comp);
+    }
+
+    template<typename _other_sequence, typename _other_compare>
+    void assign(const updatable_priority_queue<_Tp, _other_sequence, _other_compare> &other) {
+        assert(this->c.empty());
+        this->c.assign(other.getContainer().begin(),other.getContainer().end());
+        std::make_heap(this->c.begin(), this->c.end(), this->comp);
+    }
+
+    // 删除尾部元素，如果是大顶堆就删除最小的，如果是小顶堆就删除最大的。删除元素个数由threshold决定。注意这并不绝对，无法保证删除干净
+    void deleteTail(const value_type &threshold) {
+        auto &c = this->c;
+        while (!c.empty() && this->comp(c.back(), threshold)) {
+            c.pop_back();
+        }
+    }
+
+    //  作用是，如果是大顶堆，就通过更新让元素逐渐变小；小顶堆元素变大
+    void update(const value_type &_x, int k) {
+        if (k <= 0) {
+            return;
+        }
+        if (this->c.size() < k) {
+            this->push(_x);
+        } else if (this->comp(_x, this->c[0])) {
+            int i = 0;
+            k = this->size();
+            while (i < k) {
+                int child = 2 * i + 1;
+                if (child + 1 < k && this->comp(this->c[child], this->c[child + 1])) {
+                    ++child;
+                }
+                if (child < k && this->comp(_x, this->c[child])) {
+                    this->c[i] = std::move(this->c[child]);
+                    i = child;
+                    continue;
+                }
+                this->c[i] = std::move(_x);
+                break;
+            }
+        }
+    }
+
+    void update(value_type &&_x, int k) {
+        if (k <= 0) {
+            return;
+        }
+        if (this->c.size() < k) {
+            this->push(_x);
+        } else if (this->comp(_x, this->c[0])) {
+            int i = 0;
+            k = this->size();
+            while (i < k) {
+                int child = 2 * i + 1;
+                if (child + 1 < k && this->comp(this->c[child], this->c[child + 1])) {
+                    ++child;
+                }
+                if (child < k && this->comp(_x, this->c[child])) {
+                    this->c[i] = std::move(this->c[child]);
+                    i = child;
+                    continue;
+                }
+                this->c[i] = std::move(_x);
+                break;
+            }
+        }
+    }
 };
 
 #endif //BI_INDEX_COMMON_UTILS_H
