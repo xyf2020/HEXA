@@ -18,6 +18,12 @@ add_compile_options(-msse3)
 add_compile_options(-mbmi -mbmi2)
 add_compile_options(-mavx512f)
 
+
+#set(CMAKE_CUDA_FLAGS_DEBUG "-G -lineinfo --ptxas-options=-v")
+set(CMAKE_CUDA_FLAGS_DEBUG "--ptxas-options=-v")
+set(CMAKE_CUDA_FLAGS_RELWITHDEBINFO "-lineinfo -O2")
+set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "-g -O2")
+
 link_libraries(numa)
 
 find_package(GSL REQUIRED)

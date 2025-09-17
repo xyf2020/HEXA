@@ -249,7 +249,6 @@ void eval(int n, int m, const vector<int> &adj, const float *data) {
 }
 
 int main() {
-    int m = 32, efConstruction = 100;
     string baseFilename = "/home/xuyifei/ann_data/sift1m/base.fbin";
     string tmpFilename = "/home/xuyifei/projects/bi_index/test_data/tmp_graph_sift1m.bin";
     int dim, n;
@@ -275,7 +274,11 @@ int main() {
         in.read((char *) value.data(), sizeof(int) * value.size());
         assert(in.gcount() == sizeof(int) * value.size());
     }
-
+    int m=0;
+    for(int i=0;i<n;++i){
+        m=std::max(m,(int)(offset[i+1]-offset[i]));
+    }
+    std::cout<<"out degree: "<<m<<std::endl;
     std::cout << "#edges: " << value.size() << std::endl;
     std::cout << "total size: " << value.size() * sizeof(int) + offset.size() * sizeof(uint32_t) << std::endl;
     vector<int> adj((size_t) n * m, -1);

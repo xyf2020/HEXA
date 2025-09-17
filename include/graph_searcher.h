@@ -486,6 +486,58 @@ public:
             });
         }
     }
+
+    // path 保存了从ep到query的路线
+    template<typename vec_t, typename res_t, DistanceType distanceType>
+    static void
+    beamSearchGetPath(int efSearch, int m, int n, int dim, int ep, int q, const vector<int> &adj, vector<int> &path,
+                      const vec_t *vecs) {
+        typename distance_utils::QueryDistanceComputer<vec_t, res_t, distanceType>::Querier querier(dim, vecs + q * dim);
+        vector<int> trace(n, -1);
+        std::priority_queue<std::pair<res_t, int>> candidates; // 大顶堆
+        std::priority_queue<std::pair<res_t, int>, vector<std::pair<res_t, int>>, std::greater<std::pair<res_t, int>>> works; // 小顶堆
+        res_t d = querier(vecs + dim * ep);
+        works.emplace(d, ep);
+        candidates.emplace(d, ep);
+        trace[ep] = 0;
+        path.clear();
+        if (ep == q) {
+            path.push_back(ep);
+            return;
+        }
+        bool flag = false;
+        while (!flag && !works.empty()) {
+            auto u = works.top();
+            works.pop();
+            if (u.first > candidates.top().first) { break; }
+            auto nb = adj.data() + m * u.second;
+            for (int i = 0; i < m; ++i) {
+                int v = nb[i];
+                if (v < 0) { break; }
+                if (trace[v] != -1) { continue; }
+                trace[v] = u.second;
+                if (v == q) {
+                    flag = true;
+                    break;
+                }
+                d = querier(vecs + v * dim);
+                if (d <= candidates.top().first) {
+                    works.emplace(d, v);
+                    candidates.emplace(d, v);
+                    if (candidates.size() > efSearch) { candidates.pop(); }
+                }
+            }
+        }
+        if (flag) {
+            path.emplace_back(q);
+            while (q != ep) {
+                q = trace[q];
+                assert(q >= 0);
+                path.push_back(q);
+            }
+            std::reverse(path.begin(), path.end()); // 从ep到query
+        }
+    }
 };
 
 #endif //BI_INDEX_GRAPH_SEARCHER_H

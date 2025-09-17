@@ -65,68 +65,128 @@ protected:
     uint32_t pos = 0;
 };
 
-class BitReader {
-public:
-    BitReader(const uint8_t *data) : data(data) {
-        reset();
-    }
+//class BitReader {
+//public:
+//    BitReader(const uint8_t *data) : data(data) {
+//        reset();
+//    }
+//
+//    inline void reset() {
+//        int t = reinterpret_cast<uintptr_t >(data) % 8;
+//        if (t) {
+//            t = 8 - t;
+//            buffer = 0;
+//            memcpy(&buffer, data, t);
+//            bufferBit = t * 8;
+//            p = reinterpret_cast<const uint64_t *>(data + t);
+//        } else {
+//            p = reinterpret_cast<const uint64_t *>(data);
+//            buffer = *(p++);
+//            bufferBit = 64;
+//        }
+//    }
+//
+//    inline uint8_t nextBit() {
+//        uint8_t ans = buffer & 1;
+//        if ((--bufferBit)) {
+//            buffer >>= 1;
+//        } else {
+//            buffer = *(p++);
+//            bufferBit = 64;
+//        }
+//        return ans;
+//    }
+//
+//    inline uint32_t nextBits(uint8_t nBits) {
+//        assert(nBits);
+//        assert(nBits <= 16);
+//        if (bufferBit >= nBits) {
+//            uint32_t ans = __builtin_ia32_bextr_u32(static_cast<uint32_t>(buffer), nBits << 8);
+//            bufferBit -= nBits;
+//            if (bufferBit) {
+//                buffer >>= nBits;
+//            } else {
+//                buffer = *(p++);
+//                bufferBit = 64;
+//            }
+//            return ans;
+//        } else {
+//            uint32_t ans = static_cast<uint32_t>(buffer);
+//            buffer = *(p++);
+//            nBits -= bufferBit;
+////            ans |= ((buffer & ((1 << nBits) - 1)) << bufferBit);
+//            ans |= (__builtin_ia32_bextr_u32(static_cast<uint32_t>(buffer), nBits << 8) << bufferBit);
+//            buffer >>= nBits;
+//            bufferBit = 64 - nBits;
+//            return ans;
+//        }
+//    }
+//
+//protected:
+//    uint64_t buffer; // 沿着低地址侧存储
+//    uint8_t bufferBit; // buffer内的有效bit数目
+//    const uint64_t *p; // buffer之外的下一个int
+//    const uint8_t *data;
+//};
 
-    inline void reset() {
-        int t = reinterpret_cast<uintptr_t >(data) % 8;
-        if (t) {
-            t = 8 - t;
-            buffer = 0;
-            memcpy(&buffer, data, t);
-            bufferBit = t * 8;
-            p = reinterpret_cast<const uint64_t *>(data + t);
-        } else {
-            p = reinterpret_cast<const uint64_t *>(data);
-            buffer = *(p++);
-            bufferBit = 64;
-        }
+class BitReader {
+    using buffer_t = uint32_t;
+    static constexpr uint8_t bufferBit = sizeof(buffer_t) * 8;
+public:
+    BitReader(const uint8_t *data) {
+        bi = reinterpret_cast<uintptr_t >(data) % sizeof(buffer_t);
+        this->data = (buffer_t *) (data - bi);
+        bi *= 8;
+        buffer = data[0];
+        by = 0;
     }
 
     inline uint8_t nextBit() {
-        uint8_t ans = buffer & 1;
-        if ((--bufferBit)) {
-            buffer >>= 1;
-        } else {
-            buffer = *(p++);
-            bufferBit = 64;
+        uint8_t ans = (buffer >> (bi++)) & 1;
+        if (bi == bufferBit) {
+            bi = 0;
+            buffer = data[++by];
         }
         return ans;
     }
 
     inline uint32_t nextBits(uint8_t nBits) {
-        assert(nBits);
         assert(nBits <= 16);
-        if (bufferBit >= nBits) {
-            uint32_t ans = __builtin_ia32_bextr_u32(static_cast<uint32_t>(buffer), nBits << 8);
-            bufferBit -= nBits;
-            if (bufferBit) {
-                buffer >>= nBits;
-            } else {
-                buffer = *(p++);
-                bufferBit = 64;
-            }
+        int mask = (1 << nBits) - 1;
+        if (bi + nBits < bufferBit) {
+            int ans = (buffer >> bi) & mask;
+            bi += nBits;
+            return ans;
+        } else if (bi + nBits == bufferBit) {
+            int ans = (buffer >> bi) & mask;
+            bi = 0;
+            buffer = data[++by];
             return ans;
         } else {
-            uint32_t ans = static_cast<uint32_t>(buffer);
-            buffer = *(p++);
-            nBits -= bufferBit;
-//            ans |= ((buffer & ((1 << nBits) - 1)) << bufferBit);
-            ans |= (__builtin_ia32_bextr_u32(static_cast<uint32_t>(buffer), nBits << 8) << bufferBit);
-            buffer >>= nBits;
-            bufferBit = 64 - nBits;
+            uint32_t ans = buffer>>bi;
+            buffer = data[++by];
+            ans |= (buffer)<<bi;
+            // todo
             return ans;
         }
     }
 
+    inline void goback(int nBits) {
+        if (nBits <= bi) {
+            bi -= nBits;
+        } else {
+            by = by * 8 + bi - nBits;
+            bi = by % 8;
+            by = by / 8;
+            buffer = data[by];
+        }
+    }
+
 protected:
-    uint64_t buffer; // 沿着低地址侧存储
-    uint8_t bufferBit; // buffer内的有效bit数目
-    const uint64_t *p; // buffer之外的下一个int
-    const uint8_t *data;
+    buffer_t buffer;
+    uint8_t bi = 0; // bit位置索引; 0到7
+    int by = 0; // byte位
+    const buffer_t *data;
 };
 
 /*
