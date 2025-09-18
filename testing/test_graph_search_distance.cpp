@@ -250,7 +250,8 @@ void eval(int n, int m, const vector<int> &adj, const float *data) {
 
 int main() {
     string baseFilename = "/home/xuyifei/ann_data/sift1m/base.fbin";
-    string tmpFilename = "/home/xuyifei/projects/bi_index/test_data/tmp_graph_sift1m.bin";
+//    string tmpFilename = "/home/xuyifei/projects/bi_index/test_data/tmp_graph_sift1m.bin";
+    string tmpFilename = "/home/xuyifei/ann_data/sift1m/sift1m_K32_graph.ivecs";
     int dim, n;
     FileVectorReader<float> reader(baseFilename);
     dim = reader.getDim();
@@ -264,8 +265,9 @@ int main() {
     }
     vector<int> value;
     vector<uint32_t> offset;
+    int m=0;
     offset.reserve(n + 1);
-    {
+    if(tmpFilename.ends_with(".bin")){
         std::ifstream in(tmpFilename, std::ios::binary);
         offset.resize(n + 1);
         in.read((char *) offset.data(), sizeof(uint32_t) * (n + 1));
@@ -273,8 +275,18 @@ int main() {
         value.resize(offset.back());
         in.read((char *) value.data(), sizeof(int) * value.size());
         assert(in.gcount() == sizeof(int) * value.size());
+    }else if(tmpFilename.ends_with(".ivecs")){
+        std::ifstream in(tmpFilename, std::ios::binary);
+        in.read((char*)&m,4);
+        in.seekg(0,std::ifstream::beg);
+        value.resize(n*m);
+        offset[0]=0;
+        for(int i=0;i<n;++i){
+            offset[i+1]=offset[i]+m;
+            in.seekg(4,in.cur);
+            in.read((char*)(value.data()+i*m),4*m);
+        }
     }
-    int m=0;
     for(int i=0;i<n;++i){
         m=std::max(m,(int)(offset[i+1]-offset[i]));
     }
