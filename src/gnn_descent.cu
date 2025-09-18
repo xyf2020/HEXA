@@ -406,7 +406,7 @@ namespace gnn_descent {
     void buildGraph(int iter, int n_sample, int out_degree, int points_num, int dim,
                     const float *data_load_float, unsigned *graph) {
         // adjust the data range
-        float tmp_ave = 0.0;
+        float tmp_ave = 0.0f;
         for (unsigned i = 0; i < std::max(points_num, dim); i++) {
             tmp_ave += abs(data_load_float[i]);
         }
