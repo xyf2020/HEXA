@@ -10,8 +10,8 @@
 
 namespace gnn_descent {
 
-    void buildGraph(int n_reserve, int iter, int n_sample, int out_degree, int points_num, int dim,
-                    const float *data_load_float,unsigned *graph);
+    void buildGraph(int iter, int n_sample, int out_degree, int points_num, int dim,
+                    const float *data_load_float, unsigned *graph);
 
     struct __align__(8) half4 {
     half2 x, y;

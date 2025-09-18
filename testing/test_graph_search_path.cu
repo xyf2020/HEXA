@@ -45,7 +45,7 @@ void build(const string &nnFilename, int dim, int n, const float *data) {
     Timer timer;
     std::cout << "start build graph" << std::endl;
     timer.start();
-    gnn_descent::buildGraph(m*2, 20, m/2, m, n, dim, data, graph.data());
+    gnn_descent::buildGraph(10, m/2, m, n, dim, data, graph.data());
     timer.stop();
     std::cout << "build graph done, time: " << timer.formatted_time() << std::endl;
     vector<unsigned> offset(n + 1);
@@ -100,73 +100,73 @@ int main() {
         for (int i = 0; i < n; ++i) {
             memcpy(adj.data() + i * m, value.data() + offset[i], sizeof(int) * (offset[i + 1] - offset[i]));
         }
-//        std::cout << "start reverse  refine: " << std::endl;
-//        timer.start();
-//        vector<int> reverseAdj(n * m, -1);
-//        vector<std::atomic<int>> nReverse(n);
-//        memset(nReverse.data(), 0, sizeof(int) * n);
-//        for (int j = 0; j < m; ++j) {
-//#pragma omp parallel for schedule(static)
-//            for (int i = 0; i < n; ++i) {
-//                int v = adj[i * m + j];
-//                if (v >= 0) {
-//                    int pos = nReverse[v].fetch_add(1);
-//                    if (pos < m) {
-//                        reverseAdj[v * m + pos] = i;
-//                    }
-//                }
-//            }
-//        }
-//#pragma omp parallel for
-//        for (int i = 0; i < n; ++i) {
-//            vector<std::pair<float, int>> a;
-//            a.reserve(2 * m);
-//            distance_utils::QueryDistanceComputer<float, float, DistanceType::l2> computer;
-//            typename distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier querier(dim,
-//                                                                                                            data.data() +
-//                                                                                                            i * dim);
-//            for (int j = 0; j < m && adj[i * m + j] >= 0; ++j) {
-//                int v = adj[i * m + j];
-//                if (v != i) {
-//                    a.emplace_back(querier(data.data() + v * dim), v);
-//                }
-//            }
-//            for (int j = 0; j < nReverse[i].load(std::memory_order_relaxed) && j < m; ++j) {
-//                int v = reverseAdj[i * m + j];
-//                assert(v >= 0);
-//                if (v != i && !std::any_of(a.begin(), a.end(), [v](pair<float, int> x) {
-//                    return x.second == v;
-//                })) {
-//                    a.emplace_back(querier(data.data() + v * dim), v);
-//                }
-//            }
-//            std::sort(a.begin(), a.end());
-//            vector<pair<float, int>> nb, skipped;
-//            nb.emplace_back(a[0]);
-//            for (int j = 1; j < a.size(); ++j) {
-//                bool flag = false;
-//                for (auto u: nb) {
-//                    if (computer.l2(data.data() + a[j].second * dim, data.data() + u.second * dim, dim) < a[j].first) {
-//                        flag = true;
-//                        break;
-//                    }
-//                }
-//                if (flag) {
-//                    skipped.emplace_back(a[j]);
-//                } else {
-//                    nb.emplace_back(a[j]);
-//                }
-//            }
-//            for (int j = 0; nb.size() < m && j < skipped.size(); ++j) {
-//                nb.emplace_back(skipped[j]);
-//            }
-//            std::sort(nb.begin(), nb.end());
-//            for (int j = 0; j < nb.size(); ++j) {
-//                adj[i * m + j] = nb[j].second;
-//            }
-//        }
-//        timer.stop();
-//        std::cout << "reverse refine done, time: " << timer.formatted_time() << std::endl;
+        std::cout << "start reverse  refine: " << std::endl;
+        timer.start();
+        vector<int> reverseAdj(n * m, -1);
+        vector<std::atomic<int>> nReverse(n);
+        memset(nReverse.data(), 0, sizeof(int) * n);
+        for (int j = 0; j < m; ++j) {
+#pragma omp parallel for schedule(static)
+            for (int i = 0; i < n; ++i) {
+                int v = adj[i * m + j];
+                if (v >= 0) {
+                    int pos = nReverse[v].fetch_add(1);
+                    if (pos < m) {
+                        reverseAdj[v * m + pos] = i;
+                    }
+                }
+            }
+        }
+#pragma omp parallel for
+        for (int i = 0; i < n; ++i) {
+            vector<std::pair<float, int>> a;
+            a.reserve(2 * m);
+            distance_utils::QueryDistanceComputer<float, float, DistanceType::l2> computer;
+            typename distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier querier(dim,
+                                                                                                            data.data() +
+                                                                                                            i * dim);
+            for (int j = 0; j < m && adj[i * m + j] >= 0; ++j) {
+                int v = adj[i * m + j];
+                if (v != i) {
+                    a.emplace_back(querier(data.data() + v * dim), v);
+                }
+            }
+            for (int j = 0; j < nReverse[i].load(std::memory_order_relaxed) && j < m; ++j) {
+                int v = reverseAdj[i * m + j];
+                assert(v >= 0);
+                if (v != i && !std::any_of(a.begin(), a.end(), [v](pair<float, int> x) {
+                    return x.second == v;
+                })) {
+                    a.emplace_back(querier(data.data() + v * dim), v);
+                }
+            }
+            std::sort(a.begin(), a.end());
+            vector<pair<float, int>> nb, skipped;
+            nb.emplace_back(a[0]);
+            for (int j = 1; j < a.size(); ++j) {
+                bool flag = false;
+                for (auto u: nb) {
+                    if (computer.l2(data.data() + a[j].second * dim, data.data() + u.second * dim, dim) < a[j].first) {
+                        flag = true;
+                        break;
+                    }
+                }
+                if (flag) {
+                    skipped.emplace_back(a[j]);
+                } else {
+                    nb.emplace_back(a[j]);
+                }
+            }
+            for (int j = 0; nb.size() < m && j < skipped.size(); ++j) {
+                nb.emplace_back(skipped[j]);
+            }
+            std::sort(nb.begin(), nb.end());
+            for (int j = 0; j < nb.size(); ++j) {
+                adj[i * m + j] = nb[j].second;
+            }
+        }
+        timer.stop();
+        std::cout << "reverse refine done, time: " << timer.formatted_time() << std::endl;
     }
     vector<double> center(dim, 0);
     for (int i = 0; i < n; ++i) {
@@ -195,7 +195,7 @@ int main() {
 #pragma omp parallel for
     for (int i = 0; i < n / 100; ++i) {
         vector<int> path;
-        GraphSearcher::beamSearchGetPath<float, float, DistanceType::l2>(300, m, n, dim, ep, i, adj, path, data.data());
+        GraphSearcher::beamSearchGetPath<float, float, DistanceType::l2>(10, m, n, dim, ep, i, adj, path, data.data());
         pathLength[i] = path.size() - 1;
         if (path.empty()) {
 #pragma omp atomic

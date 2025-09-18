@@ -250,8 +250,8 @@ void eval(int n, int m, const vector<int> &adj, const float *data) {
 
 int main() {
     string baseFilename = "/home/xuyifei/ann_data/sift1m/base.fbin";
-//    string tmpFilename = "/home/xuyifei/projects/bi_index/test_data/tmp_graph_sift1m.bin";
-    string tmpFilename = "/home/xuyifei/ann_data/sift1m/sift1m_K32_graph.ivecs";
+    string tmpFilename = "/home/xuyifei/projects/bi_index/test_data/tmp_graph_sift1m.bin";
+//    string tmpFilename = "/home/xuyifei/ann_data/sift1m/sift1m_K32_graph.ivecs";
     int dim, n;
     FileVectorReader<float> reader(baseFilename);
     dim = reader.getDim();
