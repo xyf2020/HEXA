@@ -88,7 +88,6 @@ namespace kernel_ns {
                 atomicAdd(&total_count, cnt_reg);
             }
             for (unsigned i = threadIdx.x; i < dim; i += blockDim.x) {
-//                sum_shared[i] += (double) local_sum[i / 32];
                 atomicAdd(sum_shared + i, (double) (local_sum[i / 32]));
             }
             __syncthreads();
@@ -100,19 +99,6 @@ namespace kernel_ns {
                     centroids[blockIdx.x * dim + i] = (float) (sum_shared[i] / total_count);
                 }
             }
-//            data += threadIdx.x;
-//            for (int i = 0; i < n; ++i) {
-//                auto id = indices[i];
-//                if (id == blockIdx.x) {
-//                    c += data[(size_t) i * blockDim.x];
-//                    ++cnt;
-//                }
-//            }
-//            c /= cnt;
-//            centroids[(size_t) blockIdx.x * blockDim.x + threadIdx.x] = static_cast<float>(c);
-//            if (threadIdx.x == 0) {
-//                clusterSize[blockIdx.x] = cnt;
-//            }
         }
 
         __global__ void

@@ -550,6 +550,8 @@ int main(int argc, char *argv[]) {
 
 #define VECTOR_TYPE_RES_TYPE_FUNC(name, vec_t, res_t) \
     if(vecType==name){                                \
+        testBuild<vec_t,res_t>(bytePerVec,baseFilename,indexPrefix); \
+        testEncode(indexPrefix);\
         testSearchAPQ<vec_t>(k,queryFilename,gtFilename,indexPrefix);\
     }else
 //    if(vecType==name){                               \

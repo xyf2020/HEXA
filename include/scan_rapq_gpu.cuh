@@ -41,6 +41,12 @@ public:
         }
         CUDA_FREE_ALL(tmpPivot);
         readBaseCodes(codeFilename);
+        std::cout<<"n: "<<n<<", dim: "<<dim<<", nCls: "<<nCls<<", bytePerVec: "<<bytePerVec<<std::endl;
+        std::cout<<"element of each cluster: ";
+        for(auto c: groups){
+            std::cout<<c.size()<<" ";
+        }
+        std::cout<<std::endl;
     }
 
     ~GpuRAPQScanner() {

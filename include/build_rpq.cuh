@@ -203,6 +203,7 @@ public:
                 CHECK_CUDA_RETURN_CODE(cudaMemcpyAsync(codes.data() + (size_t) start * bytePerVec, devBlockCodes1,
                                                        sizeof(uint8_t) * bs * bytePerVec, cudaMemcpyDeviceToHost,
                                                        streamsDeviceZero[0]));
+                // codes (bs,bytePerVec)
                 CUDA_SYNC_STREAM(streamsDeviceZero[0]);
             }
             // write code to file
