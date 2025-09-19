@@ -16,48 +16,53 @@ namespace po = boost::program_options;
 using std::string;
 
 template<typename T>
-void test(const string &filename,int k){
-    uint32_t n,dim;
+void test(const string &filename, int k) {
+    uint32_t n, dim;
     std::vector<T> data;
     biindex::readFullBinFile<T>(filename.c_str(), n, dim, data);
-    assert(n>0);
-    assert(dim==dim);
-    std::vector<float> fdata((size_t)n*dim);
-    biindex::typeTransfer(fdata.data(),data.data(),(size_t)n*dim);
+    assert(n > 0);
+    assert(dim == dim);
+    std::vector<float> fdata((size_t) n * dim);
+    biindex::typeTransfer(fdata.data(), data.data(), (size_t) n * dim);
     data.clear();
     cublasLtHandle_t handler;
     CHECK_CUBLAS_STATUS(cublasLtCreate(&handler));
-    Kmeans kmeans(n,dim,k,fdata.data(),handler,0);
+    auto start = std::chrono::high_resolution_clock::now();
+    Kmeans kmeans(n, dim, k, fdata.data(), handler, 0);
     double prevD = std::numeric_limits<double>::max();
-    for(int i=0;i<20;i+=2){
+    for (int i = 0; i < 20; i += 2) {
         auto d = kmeans.iterate(2);
-        std::cout<<"iter: "<<i<<"distance: "<<d<<std::endl;
-        assert(d<=prevD);
-        prevD=d;
+        std::cout << "iter: " << i << "distance: " << d << std::endl;
+        assert(d <= prevD);
+        prevD = d;
     }
-    std::vector<int> indices(n),clsSize(k);
+    std::vector<int> indices(n), clsSize(k);
     std::vector<float> distance(n);
-    kmeans.getAssign(indices.data(),distance.data(),clsSize.data());
-    std::for_each(indices.begin(),indices.end(),[&](int &x){
-        assert(x>=0);
-        assert(x<k);
+    kmeans.getAssign(indices.data(), distance.data(), clsSize.data());
+    std::for_each(indices.begin(), indices.end(), [&](int &x) {
+        assert(x >= 0);
+        assert(x < k);
     });
-    int m=std::accumulate(clsSize.begin(),clsSize.end(),0);
-    assert(m==n);
-    int minSize=*std::min_element(clsSize.begin(),clsSize.end());
-    int maxSize=*std::max_element(clsSize.begin(),clsSize.end());
-    float mean=(float)n/k;
-    float var=0.0;
-    for(auto x:clsSize){
-        var+=std::pow(x-mean,2);
+    auto end = std::chrono::high_resolution_clock::now();
+    std::chrono::duration<float> duration = end - start;
+    std::cout << "time of kmeans: " << duration.count() << "s" << std::endl;
+    int m = std::accumulate(clsSize.begin(), clsSize.end(), 0);
+    assert(m == n);
+    int minSize = *std::min_element(clsSize.begin(), clsSize.end());
+    int maxSize = *std::max_element(clsSize.begin(), clsSize.end());
+    float mean = (float) n / k;
+    float var = 0.0;
+    for (auto x: clsSize) {
+        var += std::pow(x - mean, 2);
     }
-    var /= (clsSize.size()-1);
-    assert(minSize>0);
-    std::cout<<"min cls: "<<minSize<<" max cls: "<<maxSize<<" mean: "<<mean<<" std: "<< std::sqrt(var) <<std::endl;
+    var /= (clsSize.size() - 1);
+    assert(minSize > 0);
+    std::cout << "min cls: " << minSize << " max cls: " << maxSize << " mean: " << mean << " std: " << std::sqrt(var)
+              << std::endl;
     CHECK_CUBLAS_STATUS(cublasLtDestroy(handler));
 }
 
-int main(int argc, char *argv[]){
+int main(int argc, char *argv[]) {
     string filename;
     int k;
     string vecTypeStr;
@@ -67,7 +72,7 @@ int main(int argc, char *argv[]){
                 ("help,h", "显示帮助信息")
                 ("base,b", po::value<std::string>()->required(), "vector filename")
                 ("vector_type", po::value<std::string>(), "data type of vector, (int8, uint8, float)")
-                ("k,k",po::value<int>(),"number of clusters");
+                ("k,k", po::value<int>(), "number of clusters");
         po::variables_map vm;
         po::store(po::parse_command_line(argc, argv, desc), vm);
         if (vm.count("help")) {
@@ -77,21 +82,28 @@ int main(int argc, char *argv[]){
         po::notify(vm);
         vecTypeStr = vm["vector_type"].as<string>();
         filename = vm["base"].as<string>();
-        k=vm["k"].as<int>();
-        std::transform(vecTypeStr.begin(),vecTypeStr.end(),vecTypeStr.begin(),::tolower);
+        k = vm["k"].as<int>();
+        std::transform(vecTypeStr.begin(), vecTypeStr.end(), vecTypeStr.begin(), ::tolower);
     } catch (std::exception &e) {
         std::cerr << "Error" << e.what() << std::endl;
         return 1;
     }
-#define VECTOR_TYPE_FUNC(Name,Type) \
+#define VECTOR_TYPE_FUNC(Name, Type) \
        if(vecTypeStr == Name){                     \
             test<Type>(filename,k);                                         \
        }else
+
 #include "definition_list.h"
 #undef VECTOR_TYPE_FUNC
     {
-        std::cerr<<"Error parameter: vector_type"<<std::endl;
+        std::cerr << "Error parameter: vector_type" << std::endl;
         std::terminate();
     }
     return 0;
 }
+/*
+ * old record:
+ * 3: iter: 18distance: 6.30918e+10
+ * 3: time of kmeans: 3.41174s
+ * 3: min cls: 3895 max cls: 18295 mean: 10000 std: 2736.11
+ * */

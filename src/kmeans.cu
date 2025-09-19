@@ -73,7 +73,7 @@ void Kmeans::getCentroids(float *_centroids) {
 void Kmeans::getAssign(int *indices, float *distance, int *clsSize) {
     assert(indices || distance || clsSize);
     devTranspose(k, dim, devCentroidsRow, devCentroidsCol, ltHandle, stream);
-    kernel_ns::distance_computing::getNearest<int><<<n, 32, dim * sizeof(float), stream>>>(
+    kernel_ns::distance_computing::getNearest<int><<<n, dim3(32,2), dim * sizeof(float), stream>>>(
             dim, k, devData, devCentroidsCol, devNearestIndices, devNearestDistances);
     if (indices) {
         CHECK_CUDA_RETURN_CODE(cudaHostRegister(indices, n * sizeof(int), cudaHostRegisterDefault));
@@ -113,9 +113,11 @@ double Kmeans::iterate(int it) {
     assert(it > 0);
     for (auto _it = 0; _it < it; ++_it) {
         devTranspose(k, dim, devCentroidsRow, devCentroidsCol, ltHandle, stream);
-        kernel_ns::distance_computing::getNearest<int><<<n, 32, dim * sizeof(float), stream>>>(
+        kernel_ns::distance_computing::getNearest<int><<<n, dim3(32,2), dim * sizeof(float), stream>>>(
                 dim, k, devData, devCentroidsCol, devNearestIndices, devNearestDistances);
-        kernel_ns::distance_computing::makeCentroids<<<k, dim, 0, stream>>>(n, devNearestIndices, devData, devCentroidsRow, devClusterSize);
+        assert(dim <= 512);
+        kernel_ns::distance_computing::makeCentroids<<<k, dim3(32, 32), dim * sizeof(double) + 32 * 32, stream>>>(
+                dim, n, devNearestIndices, devData, devCentroidsRow, devClusterSize);
         CHECK_CUDA_RETURN_CODE(
                 cudaMemcpyAsync(clusterSize, devClusterSize, k * sizeof(int), cudaMemcpyDeviceToHost, stream));
         CUDA_SYNC_STREAM(stream);
@@ -154,7 +156,7 @@ void Kmeans::updateEmptyCentroids() {
         throw biindex::FormattedException("Kmeans Error!", "kmeans generate too much empty cluster: ", nz);
     }
     if (nz == 0) { return; }
-    if(nz<=k/2) {
+    if (nz <= k / 2) {
         std::vector<std::vector<int>> clsToData(k);
         for (int i = 0; i < k; ++i) { clsToData[i].reserve(n / k); }
         for (int i = 0; i < n; ++i) {
@@ -181,14 +183,14 @@ void Kmeans::updateEmptyCentroids() {
             j = clsToData[clsSizePairs[k - i - 1].second][j];
             memcpy(pe, data + (size_t) j * dim, dim * sizeof(float));
         }
-    }else{
+    } else {
         std::vector<uint32_t> indices(nz);
-        RandomUtils::sampleInteger(indices,n,nz);
+        RandomUtils::sampleInteger(indices, n, nz);
         for (int i = 0; i < nz; ++i) {
             assert(clsSizePairs[i].first == 0);
             auto eptIndex = clsSizePairs[i].second;
             auto pe = centroids + (size_t) eptIndex * dim;
-            memcpy(pe,data+(size_t)dim*indices[i],dim*sizeof(float));
+            memcpy(pe, data + (size_t) dim * indices[i], dim * sizeof(float));
         }
     }
 

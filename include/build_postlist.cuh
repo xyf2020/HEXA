@@ -266,7 +266,7 @@ public:
                         CUDA_FREE_ALL(devCentroidsRow);
                     }
                     // 用data去centroids中查找最近的
-                    kernel_ns::distance_computing::getNearest<<<nSub, 32, dim *
+                    kernel_ns::distance_computing::getNearest<<<nSub, dim3(32,2), dim *
                                                                           sizeof(float), stream>>>(dim, nSubCls, devDataRow, devCentroidsCol, devAssign, devDistances);
                     subAssign.resize(nSub);
                     CHECK_CUDA_RETURN_CODE(

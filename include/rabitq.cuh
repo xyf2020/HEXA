@@ -383,7 +383,7 @@ protected:
                 thrust::transform(thrust::cuda::par.on(stream), tdBlock.begin(), tdBlock.end(),
                                   tdFBlock.begin(),
                                   DevToFloatFunc());
-                kernel_ns::distance_computing::getNearest<<<bs, 32, dim *
+                kernel_ns::distance_computing::getNearest<<<bs, dim3(32,2), dim *
                                                                     sizeof(float), stream>>>(dim, nCls, thrust::raw_pointer_cast(
                         tdFBlock.data()), devCentroidsCol, thrust::raw_pointer_cast(tdAssign.data()) + start, nullptr);
             }
