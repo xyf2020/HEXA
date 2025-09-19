@@ -14,8 +14,10 @@
 #include "file_vector_reader.h"
 #include "graph_searcher.h"
 #include "distance_utils.h"
+#include "random_utils.h"
 #include "evaluator.h"
 #include "gnn_descent.cuh"
+#include "kmeans.cuh"
 
 using std::vector, std::string;
 
@@ -168,6 +170,8 @@ int main() {
         timer.stop();
         std::cout << "reverse refine done, time: " << timer.formatted_time() << std::endl;
     }
+    std::cout<<"============================"<<std::endl;
+    std::cout<<"center as EP, only one EP: "<<std::endl;
     vector<double> center(dim, 0);
     for (int i = 0; i < n; ++i) {
         for (int d = 0; d < dim; ++d) {
@@ -189,13 +193,14 @@ int main() {
         }
         std::cout << "ep: " << ep << " distance center to ep: " << dep << std::endl;
     }
-    vector<int> pathLength(n / 100);
+    int n0 = n/100;
+    vector<int> pathLength(n0);
     int nr = 0;
     timer.start();
 #pragma omp parallel for
-    for (int i = 0; i < n / 100; ++i) {
+    for (int i = 0; i <n0; ++i) {
         vector<int> path;
-        GraphSearcher::beamSearchGetPath<float, float, DistanceType::l2>(10, m, n, dim, ep, i, adj, path, data.data());
+        GraphSearcher::beamSearchGetPath<float, float, DistanceType::l2>(20, m, n, dim, ep, i, adj, path, data.data());
         pathLength[i] = path.size() - 1;
         if (path.empty()) {
 #pragma omp atomic
@@ -211,6 +216,102 @@ int main() {
                   } else {
                       return acc;
                   }
-              }) / (n / 100 - nr) << ", number of non-reachable point: " << nr << std::endl;
+              }) / (n0 - nr) << ", number of non-reachable point: " << nr << std::endl;
+    std::cout<<"============================"<<std::endl;
+    std::cout<<"closest ep in random 100 points"<<std::endl;
+
+    vector<unsigned> eps(100);
+    RandomUtils::sampleInteger(eps,n,100);
+    timer.start();
+#pragma omp parallel for
+    for (int i = 0; i <n0; ++i) {
+        float dist=std::numeric_limits<float>::max();
+        int ep=-1;
+        distance_utils::QueryDistanceComputer<float,float,DistanceType::l2>::Querier querier(dim,data.data()+dim*i);
+        for(auto e:eps){
+            float d = querier(data.data()+dim*e);
+            if(d<dist){
+                dist=d;
+                ep=e;
+            }
+        }
+        assert(ep>=0);
+        vector<int> path;
+        GraphSearcher::beamSearchGetPath<float, float, DistanceType::l2>(20, m, n, dim, ep, i, adj, path, data.data());
+        pathLength[i] = path.size() - 1;
+        if (path.empty()) {
+#pragma omp atomic
+            ++nr;
+        }
+    }
+    timer.stop();
+    std::cout << " search time: " << timer.formatted_time() << std::endl;
+    std::cout << "avg path length (without non-reachable): "
+              << (float) std::accumulate(pathLength.begin(), pathLength.end(), 0, [&](int acc, int cur) {
+                  if (cur >= 0) {
+                      return acc + cur;
+                  } else {
+                      return acc;
+                  }
+              }) / (n0 - nr) << ", number of non-reachable point: " << nr << std::endl;
+    std::cout<<"============================"<<std::endl;
+    std::cout<<"closest ep in 100 cluster centroids"<<std::endl;
+
+
+    cublasLtHandle_t handle;
+    cublasLtCreate(&handle);
+    Kmeans kmeans(n,dim,100,data.data(),handle,0);
+    kmeans.iterate(20);
+    vector<float> centroids(100*dim);
+    kmeans.getCentroids(centroids.data());
+    vector<int> point_to_cls(n);
+    vector<float> point_to_cls_dist(n);
+    kmeans.getAssign(point_to_cls.data(),point_to_cls_dist.data(),nullptr);
+    vector<int> closest_point_in_cls(100,-1);
+    vector<float> closest_dist_in_cls(100,std::numeric_limits<float>::max());
+    for(int i=0;i<n;++i){
+        int cls = point_to_cls[i];
+        if(closest_dist_in_cls[cls]>point_to_cls_dist[i]){
+            closest_dist_in_cls[cls]=point_to_cls_dist[i];
+            closest_point_in_cls[cls]=i;
+        }
+    }
+    cublasLtDestroy(handle);
+    timer.start();
+#pragma omp parallel for
+    for (int i = 0; i <n0; ++i) {
+        float dist=std::numeric_limits<float>::max();
+        int ep=-1;
+        distance_utils::QueryDistanceComputer<float,float,DistanceType::l2>::Querier querier(dim,data.data()+dim*i);
+        for(int j=0;j<100;++j){
+            float d = querier(centroids.data()+dim*j);
+            if(d<dist){
+                dist=d;
+                ep=j;
+            }
+        }
+        ep = closest_point_in_cls[ep];
+        assert(ep<n);
+        assert(ep>=0);
+        vector<int> path;
+        GraphSearcher::beamSearchGetPath<float, float, DistanceType::l2>(20, m, n, dim, ep, i, adj, path, data.data());
+        pathLength[i] = path.size() - 1;
+        if (path.empty()) {
+#pragma omp atomic
+            ++nr;
+        }
+    }
+    timer.stop();
+    std::cout << " search time: " << timer.formatted_time() << std::endl;
+    std::cout << "avg path length (without non-reachable): "
+              << (float) std::accumulate(pathLength.begin(), pathLength.end(), 0, [&](int acc, int cur) {
+                  if (cur >= 0) {
+                      return acc + cur;
+                  } else {
+                      return acc;
+                  }
+              }) / (n0 - nr) << ", number of non-reachable point: " << nr << std::endl;
+    std::cout<<"============================"<<std::endl;
+    std::cout<<"closest ep in 100 cluster centroids"<<std::endl;
     return 0;
 }
