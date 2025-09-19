@@ -14,8 +14,8 @@ using std::string, std::vector;
 template<typename vec_t, typename res_t>
 void testSearchRAPQ(int K, int l, const string &queryFilename, const string &gtFilename, const string &prefix) {
     string pivotFilename = prefix + "_pivots_rpq.bin";
-//    string codeFilename = prefix + "_pq_codes.bin";
-    string codeFilename = prefix + "_pq_codes_subgroup.bin";
+    string codeFilename = prefix + "_pq_codes.bin";
+//    string codeFilename = prefix + "_pq_codes_subgroup.bin";
     int alignedK = static_cast<int>(std::bit_ceil(static_cast<uint32_t>(K)));
     int qbs = 1024;
     int nq, dim;

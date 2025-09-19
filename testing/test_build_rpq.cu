@@ -23,12 +23,10 @@ void test(int nCls, int bytePerVec, const string &baseFilename, const string &pr
     timer.start();
     BuildRPQ<vec_t> buildRPQ(nCls, bytePerVec, 2048, 25, 16, reader);
     std::cout << "build rpq done" << std::endl;
-    timer.elapsed_seconds();
     buildRPQ.saveCodebook(pivotsFilename);
-    timer.start();
     buildRPQ.encodeVectors(codeFilename);
-    std::cout << "encode done" << std::endl;
-    timer.elapsed_seconds();
+    timer.stop();
+    std::cout << "encode done, total time: "<<timer.elapsed_seconds() << std::endl;
     {
         int dim, subDim, n;
         std::ifstream in(pivotsFilename, std::ios::binary);

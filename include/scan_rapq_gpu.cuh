@@ -10,16 +10,18 @@
 #include <string>
 #include <queue>
 #include "cuda_utils.cuh"
+#include "reader.h"
 
 using std::vector, std::string, std::pair;
+using reader_ns::RPQPivotReader;
 
 template<typename vec_t>
-class GpuRAPQScanner {
+class GpuRAPQScanner:RPQPivotReader<false> {
 public:
     GpuRAPQScanner(int queryBatchSize, int maxK, const std::string &pivotsFilename, const std::string &codeFilename)
-            : queryBatchSize(queryBatchSize), maxK(maxK) {
+            : queryBatchSize(queryBatchSize), maxK(maxK),RPQPivotReader<false>(pivotsFilename) {
         assert(std::has_single_bit(static_cast<uint32_t>(maxK)));
-        readPivots(pivotsFilename);
+//        readPivots(pivotsFilename);
         CHECK_CUDA_RETURN_CODE(cudaMalloc(&devTopCentroidsRow, sizeof(float) * nCls * dim));
         CHECK_CUDA_RETURN_CODE(cudaMalloc(&devTopCentroidsCol, sizeof(float) * nCls * dim));
         CHECK_CUDA_RETURN_CODE(cudaMemcpy(devTopCentroidsRow, topCentroids.data(), sizeof(float) * nCls * dim,
@@ -31,7 +33,7 @@ public:
         devPivotList.resize(nCls);
         for (int c = 0; c < nCls; ++c) {
             CHECK_CUDA_RETURN_CODE(cudaMalloc(&(devPivotList[c]), sizeof(float) * bytePerVec * 256 * subDim));
-            CHECK_CUDA_RETURN_CODE(cudaMemcpy(tmpPivot, pivots[c].data(), sizeof(float) * bytePerVec * 256 * subDim,
+            CHECK_CUDA_RETURN_CODE(cudaMemcpy(tmpPivot, pivots[c], sizeof(float) * bytePerVec * 256 * subDim,
                                               cudaMemcpyHostToDevice));
             devPermutation<float, float, 3>(std::array<int64_t, 3>({bytePerVec, 256, subDim}),
                                             std::array<int, 3>({0, 2, 1}), tmpPivot, devPivotList[c],
@@ -47,7 +49,7 @@ public:
 
     // query (nq,dim)
     void searchCpu(int K, int nq, int lookCls, const vec_t *query, vector<vector<int>> &ans) {
-        constexpr auto l2 = [](const float *px, const float *py, int dim)->float {
+        constexpr auto l2 = [](const float *px, const float *py, int dim) -> float {
             float dis = 0;
             for (int d = 0; d < dim; ++d) {
                 float tmp = px[d] - py[d];
@@ -63,7 +65,7 @@ public:
             biindex::typeTransfer<float, vec_t>(fq.data(), query + q * dim, dim);
             vector<pair<float, int>> topDis;
             for (int c = 0; c < nCls; ++c) {
-                topDis.emplace_back(l2(fq.data(), topCentroids.data() + c * dim,dim), c);
+                topDis.emplace_back(l2(fq.data(), topCentroids.data() + c * dim, dim), c);
             }
             std::sort(topDis.begin(), topDis.end());
             if (topDis.size() > lookCls) {
@@ -72,7 +74,7 @@ public:
             std::priority_queue<pair<float, int>> qres;
             for (const auto t: topDis) {
                 int c = t.second;
-                const auto pvt = pivots[c].data(); // (bytePerVec, 256 , subDim)
+                const auto pvt = pivots[c]; // (bytePerVec, 256 , subDim)
                 // 计算这个query的distbook
                 vector<float> book; // (bytePerVec,256)
                 book.reserve(bytePerVec * 256);
@@ -93,7 +95,7 @@ public:
                     for (int b = 0; b < bytePerVec; ++b) {
                         dis += book[b * 256 + pc[b]];
                     }
-                    if(qres.size()<K || dis<qres.top().first) {
+                    if (qres.size() < K || dis < qres.top().first) {
                         qres.emplace(dis, grp[i]);
                         if (qres.size() > K) {
                             qres.pop();
@@ -101,10 +103,10 @@ public:
                     }
                 }
             }
-            auto &a=ans[q];
+            auto &a = ans[q];
             a.clear();
             a.reserve(K);
-            while(!qres.empty()){
+            while (!qres.empty()) {
                 a.emplace_back(qres.top().second);
                 qres.pop();
             }
@@ -114,14 +116,14 @@ public:
 protected:
     int queryBatchSize;
     int maxK;
-    int nCls;
+//    int nCls;
     int n;
-    int bytePerVec;
-    int dim;
-    int subDim;
+//    int bytePerVec;
+//    int dim;
+//    int subDim;
     vector<vector<int>> groups;
-    vector<float> topCentroids;
-    vector<vector<float>> pivots; // 一共包括nCls个pivot，每个pivot尺寸为(bytePerVec,256,subDim)
+//    vector<float> topCentroids;
+//    vector<vector<float>> pivots; // 一共包括nCls个pivot，每个pivot尺寸为(bytePerVec,256,subDim)
     vector<vector<uint8_t>> groupCodes;
     float *devTopCentroidsRow; // (nCls,dim)
     float *devTopCentroidsCol;// (dim,nCls)
@@ -132,32 +134,32 @@ protected:
         in.read(reinterpret_cast<char *>(&x), sizeof(T1));
     }
 
-    void readPivots(const string &pivotsFilename) {
-        std::ifstream in(pivotsFilename, std::ios::binary);
-        auto read = [&in](auto &x) { readBinary(in, x); };
-        read(nCls);
-        read(bytePerVec);
-        read(subDim);
-        read(dim);
-        assert(dim == subDim * bytePerVec);
-        size_t topCentroidsOffset, pivotsOffset, topCentroidsSize, pivotsSize;
-        read(topCentroidsSize);
-        read(topCentroidsOffset);
-        read(pivotsSize);
-        read(pivotsOffset);
-        assert(topCentroidsSize == sizeof(float) * nCls * dim);
-        in.seekg(topCentroidsOffset, in.beg);
-        topCentroids.resize(nCls * dim);
-        in.read(reinterpret_cast<char *>(topCentroids.data()), topCentroidsSize);
-        auto x = in.tellg();
-        in.seekg(pivotsOffset, in.beg);
-        assert(in.tellg() >= x);
-        pivots.resize(nCls, vector<float>(bytePerVec * 256 * subDim));
-        assert(pivotsSize == sizeof(float) * nCls * bytePerVec * 256 * subDim);
-        for (int c = 0; c < nCls; ++c) {
-            in.read(reinterpret_cast<char *>(pivots[c].data()), sizeof(float) * bytePerVec * 256 * subDim);
-        }
-    }
+//    void readPivots(const string &pivotsFilename) {
+//        std::ifstream in(pivotsFilename, std::ios::binary);
+//        auto read = [&in](auto &x) { readBinary(in, x); };
+//        read(nCls);
+//        read(bytePerVec);
+//        read(subDim);
+//        read(dim);
+//        assert(dim == subDim * bytePerVec);
+//        size_t topCentroidsOffset, pivotsOffset, topCentroidsSize, pivotsSize;
+//        read(topCentroidsSize);
+//        read(topCentroidsOffset);
+//        read(pivotsSize);
+//        read(pivotsOffset);
+//        assert(topCentroidsSize == sizeof(float) * nCls * dim);
+//        in.seekg(topCentroidsOffset, in.beg);
+//        topCentroids.resize(nCls * dim);
+//        in.read(reinterpret_cast<char *>(topCentroids.data()), topCentroidsSize);
+//        auto x = in.tellg();
+//        in.seekg(pivotsOffset, in.beg);
+//        assert(in.tellg() >= x);
+//        pivots.resize(nCls, vector<float>(bytePerVec * 256 * subDim));
+//        assert(pivotsSize == sizeof(float) * nCls * bytePerVec * 256 * subDim);
+//        for (int c = 0; c < nCls; ++c) {
+//            in.read(reinterpret_cast<char *>(pivots[c].data()), sizeof(float) * bytePerVec * 256 * subDim);
+//        }
+//    }
 
     void readBaseCodes(const string &codeFilename) {
         groups.clear();
