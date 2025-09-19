@@ -18,8 +18,8 @@ add_compile_options(-msse3)
 add_compile_options(-mbmi -mbmi2)
 add_compile_options(-mavx512f)
 
-set(CMAKE_CXX_FLAGS -O3 )
-set(CUDA_NVCC_FLAGS -O3 )
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3" )
+set(CUDA_NVCC_FLAGS "${CUDA_NVCC_FLAGS} -O3" )
 
 set(CMAKE_CUDA_FLAGS_DEBUG "--ptxas-options=-v")
 
@@ -101,7 +101,7 @@ execute_process(
 message("NumPy include directory: ${NUMPY_INCLUDE_DIR}")
 
 set(CUDA_NVCC_FLAGS ${CUDA_NVCC_FLAGS} --extended-lambda)
-set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -G")  # -G 包含设备调试信息（含assert）
+set(CMAKE_CUDA_FLAGS_DEBUG "${CMAKE_CUDA_FLAGS_DEBUG} -G")  # -G 包含设备调试信息（含assert）
 
 include_directories(include)
 file(GLOB_RECURSE CUDA_HEADERS
@@ -137,34 +137,3 @@ link_libraries(hnswlib)
 add_subdirectory(src)
 enable_testing()
 add_subdirectory(testing)
-
-# 只对cu文件link cublas curand
-#get_property(all_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
-#message(STATUS "ALL TARGETS: ${all_targets}")
-#foreach(target IN LISTS all_targets)
-#    # 检查目标是否是可执行文件
-#    get_target_property(target_type ${target} TYPE)
-#    if(NOT target_type STREQUAL "EXECUTABLE")
-#        continue()
-#    endif()
-#
-#    # 获取目标的源文件列表
-#    get_target_property(source_files ${target} SOURCES)
-#
-#    # 检查是否有.cu文件
-#    set(has_cu_files FALSE)
-#    foreach(source_file IN LISTS source_files)
-#        if(source_file MATCHES "\\.cu$")
-#            set(has_cu_files TRUE)
-#            break()
-#        endif()
-#    endforeach()
-#
-#    # 如果有.cu文件，链接cublas和curand
-#    if(has_cu_files)
-#        message(STATUS "Target ${target} contains CUDA files, linking cublas and curand")
-#        target_link_libraries(${target} PRIVATE
-#                CUDA::cublas
-#                CUDA::curand)
-#    endif()
-#endforeach()

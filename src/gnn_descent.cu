@@ -331,10 +331,10 @@ General process:
         __shared__ unsigned new_nn[SAMPLE * 2], old_nn[2 * SAMPLE];
         __shared__ half new_data[SAMPLE * 2 * SS], old_data[SAMPLE * 2 * SS];
 
-        for (unsigned i = tid; i < SAMPLE * 2 * SS; i += blockDim.x * blockDim.y) {
-            new_data[i] = 0.0;
-            old_data[i] = 0.0;
-        }
+//        for (unsigned i = tid; i < SAMPLE * 2 * SS; i += blockDim.x * blockDim.y) {
+//            new_data[i] = 0.0;
+//            old_data[i] = 0.0;
+//        }
 
         // unsigned new_num = new_list[bid][0];
         unsigned new_num = new_num_global[bid];
@@ -488,13 +488,14 @@ General process:
             min_ele_id2 = (acc_frag.x[1] < acc_frag.x[3] ? new_nn[warp_id_x * BLK_H + laneid / 4] : new_nn[
                     warp_id_x * BLK_H + laneid / 4 + 8]);
             min_ele_val2 = min(acc_frag.x[1], acc_frag.x[3]);
-
+#pragma unroll
             for (unsigned i = 0; i < 7; i++) {
                 tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val1, 4);
                 tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id1, 4);
                 min_ele_id1 = (min_ele_val1 < tmp_val1 ? min_ele_id1 : tmp_id1);
                 min_ele_val1 = min(min_ele_val1, tmp_val1);
             }
+#pragma unroll
             for (unsigned i = 0; i < 7; i++) {
                 tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val2, 4);
                 tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id2, 4);
@@ -601,6 +602,7 @@ General process:
         for (unsigned k = 0; k < (dim + SS - 1) / (SS); k++) {
             for (unsigned j = threadIdx.y; j < SAMPLE * 2; j += blockDim.y) {
                 if (j < new_num) {
+#pragma unroll
                     for (unsigned i = 0; i < (SS) / 32; i++) {
                         new_data[j * SS + laneid + i * 32] = ((laneid + i * 32 + k * SS) < dim ? data[new_nn[j] * dim +
                                                                                                       laneid + i * 32 +
@@ -734,7 +736,8 @@ General process:
 */
     __global__ void
     nn_descent_opt_merge(unsigned *graph, const unsigned *__restrict__ reverse_graph, float *nei_distance,
-                         const float *__restrict__ reverse_distance, bool *nei_visit, const unsigned *__restrict__ reverse_num, unsigned K) {
+                         const float *__restrict__ reverse_distance, bool *nei_visit,
+                         const unsigned *__restrict__ reverse_num, unsigned K) {
         unsigned bid = blockIdx.x, laneid = threadIdx.x, tid = threadIdx.x + threadIdx.y * blockDim.x;
         __shared__ unsigned new_list_shared[RESERVENUM], new_list2[RESERVENUM], nei_list_shared[MAX_K];
         __shared__ float new_dist_shared[RESERVENUM], nei_dist_shared[MAX_K];
@@ -936,7 +939,7 @@ The main processes are as follows:
 //            } else {
 //                new_dist_shared[0] = INF_DIS;
 //            }
-            new_dist_shared[0] = (new_list_shared[0] != bid) ? 0:INF_DIS;
+            new_dist_shared[0] = (new_list_shared[0] != bid) ? 0 : INF_DIS;
         }
         __syncthreads();
         for (unsigned i = tid; i < MAX_P; i += blockDim.x * blockDim.y) {
@@ -951,7 +954,7 @@ The main processes are as follows:
             }
             res_id += (new_list2[res_id] < val);
             unsigned tmp_count = 0;
-            if (res_id<K && new_list2[res_id] == new_list_shared[i]) {
+            if (res_id < K && new_list2[res_id] == new_list_shared[i]) {
                 new_dist_shared[i] = INF_DIS;
             }
         }
@@ -1051,7 +1054,7 @@ The main processes are as follows:
         bitonic_sort_new2(new_dist_shared, new_list_shared, new_list2, dup_num);
 
         // merge
-        if (dup_num ) {
+        if (dup_num) {
             for (unsigned i = threadIdx.y; i < (K + dup_num + blockDim.x - 1) / blockDim.x; i += blockDim.y) {
                 unsigned res_id = 0, id_reg;
                 bool visit_reg = false;
@@ -1200,53 +1203,50 @@ The main steps are as follows:
         }
     }
 
+// 每个线程对应一个GPU，每个线程调用一次该函数
 // n_sample 是每次new,old 分别sample的数目，实际上一共采样每行是4*sample，考虑正反邻居
 // out_degree： 最终graph的出度
 //points_num：向量数
 // iter： 迭代数目
 //n_reserve: 计算完距离保存多少个，因为计算距离与插入更新是不同的和函数。建议取值为4*sample，也可以略小一点
-    void buildGraph(int iter, int n_sample, int out_degree, int points_num, int dim,
-                    const float *data_load_float, unsigned *graph) {
+    void buildGraph(int iter, int n_sample, int out_degree, int points_num, int dim, const float *data_load_float,
+                    unsigned *graph, int qid) {
         // adjust the data range
         float tmp_ave = 0.0;
-        for (unsigned i = 0; i < dim; i++)
+        for (unsigned i = 0; i < std::max(points_num, dim) * 2; i++)
             tmp_ave += abs(data_load_float[i]);
-        tmp_ave /= dim;
+        tmp_ave /= std::max(points_num, dim) * 2;
         float norm_factor = 1.0;
         while (tmp_ave < 0.5) {
-            tmp_ave *= 10;
-            norm_factor *= 10;
+            tmp_ave *= 2;
+            norm_factor *= 2;
         }
-        while (tmp_ave > 5) {
-            tmp_ave /= 10;
-            norm_factor /= 10;
+        while (tmp_ave > 2) {
+            tmp_ave /= 2;
+            norm_factor /= 2;
         }
         std::cout << "Points: " << points_num << ", Dim: " << dim << std::endl;
-
+        CHECK_CUDA_RETURN_CODE(cudaSetDevice(qid));
+        cudaStream_t stream;
+        cudaStreamCreate(&stream);
         // calculate the central point in the dataset
-        float *center = new float[dim];
-        half *center_half = new half[dim];
-        for (unsigned j = 0; j < dim; j++) center[j] = 0;
-        for (unsigned i = 0; i < points_num; i++) {
-            for (unsigned j = 0; j < dim; j++) {
-                center[j] += (data_load_float[i * dim + j]);
-            }
-        }
-        for (unsigned j = 0; j < dim; j++) {
-            center[j] /= (float) points_num;
-            center_half[j] = __float2half(center[j] * norm_factor);
-        }
+//        float *center = new float[dim];
+//        half *center_half = new half[dim];
+//        for (unsigned j = 0; j < dim; j++) center[j] = 0;
+//        for (unsigned i = 0; i < points_num; i++) {
+//            for (unsigned j = 0; j < dim; j++) {
+//                center[j] += (data_load_float[i * dim + j]);
+//            }
+//        }
+//        for (unsigned j = 0; j < dim; j++) {
+//            center[j] /= (float) points_num;
+//            center_half[j] = __float2half(center[j] * norm_factor);
+//        }
         // float aa = compare(data_load_float + 123742 * DIM, center, DIM);
         // cout << "aaa: " << aa * aa << endl;
 //        half *center_dev;
 //        cudaMalloc((void **) &center_dev, dim * sizeof(half));
 //        cudaMemcpy(center_dev, center_half, sizeof(half) * dim, cudaMemcpyHostToDevice);
-
-        half *data_half = new half[points_num * dim];
-        for (unsigned i = 0; i < points_num * dim; i++) {
-            data_half[i] = __float2half(data_load_float[i] * norm_factor);
-        }
-
 
         unsigned *graph_dev; // (n,out_degree)
         cudaMalloc((void **) &graph_dev, points_num * out_degree * sizeof(unsigned));
@@ -1260,24 +1260,31 @@ The main steps are as follows:
         cudaMalloc((void **) &nei_visit, points_num * out_degree * sizeof(bool));
         unsigned *reverse_num;
         cudaMalloc((void **) &reverse_num, points_num * sizeof(unsigned));
-        cudaMemset(reverse_num, 0, points_num * sizeof(unsigned));
+        cudaMemsetAsync(reverse_num, 0, points_num * sizeof(unsigned),stream);
         unsigned *reverse_num_old;
         cudaMalloc((void **) &reverse_num_old, points_num * sizeof(unsigned));
-        cudaMemset(reverse_num_old, 0, points_num * sizeof(unsigned));
+        cudaMemsetAsync(reverse_num_old, 0, points_num * sizeof(unsigned),stream);
         unsigned *new_num_global;
         cudaMalloc((void **) &new_num_global, points_num * sizeof(unsigned));
-        cudaMemset(new_num_global, 0, points_num * sizeof(unsigned));
+        cudaMemsetAsync(new_num_global, 0, points_num * sizeof(unsigned),stream);
         unsigned *old_num_global;
         cudaMalloc((void **) &old_num_global, points_num * sizeof(unsigned));
-        cudaMemset(old_num_global, 0, points_num * sizeof(unsigned));
+        cudaMemsetAsync(old_num_global, 0, points_num * sizeof(unsigned),stream);
         unsigned *hybrid_list;
         cudaMalloc((void **) &hybrid_list, points_num * SAMPLE * 4 * sizeof(unsigned));
-        half *data_dev;
-        cudaMalloc((void **) &data_dev, points_num * dim * sizeof(half));
-        cudaMemcpy(data_dev, data_half, points_num * dim * sizeof(half), cudaMemcpyHostToDevice);
         float *data_power_dev;
         cudaMalloc((void **) &data_power_dev, points_num * sizeof(float));
-        cudaMemset(data_power_dev, 0, points_num * sizeof(float));
+        cudaMemsetAsync(data_power_dev, 0, points_num * sizeof(float),stream);
+
+
+        half *data_half = new half[points_num * dim];
+        for (unsigned i = 0; i < points_num * dim; i++) {
+            data_half[i] = __float2half(data_load_float[i] * norm_factor);
+        }
+
+        half *data_dev;
+        cudaMalloc((void **) &data_dev, points_num * dim * sizeof(half));
+        cudaMemcpyAsync(data_dev, data_half, points_num * dim * sizeof(half), cudaMemcpyHostToDevice,stream);
 
         dim3 grid(points_num, 1, 1);
         dim3 block(32, MAX_P / 32, 1);
@@ -1287,74 +1294,75 @@ The main steps are as follows:
 
         unsigned all_it = iter / 2, all_it2 = iter / 2;
         auto start = std::chrono::high_resolution_clock::now();
-        initialize_graph<<<points_num, 32>>>(graph_dev, points_num, nei_distance, nei_visit, out_degree);
+        initialize_graph<<<points_num, 32,0,stream>>>(graph_dev, points_num, nei_distance, nei_visit, out_degree);
 //        cudaDeviceSynchronize();
 //        CHECK_CUDA_RETURN_CODE(cudaGetLastError());
 
-        cal_power<<<points_num, 32>>>(data_dev, data_power_dev, dim);
+        cal_power<<<points_num, 32,0,stream>>>(data_dev, data_power_dev, dim);
 //        cudaDeviceSynchronize();
 //        CHECK_CUDA_RETURN_CODE(cudaGetLastError());
 
         // Phase 1
         for (unsigned it = 0; it < all_it; it++) {
-            nn_descent_opt_sample<<<points_num, 32>>>(graph_dev, reverse_graph_dev, nei_visit, reverse_num,
+            nn_descent_opt_sample<<<points_num, 32,0,stream>>>(graph_dev, reverse_graph_dev, nei_visit, reverse_num,
                                                       reverse_num_old, new_num_global, old_num_global, hybrid_list,
                                                       out_degree);
 //            cudaDeviceSynchronize();
 //            CHECK_CUDA_RETURN_CODE(cudaGetLastError());
-            nn_descent_opt_reverse_sample<<<points_num, 32>>>(reverse_graph_dev, reverse_num, reverse_num_old,
+            nn_descent_opt_reverse_sample<<<points_num, 32,0,stream>>>(reverse_graph_dev, reverse_num, reverse_num_old,
                                                               new_num_global, old_num_global,
                                                               hybrid_list, out_degree);
 //            cudaDeviceSynchronize();
 //            CHECK_CUDA_RETURN_CODE(cudaGetLastError());
-            CHECK_CUDA_RETURN_CODE(cudaMemset(reverse_num, 0, sizeof(unsigned) * points_num));
-            CHECK_CUDA_RETURN_CODE(cudaMemset(reverse_num_old, 0, sizeof(unsigned) * points_num));
-            nn_descent_opt_cal<<<grid, block2>>>(reverse_graph_dev, data_dev, data_power_dev,
+            CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(reverse_num, 0, sizeof(unsigned) * points_num,stream));
+            CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(reverse_num_old, 0, sizeof(unsigned) * points_num,stream));
+            nn_descent_opt_cal<<<grid, block2,0,stream>>>(reverse_graph_dev, data_dev, data_power_dev,
                                                  reverse_distance, reverse_num, new_num_global, old_num_global,
                                                  hybrid_list, dim);
 //            cudaDeviceSynchronize();
 //            CHECK_CUDA_RETURN_CODE(cudaGetLastError());
-            nn_descent_opt_merge<<<grid, block3>>>(graph_dev, reverse_graph_dev, nei_distance, reverse_distance,
+            nn_descent_opt_merge<<<grid, block3,0,stream>>>(graph_dev, reverse_graph_dev, nei_distance, reverse_distance,
                                                    nei_visit, reverse_num, out_degree);
 //            cudaDeviceSynchronize();
 //            CHECK_CUDA_RETURN_CODE(cudaGetLastError());
-            CHECK_CUDA_RETURN_CODE(cudaMemset(reverse_num, 0, sizeof(unsigned) * points_num));
+            CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(reverse_num, 0, sizeof(unsigned) * points_num,stream));
 //            cudaDeviceSynchronize();
 //            CHECK_CUDA_RETURN_CODE(cudaGetLastError());
         }
 //        cudaDeviceSynchronize();
 //        CHECK_CUDA_RETURN_CODE(cudaGetLastError());
-        do_reverse_graph<<<points_num, 32>>>(graph_dev, reverse_graph_dev, nei_distance, reverse_distance, reverse_num,
+        do_reverse_graph<<<points_num, 32,0,stream>>>(graph_dev, reverse_graph_dev, nei_distance, reverse_distance, reverse_num,
                                              out_degree);
-        reset_visit_reversenum<<<points_num, 32>>>(reverse_graph_dev, nei_visit, reverse_num, out_degree);
+        reset_visit_reversenum<<<points_num, 32,0,stream>>>(reverse_graph_dev, nei_visit, reverse_num, out_degree);
 
 //        cudaDeviceSynchronize();
 //        CHECK_CUDA_RETURN_CODE(cudaGetLastError());
         // Phase 2
         for (unsigned it = 0; it < all_it2; it++) {
-            sample_kernel6<<<grid, block>>>(graph_dev, reverse_graph_dev, data_dev, nei_distance, reverse_distance,
+            sample_kernel6<<<grid, block,0,stream>>>(graph_dev, reverse_graph_dev, data_dev, nei_distance, reverse_distance,
                                             nei_visit, reverse_num, dim, out_degree);
             if (it < all_it2 - 1) {
 //                reset_reverse_num<<<1000, 1024>>>(reverse_num, POINTS);
-                CHECK_CUDA_RETURN_CODE(cudaMemset(reverse_num, 0, sizeof(unsigned) * points_num));
+                CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(reverse_num, 0, sizeof(unsigned) * points_num,stream));
             }
         }
 //        cudaDeviceSynchronize();
 //        CHECK_CUDA_RETURN_CODE(cudaGetLastError());
-        merge_reverse_plus<<<grid, block3>>>(graph_dev, reverse_graph_dev, nei_distance, reverse_distance, reverse_num,
+        merge_reverse_plus<<<grid, block3,0,stream>>>(graph_dev, reverse_graph_dev, nei_distance, reverse_distance, reverse_num,
                                              out_degree);
 //        reset_reverse_num<<<1000, 1024>>>(reverse_num, POINTS);
-
-        cudaDeviceSynchronize();
+        CHECK_CUDA_RETURN_CODE(
+                cudaMemcpyAsync(graph, graph_dev, sizeof(unsigned) * points_num * out_degree, cudaMemcpyDeviceToHost,stream));
+//        cudaDeviceSynchronize();
+        CHECK_CUDA_RETURN_CODE(cudaStreamSynchronize(stream));
         CHECK_CUDA_RETURN_CODE(cudaGetLastError());
         auto end = std::chrono::high_resolution_clock::now();
         std::chrono::duration<float> duration = end - start;
         std::cout << "time of GNN-Descent: " << duration.count() << "s" << std::endl;
-        CHECK_CUDA_RETURN_CODE(
-                cudaMemcpy(graph, graph_dev, sizeof(unsigned) * points_num * out_degree, cudaMemcpyDeviceToHost));
         CUDA_FREE_ALL(
                 graph_dev, nei_visit, nei_distance, reverse_num, reverse_graph_dev, reverse_num_old, data_dev,
                 data_power_dev, old_num_global, new_num_global, reverse_distance, hybrid_list
         );
+        cudaStreamDestroy(stream);
     }
 }

@@ -45,7 +45,7 @@ void build(const string &nnFilename, int dim, int n, const float *data) {
     Timer timer;
     std::cout << "start build graph" << std::endl;
     timer.start();
-    gnn_descent::buildGraph(10, m/2, m, n, dim, data, graph.data());
+    gnn_descent::buildGraph(10, m/2, m, n, dim, data, graph.data(),0);
     timer.stop();
     std::cout << "build graph done, time: " << timer.formatted_time() << std::endl;
     vector<unsigned> offset(n + 1);
