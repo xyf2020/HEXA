@@ -105,3 +105,5 @@ foreach(param_set ${PARAM_SETS})
             @ONLY
     )
 endforeach()
+
+add_executable(final_build main_final_build.cu ${SOURCE_FILES})

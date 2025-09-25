@@ -489,21 +489,28 @@ public:
 
     // path 保存了从ep到query的路线
     template<typename vec_t, typename res_t, DistanceType distanceType>
-    static void
-    beamSearchGetPath(int efSearch, int m, int n, int dim, int ep, int q, const vector<int> &adj, vector<int> &path,
+    static unsigned
+    beamSearchGetPath(int efSearch, int m, int n, int dim, const vector<int> &eps, int q, const vector<int> &adj,
+                      vector<int> &path,
                       const vec_t *vecs) {
-        typename distance_utils::QueryDistanceComputer<vec_t, res_t, distanceType>::Querier querier(dim, vecs + q * dim);
+        assert((!eps.empty()));
+        typename distance_utils::QueryDistanceComputer<vec_t, res_t, distanceType>::Querier querier(dim,
+                                                                                                    vecs + q * dim);
+        unsigned cnt=0;
         vector<int> trace(n, -1);
         std::priority_queue<std::pair<res_t, int>> candidates; // 大顶堆
         std::priority_queue<std::pair<res_t, int>, vector<std::pair<res_t, int>>, std::greater<std::pair<res_t, int>>> works; // 小顶堆
-        res_t d = querier(vecs + dim * ep);
-        works.emplace(d, ep);
-        candidates.emplace(d, ep);
-        trace[ep] = 0;
-        path.clear();
-        if (ep == q) {
-            path.push_back(ep);
-            return;
+        for (auto ep: eps) {
+            res_t d = querier(vecs + dim * ep);
+            ++cnt;
+            works.emplace(d, ep);
+            candidates.emplace(d, ep);
+            trace[ep] = std::numeric_limits<int>::max();
+            path.clear();
+            if (ep == q) {
+                path.push_back(ep);
+                return cnt;
+            }
         }
         bool flag = false;
         while (!flag && !works.empty()) {
@@ -520,7 +527,8 @@ public:
                     flag = true;
                     break;
                 }
-                d = querier(vecs + v * dim);
+                res_t d = querier(vecs + v * dim);
+                ++cnt;
                 if (d <= candidates.top().first) {
                     works.emplace(d, v);
                     candidates.emplace(d, v);
@@ -530,13 +538,14 @@ public:
         }
         if (flag) {
             path.emplace_back(q);
-            while (q != ep) {
+            while (trace[q] < n) {
                 q = trace[q];
                 assert(q >= 0);
                 path.push_back(q);
             }
             std::reverse(path.begin(), path.end()); // 从ep到query
         }
+        return cnt;
     }
 };
 

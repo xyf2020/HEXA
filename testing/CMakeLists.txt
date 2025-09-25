@@ -268,7 +268,7 @@ add_test(NAME test_graph_search_distance COMMAND test_graph_search_distance)
 add_executable(test_lru_cache test_lru_cache.cpp ${SOURCE_FILES})
 add_test(NAME test_lru_cache COMMAND test_lru_cache)
 
-add_executable(verify_recall_pstlook verify_recall_pstlook.cpp ${SOURCE_FILES})
+add_executable(verify_recall_pstlook verify_recall_pstlook.cu ${SOURCE_FILES})
 add_executable(test_updatable_priority_queue test_updatable_priority_queue.cpp ${SOURCE_FILES})
 add_test(NAME test_updatable_priority_queue COMMAND test_updatable_priority_queue)
 

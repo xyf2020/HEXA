@@ -18,13 +18,14 @@ add_compile_options(-msse3)
 add_compile_options(-mbmi -mbmi2)
 add_compile_options(-mavx512f)
 
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3" )
-set(CUDA_NVCC_FLAGS "${CUDA_NVCC_FLAGS} -O3" )
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3")
+set(CUDA_NVCC_FLAGS "${CUDA_NVCC_FLAGS} -O3")
 
 set(CMAKE_CUDA_FLAGS_DEBUG "${CMAKE_CUDA_FLAGS_DEBUG} --ptxas-options=-v")
 
 # set(CMAKE_CUDA_FLAGS_RELWITHDEBINFO "-lineinfo -O2")
-# set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "-g -O2")
+set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -g -O2")
+set(CMAKE_NVCC_FLAGS_DEBUG "${CMAKE_NVCC_FLAGS_DEBUG} -lineinfo -g -O2")
 
 link_libraries(numa)
 
@@ -52,22 +53,22 @@ add_compile_options("-msse4.1")
 #link_libraries(Eigen3::Eigen)
 
 find_package(OpenMP 4.5 REQUIRED)
-if(OpenMP_CXX_FOUND)
+if (OpenMP_CXX_FOUND)
     link_libraries(OpenMP::OpenMP_CXX)
 else ()
     message(FATAL_ERROR "omp not found")
-endif()
+endif ()
 
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options("-fopenmp")  # 关键编译标志
-#    add_compile_options("-march=native" "-O3")
-#    add_compile_options("-fopt-info-vec")
+    #    add_compile_options("-march=native" "-O3")
+    #    add_compile_options("-fopt-info-vec")
     #    add_compile_options("-fopt-info-vec-missed")
-elseif(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+elseif (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
     message(FATAL_ERROR " only support linux ")
-else()
+else ()
     message(FATAL_ERROR " only support linux ")
-endif()
+endif ()
 
 find_library(IO_URING_LIBRARY NAMES uring)
 if (IO_URING_LIBRARY)
@@ -75,7 +76,7 @@ if (IO_URING_LIBRARY)
     link_libraries(${IO_URING_LIBRARY})
 else ()
     message(FATAL_ERROR "io_uring not found")
-endif()
+endif ()
 
 set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --expt-relaxed-constexpr")
 
@@ -111,7 +112,7 @@ file(GLOB_RECURSE CUDA_HEADERS
 )
 
 # 标记这些文件为CUDA语言
-if(CUDA_HEADERS)
+if (CUDA_HEADERS)
     set_source_files_properties(${CUDA_HEADERS}
             PROPERTIES
             LANGUAGE CUDA
@@ -119,12 +120,12 @@ if(CUDA_HEADERS)
 
     # 打印找到的文件列表(调试用)
     message(STATUS "Found CUDA headers:")
-    foreach(header ${CUDA_HEADERS})
+    foreach (header ${CUDA_HEADERS})
         message(STATUS "  ${header}")
-    endforeach()
-else()
+    endforeach ()
+else ()
     message(WARNING "No CUDA header files (*.cuh) found in include directory")
-endif()
+endif ()
 
 set(ENV{OMP_NUM_THREADS} "32")
 set(ENV{OMP_PROC_BIND} "spread")

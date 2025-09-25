@@ -47,7 +47,11 @@ void build(const string &nnFilename, int dim, int n, const float *data) {
     Timer timer;
     std::cout << "start build graph" << std::endl;
     timer.start();
-    gnn_descent::buildGraph(10, m/2, m, n, dim, data, graph.data(),0);
+    gnn_descent::GNNDescent gnnDescent(m,n,dim,0,data);
+    gnnDescent.buildGraph(10);
+    gnnDescent.reversePruning(1.0);
+    gnnDescent.nsgPruning();
+    gnnDescent.getGraph(graph.data());
     timer.stop();
     std::cout << "build graph done, time: " << timer.formatted_time() << std::endl;
     vector<unsigned> offset(n + 1);
@@ -62,7 +66,7 @@ void build(const string &nnFilename, int dim, int n, const float *data) {
     for (int i = 0; i < n; ++i) {
         out.write((const char *) (graph.data() + (size_t) i * m), sizeof(unsigned) * (offset[i + 1] - offset[i]));
     }
-    std::cout<<"graph saved: "<<nnFilename<<std::endl;
+    std::cout << "graph saved: " << nnFilename << std::endl;
 }
 
 int main() {
@@ -79,7 +83,7 @@ int main() {
         in.read((char *) data.data(), (size_t) n * dim * sizeof(float));
         assert(in.gcount() == (size_t) n * dim * sizeof(float));
     }
-    build(nnFilename,dim,n,data.data());
+    build(nnFilename, dim, n, data.data());
     int m = 0;
     vector<int> adj;
     Timer timer;
@@ -102,216 +106,339 @@ int main() {
         for (int i = 0; i < n; ++i) {
             memcpy(adj.data() + i * m, value.data() + offset[i], sizeof(int) * (offset[i + 1] - offset[i]));
         }
-        std::cout << "start reverse  refine: " << std::endl;
-        timer.start();
-        vector<int> reverseAdj(n * m, -1);
-        vector<std::atomic<int>> nReverse(n);
-        memset(nReverse.data(), 0, sizeof(int) * n);
-        for (int j = 0; j < m; ++j) {
-#pragma omp parallel for schedule(static)
-            for (int i = 0; i < n; ++i) {
-                int v = adj[i * m + j];
-                if (v >= 0) {
-                    int pos = nReverse[v].fetch_add(1);
-                    if (pos < m) {
-                        reverseAdj[v * m + pos] = i;
-                    }
-                }
+//        std::cout << "start reverse  refine: " << std::endl;
+//        timer.start();
+//        vector<int> reverseAdj(n * m, -1);
+//        vector<std::atomic<int>> nReverse(n);
+//        memset(nReverse.data(), 0, sizeof(int) * n);
+//        for (int j = 0; j < m; ++j) {
+//#pragma omp parallel for schedule(static)
+//            for (int i = 0; i < n; ++i) {
+//                int v = adj[i * m + j];
+//                if (v >= 0) {
+//                    int pos = nReverse[v].fetch_add(1);
+//                    if (pos < m) {
+//                        reverseAdj[v * m + pos] = i;
+//                    }
+//                }
+//            }
+//        }
+//#pragma omp parallel for
+//        for (int i = 0; i < n; ++i) {
+//            vector<std::pair<float, int>> a;
+//            a.reserve(2 * m);
+//            distance_utils::QueryDistanceComputer<float, float, DistanceType::l2> computer;
+//            typename distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier querier(dim,
+//                                                                                                            data.data() +
+//                                                                                                            i * dim);
+//            for (int j = 0; j < m && adj[i * m + j] >= 0; ++j) {
+//                int v = adj[i * m + j];
+//                if (v != i) {
+//                    a.emplace_back(querier(data.data() + v * dim), v);
+//                }
+//            }
+//            for (int j = 0; j < nReverse[i].load(std::memory_order_relaxed) && j < m; ++j) {
+//                int v = reverseAdj[i * m + j];
+//                assert(v >= 0);
+//                if (v != i && !std::any_of(a.begin(), a.end(), [v](pair<float, int> x) {
+//                    return x.second == v;
+//                })) {
+//                    a.emplace_back(querier(data.data() + v * dim), v);
+//                }
+//            }
+//            std::sort(a.begin(), a.end());
+//            vector<pair<float, int>> nb, skipped;
+//            nb.emplace_back(a[0]);
+//            for (int j = 1; j < a.size(); ++j) {
+//                bool flag = false;
+//                for (auto u: nb) {
+//                    if (computer.l2(data.data() + a[j].second * dim, data.data() + u.second * dim, dim) < a[j].first) {
+//                        flag = true;
+//                        break;
+//                    }
+//                }
+//                if (flag) {
+//                    skipped.emplace_back(a[j]);
+//                } else {
+//                    nb.emplace_back(a[j]);
+//                }
+//            }
+//            for (int j = 0; nb.size() < m && j < skipped.size(); ++j) {
+//                nb.emplace_back(skipped[j]);
+//            }
+//            std::sort(nb.begin(), nb.end());
+//            for (int j = 0; j < nb.size(); ++j) {
+//                adj[i * m + j] = nb[j].second;
+//            }
+//        }
+//        timer.stop();
+//        std::cout << "reverse refine done, time: " << timer.formatted_time() << std::endl;
+    }
+    int n0 = n / 100;
+    std::cout << "============================" << std::endl;
+    {
+        std::cout << "center as EP, only one EP: " << std::endl;
+        vector<double> center(dim, 0);
+        for (int i = 0; i < n; ++i) {
+            for (int d = 0; d < dim; ++d) {
+                center[d] += data[i * dim + d];
             }
         }
+        vector<float> fcenter(dim);
+        for (int d = 0; d < dim; ++d) { fcenter[d] = center[d] / n; }
+        int ep = -1;
+        float dep = std::numeric_limits<float>::max();
+        {
+            distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier querier(dim, fcenter.data());
+            for (int i = 0; i < n; ++i) {
+                float d = querier(data.data() + i * dim);
+                if (d < dep) {
+                    dep = d;
+                    ep = i;
+                }
+            }
+            std::cout << "ep: " << ep << " distance center to ep: " << dep << std::endl;
+        }
+        vector<int> pathLength(n0);
+        vector<unsigned> dist_cnt(n0);
+        int nr = 0;
+        timer.start();
 #pragma omp parallel for
-        for (int i = 0; i < n; ++i) {
-            vector<std::pair<float, int>> a;
-            a.reserve(2 * m);
-            distance_utils::QueryDistanceComputer<float, float, DistanceType::l2> computer;
-            typename distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier querier(dim,
-                                                                                                            data.data() +
-                                                                                                            i * dim);
-            for (int j = 0; j < m && adj[i * m + j] >= 0; ++j) {
-                int v = adj[i * m + j];
-                if (v != i) {
-                    a.emplace_back(querier(data.data() + v * dim), v);
-                }
-            }
-            for (int j = 0; j < nReverse[i].load(std::memory_order_relaxed) && j < m; ++j) {
-                int v = reverseAdj[i * m + j];
-                assert(v >= 0);
-                if (v != i && !std::any_of(a.begin(), a.end(), [v](pair<float, int> x) {
-                    return x.second == v;
-                })) {
-                    a.emplace_back(querier(data.data() + v * dim), v);
-                }
-            }
-            std::sort(a.begin(), a.end());
-            vector<pair<float, int>> nb, skipped;
-            nb.emplace_back(a[0]);
-            for (int j = 1; j < a.size(); ++j) {
-                bool flag = false;
-                for (auto u: nb) {
-                    if (computer.l2(data.data() + a[j].second * dim, data.data() + u.second * dim, dim) < a[j].first) {
-                        flag = true;
-                        break;
-                    }
-                }
-                if (flag) {
-                    skipped.emplace_back(a[j]);
-                } else {
-                    nb.emplace_back(a[j]);
-                }
-            }
-            for (int j = 0; nb.size() < m && j < skipped.size(); ++j) {
-                nb.emplace_back(skipped[j]);
-            }
-            std::sort(nb.begin(), nb.end());
-            for (int j = 0; j < nb.size(); ++j) {
-                adj[i * m + j] = nb[j].second;
+        for (int i = 0; i < n0; ++i) {
+            vector<int> path;
+            vector<int> cur_eps;
+            cur_eps.emplace_back(ep);
+            dist_cnt[i] = GraphSearcher::beamSearchGetPath<float, float, DistanceType::l2>(20, m, n, dim, cur_eps, i,
+                                                                                           adj,
+                                                                                           path, data.data());
+            pathLength[i] = path.size() - 1;
+            if (path.empty()) {
+#pragma omp atomic
+                ++nr;
             }
         }
         timer.stop();
-        std::cout << "reverse refine done, time: " << timer.formatted_time() << std::endl;
-    }
-    std::cout<<"============================"<<std::endl;
-    std::cout<<"center as EP, only one EP: "<<std::endl;
-    vector<double> center(dim, 0);
-    for (int i = 0; i < n; ++i) {
-        for (int d = 0; d < dim; ++d) {
-            center[d] += data[i * dim + d];
+        unsigned cnt = 0;
+        int t = 0;
+        for (int i = 0; i < n0; ++i) {
+            if (pathLength[i] != -1) {
+                cnt += dist_cnt[i];
+                ++t;
+            }
         }
+        assert(t + nr == n0);
+        std::cout << " search time: " << timer.formatted_time() << std::endl;
+        std::cout << "avg path length (without non-reachable): "
+                  << (float) std::accumulate(pathLength.begin(), pathLength.end(), 0, [&](int acc, int cur) {
+                      if (cur >= 0) {
+                          return acc + cur;
+                      } else {
+                          return acc;
+                      }
+                  }) / (n0 - nr) << ", number of non-reachable point: " << nr << ", avg dist compute: "
+                  << (float) cnt / (n0 - nr) << std::endl;
     }
-    vector<float> fcenter(dim);
-    for (int d = 0; d < dim; ++d) { fcenter[d] = center[d] / n; }
-    int ep = -1;
-    float dep = std::numeric_limits<float>::max();
+
+    std::cout << "============================" << std::endl;
+
     {
-        distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier querier(dim, fcenter.data());
+        vector<int> pathLength(n0);
+        vector<unsigned> dist_cnt(n0);
+        std::cout<<"closest ep in random 100 points"<<std::endl;
+        vector<unsigned> eps(100);
+        RandomUtils::sampleInteger(eps,n,100);
+        timer.start();
+        int nr=0;
+#pragma omp parallel for
+        for (int i = 0; i <n0; ++i) {
+            float dist=std::numeric_limits<float>::max();
+            int ep=-1;
+            distance_utils::QueryDistanceComputer<float,float,DistanceType::l2>::Querier querier(dim,data.data()+dim*i);
+            for(auto e:eps){
+                float d = querier(data.data()+dim*e);
+                if(d<dist){
+                    dist=d;
+                    ep=e;
+                }
+            }
+            assert(ep>=0);
+            vector<int> path;
+            vector<int> cur_eps;
+            cur_eps.emplace_back(ep);
+            dist_cnt[i]=GraphSearcher::beamSearchGetPath<float, float, DistanceType::l2>(20, m, n, dim, cur_eps, i, adj, path, data.data());
+            pathLength[i] = path.size() - 1;
+            if (path.empty()) {
+#pragma omp atomic
+                ++nr;
+            }
+        }
+        timer.stop();
+        int cnt = 0;
+        for (int i = 0; i < n0; ++i) {
+            if (pathLength[i] != -1) {
+                cnt += dist_cnt[i];
+            }
+        }
+        std::cout << " search time: " << timer.formatted_time() << std::endl;
+        std::cout << "avg path length (without non-reachable): "
+                  << (float) std::accumulate(pathLength.begin(), pathLength.end(), 0, [&](int acc, int cur) {
+                      if (cur >= 0) {
+                          return acc + cur;
+                      } else {
+                          return acc;
+                      }
+                  }) / (n0 - nr) << ", number of non-reachable point: " << nr << ", avg dist compute: "
+                                                                        << (float) cnt / (n0 - nr) << std::endl;
+
+    }
+
+    std::cout << "============================" << std::endl;
+
+    {
+        vector<int> pathLength(n0);
+        vector<unsigned> dist_cnt(n0);
+        std::cout << "closest ep in 100 cluster centroids" << std::endl;
+        cublasLtHandle_t handle;
+        cublasLtCreate(&handle);
+        Kmeans kmeans(n, dim, 100, data.data(), handle, 0);
+        kmeans.iterate(20);
+        vector<float> centroids(100 * dim);
+        kmeans.getCentroids(centroids.data());
+        vector<int> point_to_cls(n);
+        vector<float> point_to_cls_dist(n);
+        kmeans.getAssign(point_to_cls.data(), point_to_cls_dist.data(), nullptr);
+        vector<int> closest_point_in_cls(100, -1);
+        vector<float> closest_dist_in_cls(100, std::numeric_limits<float>::max());
         for (int i = 0; i < n; ++i) {
-            float d = querier(data.data() + i * dim);
-            if (d < dep) {
-                dep = d;
-                ep = i;
+            int cls = point_to_cls[i];
+            if (closest_dist_in_cls[cls] > point_to_cls_dist[i]) {
+                closest_dist_in_cls[cls] = point_to_cls_dist[i];
+                closest_point_in_cls[cls] = i;
             }
         }
-        std::cout << "ep: " << ep << " distance center to ep: " << dep << std::endl;
-    }
-    int n0 = n/100;
-    vector<int> pathLength(n0);
-    int nr = 0;
-    timer.start();
+        cublasLtDestroy(handle);
+        timer.start();
+        int nr = 0;
 #pragma omp parallel for
-    for (int i = 0; i <n0; ++i) {
-        vector<int> path;
-        GraphSearcher::beamSearchGetPath<float, float, DistanceType::l2>(20, m, n, dim, ep, i, adj, path, data.data());
-        pathLength[i] = path.size() - 1;
-        if (path.empty()) {
+        for (int i = 0; i < n0; ++i) {
+            float dist = std::numeric_limits<float>::max();
+            int ep = -1;
+            distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier querier(dim,
+                                                                                                   data.data() +
+                                                                                                   dim * i);
+            for (int j = 0; j < 100; ++j) {
+                float d = querier(centroids.data() + dim * j);
+                if (d < dist) {
+                    dist = d;
+                    ep = j;
+                }
+            }
+            ep = closest_point_in_cls[ep];
+            assert(ep < n);
+            assert(ep >= 0);
+            vector<int> path;
+            vector<int> cur_eps;
+            cur_eps.emplace_back(ep);
+            dist_cnt[i] = GraphSearcher::beamSearchGetPath<float, float, DistanceType::l2>(20, m, n, dim, cur_eps, i,
+                                                                                           adj,
+                                                                                           path, data.data());
+            pathLength[i] = path.size() - 1;
+            if (path.empty()) {
 #pragma omp atomic
-            ++nr;
-        }
-    }
-    timer.stop();
-    std::cout << " search time: " << timer.formatted_time() << std::endl;
-    std::cout << "avg path length (without non-reachable): "
-              << (float) std::accumulate(pathLength.begin(), pathLength.end(), 0, [&](int acc, int cur) {
-                  if (cur >= 0) {
-                      return acc + cur;
-                  } else {
-                      return acc;
-                  }
-              }) / (n0 - nr) << ", number of non-reachable point: " << nr << std::endl;
-    std::cout<<"============================"<<std::endl;
-    std::cout<<"closest ep in random 100 points"<<std::endl;
-
-    vector<unsigned> eps(100);
-    RandomUtils::sampleInteger(eps,n,100);
-    timer.start();
-#pragma omp parallel for
-    for (int i = 0; i <n0; ++i) {
-        float dist=std::numeric_limits<float>::max();
-        int ep=-1;
-        distance_utils::QueryDistanceComputer<float,float,DistanceType::l2>::Querier querier(dim,data.data()+dim*i);
-        for(auto e:eps){
-            float d = querier(data.data()+dim*e);
-            if(d<dist){
-                dist=d;
-                ep=e;
+                ++nr;
             }
         }
-        assert(ep>=0);
-        vector<int> path;
-        GraphSearcher::beamSearchGetPath<float, float, DistanceType::l2>(20, m, n, dim, ep, i, adj, path, data.data());
-        pathLength[i] = path.size() - 1;
-        if (path.empty()) {
-#pragma omp atomic
-            ++nr;
-        }
-    }
-    timer.stop();
-    std::cout << " search time: " << timer.formatted_time() << std::endl;
-    std::cout << "avg path length (without non-reachable): "
-              << (float) std::accumulate(pathLength.begin(), pathLength.end(), 0, [&](int acc, int cur) {
-                  if (cur >= 0) {
-                      return acc + cur;
-                  } else {
-                      return acc;
-                  }
-              }) / (n0 - nr) << ", number of non-reachable point: " << nr << std::endl;
-    std::cout<<"============================"<<std::endl;
-    std::cout<<"closest ep in 100 cluster centroids"<<std::endl;
-
-
-    cublasLtHandle_t handle;
-    cublasLtCreate(&handle);
-    Kmeans kmeans(n,dim,100,data.data(),handle,0);
-    kmeans.iterate(20);
-    vector<float> centroids(100*dim);
-    kmeans.getCentroids(centroids.data());
-    vector<int> point_to_cls(n);
-    vector<float> point_to_cls_dist(n);
-    kmeans.getAssign(point_to_cls.data(),point_to_cls_dist.data(),nullptr);
-    vector<int> closest_point_in_cls(100,-1);
-    vector<float> closest_dist_in_cls(100,std::numeric_limits<float>::max());
-    for(int i=0;i<n;++i){
-        int cls = point_to_cls[i];
-        if(closest_dist_in_cls[cls]>point_to_cls_dist[i]){
-            closest_dist_in_cls[cls]=point_to_cls_dist[i];
-            closest_point_in_cls[cls]=i;
-        }
-    }
-    cublasLtDestroy(handle);
-    timer.start();
-#pragma omp parallel for
-    for (int i = 0; i <n0; ++i) {
-        float dist=std::numeric_limits<float>::max();
-        int ep=-1;
-        distance_utils::QueryDistanceComputer<float,float,DistanceType::l2>::Querier querier(dim,data.data()+dim*i);
-        for(int j=0;j<100;++j){
-            float d = querier(centroids.data()+dim*j);
-            if(d<dist){
-                dist=d;
-                ep=j;
+        timer.stop();
+        int cnt = 0;
+        for (int i = 0; i < n0; ++i) {
+            if (pathLength[i] != -1) {
+                cnt += dist_cnt[i];
             }
         }
-        ep = closest_point_in_cls[ep];
-        assert(ep<n);
-        assert(ep>=0);
-        vector<int> path;
-        GraphSearcher::beamSearchGetPath<float, float, DistanceType::l2>(20, m, n, dim, ep, i, adj, path, data.data());
-        pathLength[i] = path.size() - 1;
-        if (path.empty()) {
-#pragma omp atomic
-            ++nr;
-        }
+        std::cout << " search time: " << timer.formatted_time() << std::endl;
+        std::cout << "avg path length (without non-reachable): "
+                  << (float) std::accumulate(pathLength.begin(), pathLength.end(), 0, [&](int acc, int cur) {
+                      if (cur >= 0) {
+                          return acc + cur;
+                      } else {
+                          return acc;
+                      }
+                  }) / (n0 - nr) << ", number of non-reachable point: " << nr << ", avg dist compute: "
+                  << (float) cnt / (n0 - nr) << std::endl;
     }
-    timer.stop();
-    std::cout << " search time: " << timer.formatted_time() << std::endl;
-    std::cout << "avg path length (without non-reachable): "
-              << (float) std::accumulate(pathLength.begin(), pathLength.end(), 0, [&](int acc, int cur) {
-                  if (cur >= 0) {
-                      return acc + cur;
-                  } else {
-                      return acc;
-                  }
-              }) / (n0 - nr) << ", number of non-reachable point: " << nr << std::endl;
-    std::cout<<"============================"<<std::endl;
-    std::cout<<"closest ep in 100 cluster centroids"<<std::endl;
+    std::cout << "============================" << std::endl;
+    {
+        vector<int> pathLength(n0);
+        vector<unsigned> dist_cnt(n0);
+        std::cout << "closest ep in 1000 cluster centroids" << std::endl;
+        cublasLtHandle_t handle;
+        cublasLtCreate(&handle);
+        Kmeans kmeans(n, dim, 1000, data.data(), handle, 0);
+        kmeans.iterate(20);
+        vector<float> centroids(1000 * dim);
+        kmeans.getCentroids(centroids.data());
+        vector<int> point_to_cls(n);
+        vector<float> point_to_cls_dist(n);
+        kmeans.getAssign(point_to_cls.data(), point_to_cls_dist.data(), nullptr);
+        vector<int> closest_point_in_cls(1000, -1);
+        vector<float> closest_dist_in_cls(1000, std::numeric_limits<float>::max());
+        for (int i = 0; i < n; ++i) {
+            int cls = point_to_cls[i];
+            if (closest_dist_in_cls[cls] > point_to_cls_dist[i]) {
+                closest_dist_in_cls[cls] = point_to_cls_dist[i];
+                closest_point_in_cls[cls] = i;
+            }
+        }
+        cublasLtDestroy(handle);
+        timer.start();
+        int nr = 0;
+#pragma omp parallel for
+        for (int i = 0; i < n0; ++i) {
+            float dist = std::numeric_limits<float>::max();
+            int ep = -1;
+            distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier querier(dim,
+                                                                                                   data.data() +
+                                                                                                   dim * i);
+            for (int j = 0; j < 1000; ++j) {
+                float d = querier(centroids.data() + dim * j);
+                if (d < dist) {
+                    dist = d;
+                    ep = j;
+                }
+            }
+            ep = closest_point_in_cls[ep];
+            assert(ep < n);
+            assert(ep >= 0);
+            vector<int> path;
+            vector<int> cur_eps;
+            cur_eps.emplace_back(ep);
+            dist_cnt[i] = GraphSearcher::beamSearchGetPath<float, float, DistanceType::l2>(20, m, n, dim, cur_eps, i,
+                                                                                           adj,
+                                                                                           path, data.data());
+            pathLength[i] = path.size() - 1;
+            if (path.empty()) {
+#pragma omp atomic
+                ++nr;
+            }
+        }
+        timer.stop();
+        int cnt = 0;
+        for (int i = 0; i < n0; ++i) {
+            if (pathLength[i] != -1) {
+                cnt += dist_cnt[i];
+            }
+        }
+        std::cout << " search time: " << timer.formatted_time() << std::endl;
+        std::cout << "avg path length (without non-reachable): "
+                  << (float) std::accumulate(pathLength.begin(), pathLength.end(), 0, [&](int acc, int cur) {
+                      if (cur >= 0) {
+                          return acc + cur;
+                      } else {
+                          return acc;
+                      }
+                  }) / (n0 - nr) << ", number of non-reachable point: " << nr << ", avg dist compute: "
+                  << (float) cnt / (n0 - nr) << std::endl;
+    }
+    std::cout << "============================" << std::endl;
     return 0;
 }

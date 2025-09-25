@@ -11,11 +11,13 @@
 #include <cub/cub.cuh>
 #include <cub/util_type.cuh>
 #include <thrust/pair.h>
+#include <mma.h>
 #include "distance_utils.h"
 #include "cuda_utils.cuh"
 
 namespace kernel_ns {
     namespace distance_computing {
+        using namespace nvcuda;
         // gridDim (n/32, ) blockDim(32)
         // data 行优先布局 (n,dim)row
         // shared memory 0;
@@ -48,7 +50,6 @@ namespace kernel_ns {
                     float val = dataCol[j * nd + i] - smem[j];
                     sum += val * val;
                 }
-//                printf("[%d ,%d]: %f (%f %f %f %f) q(%f %f %f %f)\n",blockIdx.x, i, sum, dataCol[i], dataCol[i + nd], dataCol[i + 2 * nd], dataCol[i + 3 * nd],smem[0],smem[1],smem[2],smem[3]);
                 if (sum < nDist) {
                     nDist = sum;
                     nId = i;
@@ -69,15 +70,33 @@ namespace kernel_ns {
             }
             __syncthreads();
             if (tid == 0) {
-                if(dis_shared1<nDist){
-                    nDist=dis_shared1;
-                    nId=id_shared1;
+                if (dis_shared1 < nDist) {
+                    nDist = dis_shared1;
+                    nId = id_shared1;
                 }
                 assert(nId >= 0 && nId < nd && "nId is out of range");
                 if (nearestIndices) { nearestIndices[blockIdx.x] = static_cast<idx_t>(nId); }
                 if (nearestDistances) { nearestDistances[blockIdx.x] = nDist; }
             }
         }
+
+        // query 行优先布局 (nq,dim)row, (dim,nq)col
+        // data  列优先布局 (dim,na)row, (na,dim)col
+        // gridDim ((nq+31)/32) blockDim (32,x) shared memory dim*sizeof(float)
+//        template<typename idx_t>
+//        __global__ void
+//        getNearestTC(unsigned nq, int dim, int na, const float *queryRow, const float *dataCol, const float *qPower,
+//                     const float *dataPower, idx_t *nearestIndices, float *nearestDistances) {
+//            __shared__ float vec_shared[32 * 32]; // 行优先
+//            unsigned q_start = blockIdx.x * 32;
+//            for (unsigned a_start = threadIdx.y; a_start < na; a_start += 16 * blockDim.y) {
+//                wmma::fragment<wmma::matrix_a, 16, 16, 16, float> a_frag;
+//                wmma::fragment<wmma::matrix_b, 16, 16, 16, float> b_frag;
+//                for (unsigned d1 = 0; d1 < dim; d1 += 32) {
+//
+//                }
+//            }
+//        }
 
         // data 行优先布局 (n,dim)row, (dim,n)col
         // centroids 行优先布局 (k,dim)row, (dim,k)col
@@ -107,11 +126,9 @@ namespace kernel_ns {
                     for (int d = 0; d < dim; ++d, py += ny) {
                         res_t x = smem[d];
                         res_t y = static_cast<res_t>(*py);
-                        if constexpr(distType == DistanceType::cosine)
-                        {
+                        if constexpr (distType == DistanceType::cosine) {
                             sum += x * y;
-                        } else if constexpr(distType == DistanceType::l2)
-                        {
+                        } else if constexpr (distType == DistanceType::l2) {
                             sum += (x - y) * (x - y);
                         }
                     }
@@ -212,12 +229,10 @@ namespace kernel_ns {
             res_t sum = 0;
             for (int d = 0; d < dim; ++d) {
                 auto t = static_cast<res_t>(data[d]);
-                if constexpr(distanceType == DistanceType::l2)
-                {
+                if constexpr (distanceType == DistanceType::l2) {
                     t -= sqry[d];
                     sum += t * t;
-                }else if constexpr(distanceType == DistanceType::cosine)
-                {
+                } else if constexpr (distanceType == DistanceType::cosine) {
                     sum += t * sqry[d];
                 }
             }
@@ -259,8 +274,7 @@ namespace kernel_ns {
 
             BlockMergeSortT blockSort(tempStorage);
             blockSort.Sort(threadDist, threadIndices, ascendingCmp);
-            if constexpr(ITEM_PER_THREAD > 1)
-            {
+            if constexpr (ITEM_PER_THREAD > 1) {
                 float bestDist = threadDist[0];
                 int bestIdx = threadIndices[0];
 #pragma unroll

@@ -4,7 +4,7 @@
 
 #ifndef BI_INDEX_DISTANCE_UTILS_H
 #define BI_INDEX_DISTANCE_UTILS_H
-
+#include <cstdint>
 #include <string>
 #include <cassert>
 #include <xmmintrin.h>

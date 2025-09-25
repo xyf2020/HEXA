@@ -7,15 +7,47 @@
 
 #include <cuda.h>
 #include <cuda_fp16.h>
+#include "cuda_utils.cuh"
 
 namespace gnn_descent {
-
-    void buildGraph(int iter, int n_sample, int out_degree, int points_num, int dim,
-                    const float *data_load_float, unsigned *graph,int qid);
-
     struct __align__(8) half4 {
-    half2 x, y;
-};
+        half2 x, y;
+    };
+
+    class GNNDescent {
+    public:
+        GNNDescent(unsigned out_degree, unsigned points_num, unsigned dim, unsigned dev_id, const float *data);
+
+        ~GNNDescent() {
+            cudaStreamDestroy(stream);
+            CUDA_FREE_ALL(data_dev, data_power_dev, graph_dev, nei_distance_dev, nei_visit_dev);
+        }
+
+        void buildGraph(unsigned iter);
+
+        void getGraph(unsigned *graph);
+
+        void nsgPruning();
+        // 修改graph和nei_distance，但是nei_visit失效
+        void reversePruning(float threshold);
+
+    protected:
+        unsigned dim;
+        unsigned points_num;
+        unsigned dev_id;
+        unsigned out_degree;
+        cudaStream_t stream;
+        half *data_dev;
+        float *data_power_dev;
+        unsigned *graph_dev;
+        float *nei_distance_dev;
+        bool *nei_visit_dev;
+        const float *data;
+    };
+
+    void buildGraph(int iter, int out_degree, int points_num, int dim, const float *data_load_float, unsigned *graph,
+                    int dev_id);
+
 
 }
 
