@@ -10,13 +10,53 @@
 #include <boost/program_options.hpp>
 #include "kmeans.cuh"
 #include "common_utils.h"
+#include "distance_utils.h"
 #include "cuda_utils.cuh"
+#include "evaluator.h"
 
 namespace po = boost::program_options;
-using std::string;
+using std::string, std::vector, std::pair;
+
+void eval(unsigned dim, unsigned n, unsigned K, const float *centroids, const int *indices, const string &queryFilename,
+          const string &gtFilename) {
+    unsigned nq;
+    unsigned look = int(0.1 * K);
+    vector<float> query;
+    {
+        assert(queryFilename.ends_with("bin"));
+        std::ifstream in(queryFilename, std::ios::binary);
+        in.read((char *) &nq, 4);
+        unsigned t;
+        in.read((char *) &t, 4);
+        assert(t == dim);
+        query.resize(nq * dim);
+        in.read((char *) query.data(), sizeof(float) * query.size());
+    }
+    vector<vector<unsigned>> node_of_cls(K);
+    for (unsigned i = 0; i < n; ++i) {
+        node_of_cls[indices[i]].emplace_back(i);
+    }
+    vector<vector<int>> ans(nq);
+#pragma omp parallel for
+    for (unsigned i = 0; i < nq; ++i) {
+        const float *q = query.data() + i * dim;
+        distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier querier(dim, q);
+        vector<pair<float, unsigned>> cDist;
+        for (unsigned j = 0; j < K; ++j) {
+            cDist.emplace_back(querier(centroids + j * dim), j);
+        }
+        std::sort(cDist.begin(), cDist.end());
+        cDist.resize(look);
+        for (auto e: cDist) {
+            ans[i].insert(ans[i].end(), node_of_cls[e.second].begin(), node_of_cls[e.second].end());
+        }
+    }
+    RecallEvaluator evaluator(gtFilename);
+    evaluator.evaluate(K, ans);
+}
 
 template<typename T>
-void test(const string &filename, int k) {
+void test(const string &filename, int k,const string &queryFilename, const string &gtFilename) {
     uint32_t n, dim;
     std::vector<T> data;
     biindex::readFullBinFile<T>(filename.c_str(), n, dim, data);
@@ -25,45 +65,91 @@ void test(const string &filename, int k) {
     std::vector<float> fdata((size_t) n * dim);
     biindex::typeTransfer(fdata.data(), data.data(), (size_t) n * dim);
     data.clear();
-    cublasLtHandle_t handler;
-    CHECK_CUBLAS_STATUS(cublasLtCreate(&handler));
-    auto start = std::chrono::high_resolution_clock::now();
-    Kmeans kmeans(n, dim, k, fdata.data(), handler, 0);
-    double prevD = std::numeric_limits<double>::max();
-    for (int i = 0; i < 20; i += 2) {
-        auto d = kmeans.iterate(2);
-        std::cout << "iter: " << i << "distance: " << d << std::endl;
-        assert(d <= prevD);
-        prevD = d;
+    {
+        cublasLtHandle_t handler;
+        CHECK_CUBLAS_STATUS(cublasLtCreate(&handler));
+        std::cout << "start to test kmeans" << std::endl;
+        auto start = std::chrono::high_resolution_clock::now();
+        Kmeans kmeans(n, dim, k, fdata.data(), handler, 0);
+        double prevD = std::numeric_limits<double>::max();
+        for (int i = 0; i < 30; i += 2) {
+            auto d = kmeans.iterate(2);
+            std::cout << "iter: " << i << "distance: " << d << std::endl;
+            assert(d <= prevD);
+            prevD = d;
+        }
+        std::vector<int> indices(n), clsSize(k);
+        std::vector<float> distance(n);
+        std::vector<float> centroids(k * dim);
+        kmeans.getAssign(indices.data(), distance.data(), clsSize.data());
+        kmeans.getCentroids(centroids.data());
+        std::for_each(indices.begin(), indices.end(), [&](int &x) {
+            assert(x >= 0);
+            assert(x < k);
+        });
+        auto end = std::chrono::high_resolution_clock::now();
+        std::chrono::duration<float> duration = end - start;
+        std::cout << "time of kmeans: " << duration.count() << "s" << std::endl;
+        int m = std::accumulate(clsSize.begin(), clsSize.end(), 0);
+        assert(m == n);
+        int minSize = *std::min_element(clsSize.begin(), clsSize.end());
+        int maxSize = *std::max_element(clsSize.begin(), clsSize.end());
+        float mean = (float) n / k;
+        float var = 0.0;
+        for (auto x: clsSize) {
+            var += std::pow(x - mean, 2);
+        }
+        var /= (clsSize.size() - 1);
+        assert(minSize > 0);
+        std::cout << "min cls: " << minSize << " max cls: " << maxSize << " mean: " << mean << " std: "
+                  << std::sqrt(var)
+                  << std::endl;
+        CHECK_CUBLAS_STATUS(cublasLtDestroy(handler));
+        eval(dim,n,k,centroids.data(),indices.data(),queryFilename, gtFilename);
     }
-    std::vector<int> indices(n), clsSize(k);
-    std::vector<float> distance(n);
-    kmeans.getAssign(indices.data(), distance.data(), clsSize.data());
-    std::for_each(indices.begin(), indices.end(), [&](int &x) {
-        assert(x >= 0);
-        assert(x < k);
-    });
-    auto end = std::chrono::high_resolution_clock::now();
-    std::chrono::duration<float> duration = end - start;
-    std::cout << "time of kmeans: " << duration.count() << "s" << std::endl;
-    int m = std::accumulate(clsSize.begin(), clsSize.end(), 0);
-    assert(m == n);
-    int minSize = *std::min_element(clsSize.begin(), clsSize.end());
-    int maxSize = *std::max_element(clsSize.begin(), clsSize.end());
-    float mean = (float) n / k;
-    float var = 0.0;
-    for (auto x: clsSize) {
-        var += std::pow(x - mean, 2);
+    {
+        std::cout << "start to test fast kmeans" << std::endl;
+        auto start = std::chrono::high_resolution_clock::now();
+        FastKmeans fastKmeans(n, dim, k, fdata.data(), 0);
+        double prevD = std::numeric_limits<double>::max();
+        for (int i = 0; i < 30; i += 2) {
+            auto d = fastKmeans.iterate(2);
+            std::cout << "iter: " << i << "distance: " << d << std::endl;
+            assert(d <= prevD);
+            prevD = d;
+        }
+        std::vector<int> indices(n), clsSize(k);
+        std::vector<float> distance(n);
+        std::vector<float> centroids(k * dim);
+        fastKmeans.getAssign(indices.data(), distance.data(), clsSize.data());
+        fastKmeans.getCentroids(centroids.data());
+        std::for_each(indices.begin(), indices.end(), [&](int &x) {
+            assert(x >= 0);
+            assert(x < k);
+        });
+        auto end = std::chrono::high_resolution_clock::now();
+        std::chrono::duration<float> duration = end - start;
+        std::cout << "time of fast kmeans: " << duration.count() << "s" << std::endl;
+        int m = std::accumulate(clsSize.begin(), clsSize.end(), 0);
+        assert(m == n);
+        int minSize = *std::min_element(clsSize.begin(), clsSize.end());
+        int maxSize = *std::max_element(clsSize.begin(), clsSize.end());
+        float mean = (float) n / k;
+        float var = 0.0;
+        for (auto x: clsSize) {
+            var += std::pow(x - mean, 2);
+        }
+        var /= (clsSize.size() - 1);
+        assert(minSize > 0);
+        std::cout << "min cls: " << minSize << " max cls: " << maxSize << " mean: " << mean << " std: "
+                  << std::sqrt(var)
+                  << std::endl;
+        eval(dim,n,k,centroids.data(),indices.data(),queryFilename, gtFilename);
     }
-    var /= (clsSize.size() - 1);
-    assert(minSize > 0);
-    std::cout << "min cls: " << minSize << " max cls: " << maxSize << " mean: " << mean << " std: " << std::sqrt(var)
-              << std::endl;
-    CHECK_CUBLAS_STATUS(cublasLtDestroy(handler));
 }
 
 int main(int argc, char *argv[]) {
-    string filename;
+    string filename,queryFilename,gtFilename;
     int k;
     string vecTypeStr;
     try {
@@ -71,6 +157,8 @@ int main(int argc, char *argv[]) {
         desc.add_options()
                 ("help,h", "显示帮助信息")
                 ("base,b", po::value<std::string>()->required(), "vector filename")
+                ("g,g",po::value<string>(),"gtFilename")
+                ("q,q",po::value<string>(),"queryFilename")
                 ("vector_type", po::value<std::string>(), "data type of vector, (int8, uint8, float)")
                 ("k,k", po::value<int>(), "number of clusters");
         po::variables_map vm;
@@ -82,6 +170,8 @@ int main(int argc, char *argv[]) {
         po::notify(vm);
         vecTypeStr = vm["vector_type"].as<string>();
         filename = vm["base"].as<string>();
+        queryFilename=vm["q"].as<string>();
+        gtFilename=vm["g"].as<string>();
         k = vm["k"].as<int>();
         std::transform(vecTypeStr.begin(), vecTypeStr.end(), vecTypeStr.begin(), ::tolower);
     } catch (std::exception &e) {
@@ -90,7 +180,7 @@ int main(int argc, char *argv[]) {
     }
 #define VECTOR_TYPE_FUNC(Name, Type) \
        if(vecTypeStr == Name){                     \
-            test<Type>(filename,k);                                         \
+            test<Type>(filename,k,queryFilename,gtFilename);                                         \
        }else
 
 #include "definition_list.h"

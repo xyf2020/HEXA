@@ -5,7 +5,7 @@ add_executable(test_file_vector_reader test_file_vector_reader.cpp ${SOURCE_FILE
 add_test(NAME test_file_vector_reader COMMAND test_file_vector_reader --base /home/xuyifei/ann_data/bigann1b/base.1B.u8bin --vector_type uint8 -m 10000)
 
 add_executable(test_kmeans test_kmeans.cu ${SOURCE_FILES})
-add_test(NAME test_kmeans COMMAND test_kmeans --base /home/xuyifei/ann_data/sift1m/base.fbin --vector_type float -k 100)
+add_test(NAME test_kmeans COMMAND test_kmeans --base /data1/xuyifei/ann_data/sift1m/base.fbin --vector_type float -k 100 -q /data1/xuyifei/ann_data/sift1m/sift1m_query.fbin -g /data1/xuyifei/ann_data/sift1m/sift1m_groundtruth.ibin)
 
 add_executable(test_compute_utils test_compute_utils.cu ${SOURCE_FILES})
 add_test(NAME test_compute_utils COMMAND test_compute_utils)
@@ -288,4 +288,4 @@ add_test(NAME test_rabitq_sift1m COMMAND test_rabitq
 add_executable(verify_adaq verify_adaQ.cpp ${SOURCE_FILES})
 
 add_executable(test_graph_search_path test_graph_search_path.cu ${SOURCE_FILES})
-add_test(NAME test_graph_search_path COMMAND test_graph_search_path )
+add_test(NAME test_graph_search_path COMMAND test_graph_search_path)

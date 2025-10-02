@@ -4,6 +4,7 @@
 #include <omp.h>
 #include <cublasLt.h>
 #include <cuda_runtime.h>
+#include <string>
 #include <fstream>
 #include "final.h"
 #include "file_vector_reader.h"
@@ -11,12 +12,14 @@
 #include "kmeans.cuh"
 #include "kernels.cuh"
 #include "evaluator.h"
+#include "gnn_descent.cuh"
 
 namespace final_ns {
     template<typename vec_t>
     IndexBuilder<vec_t>::IndexBuilder(const string &dataFilename, unsigned nGraph, unsigned elePerPostList,
-                                      const vector<unsigned> &dev_list)
-            : dataFilename(dataFilename), nGraph(nGraph), elePerPostList(elePerPostList), dev_list(dev_list) {
+                                      unsigned out_degree, const vector<unsigned> &dev_list)
+            : dataFilename(dataFilename), nGraph(nGraph), elePerPostList(elePerPostList), dev_list(dev_list),
+              out_degree(out_degree) {
         FileVectorReader<vec_t> reader(dataFilename);
         dim = reader.getDim();
         n = reader.getN();
@@ -84,12 +87,10 @@ namespace final_ns {
             }
             Timer timer;
             timer.start();
-            cublasLtHandle_t handle;
-            CHECK_CUBLAS_STATUS(cublasLtCreate(&handle));
-            Kmeans kmeans(kData.size() / dim, dim, nGraph, kData.data(), handle, 0);
+            FastKmeans kmeans(kData.size() / dim, dim, nGraph, kData.data(), 0);
             kmeans.iterate(25);
-            topCentroids = (float *) malloc(sizeof(float) * nGraph * dim);
-            kmeans.getCentroids(topCentroids);
+            topCentroids.resize(nGraph * dim);
+            kmeans.getCentroids(topCentroids.data());
             vector<unsigned> node_to_graph(n);
             if (n == kData.size() / dim) {
                 kmeans.getAssign((int *) node_to_graph.data(), nullptr, nullptr);
@@ -114,14 +115,15 @@ namespace final_ns {
                     CHECK_CUDA_RETURN_CODE(cudaMalloc(&devCentroidsRow, nGraph * dim * sizeof(float)));
                     CHECK_CUDA_RETURN_CODE(cudaMalloc(&devCentroidsCol, nGraph * dim * sizeof(float)));
                     CHECK_CUDA_RETURN_CODE(cudaMalloc(&devDataRow, blockSize * dim * sizeof(float)));
-                    CHECK_CUDA_RETURN_CODE(cudaMemcpyAsync(devCentroidsRow, topCentroids, sizeof(float) * nGraph * dim,
-                                                           cudaMemcpyHostToDevice, stream));
+                    CHECK_CUDA_RETURN_CODE(
+                            cudaMemcpyAsync(devCentroidsRow, topCentroids.data(), sizeof(float) * nGraph * dim,
+                                            cudaMemcpyHostToDevice, stream));
                     devTranspose(nGraph, dim, devCentroidsRow, devCentroidsCol, handle1, stream);
                     vector<vec_t> tmp(blockSize * dim);
                     vector<float> fVec(blockSize * dim);
                     FOREACH_BLOCK(bStart, bEnd, tEnd - tStart, blockSize) {
                         int bs = bEnd - bStart;
-                        in.seekg(sizeof(vec_t) * (bStart + tStart) * dim, in.cur);
+                        in.seekg(sizeof(vec_t) * (bStart + tStart) * dim+8, in.beg);
                         if constexpr (std::is_same_v<vec_t, float>) {
                             in.read((char *) fVec.data(), sizeof(float) * bs * dim);
                         } else {
@@ -147,7 +149,6 @@ namespace final_ns {
                     CHECK_CUBLAS_STATUS(cublasLtDestroy(handle1));
                 }
             }
-            CHECK_CUBLAS_STATUS(cublasLtDestroy(handle));
             node_of_graph.resize(nGraph);
             for (unsigned i = 0; i < n; ++i) {
                 node_of_graph[node_to_graph[i]].push_back(i);
@@ -162,9 +163,13 @@ namespace final_ns {
             timer.stop();
             std::cout << "assign nodes for sub-graph done, time cost: " << timer.formatted_time() << std::endl;
         }
-        // 下面对每个graph的节点聚类
+        // 下面对每个graph的节点聚类并构建graph
         Timer timer;
         timer.start();
+        node_of_postlist.resize(nGraph);
+        postlist_centroids.resize(nGraph);
+        adj_of_graph.resize(nGraph);
+//        vector<unsigned> adj_of_graph(nGraph);
 #pragma omp parallel for
         for (unsigned i = 0; i < nGraph; ++i) {
             std::sort(node_of_graph[i].begin(), node_of_graph[i].end());
@@ -173,16 +178,14 @@ namespace final_ns {
         assert(nInnerThread >= 1);
         omp_set_nested(1);
         reader.batchRegister(omp_get_max_threads());
-        vector<cublasLtHandle_t> handles(dev_list.size());
         vector<cudaStream_t> streams(dev_list.size());
         for (unsigned i = 0; i < dev_list.size(); ++i) {
             CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[i]));
-            CHECK_CUBLAS_STATUS(cublasLtCreate(&(handles[i])));
             CHECK_CUDA_RETURN_CODE(cudaStreamCreate(&(streams[i])));
         }
 #pragma omp parallel for num_threads(dev_list.size())
         for (unsigned g = 0; g < nGraph; ++g) {
-            const auto &nodes = node_of_graph[g];
+            auto &nodes = node_of_graph[g];
             unsigned outer_tid = omp_get_thread_num();
             CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[omp_get_thread_num()]));
             // load data
@@ -220,24 +223,162 @@ namespace final_ns {
             }
             CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[omp_get_thread_num()]));
             unsigned n_postlist_of_graph = nodes.size() / elePerPostList;
-            Kmeans kmeans(nodes.size(), dim, n_postlist_of_graph, gData.data(), handles[outer_tid], streams[outer_tid]);
-            kmeans.iterate(20);
             vector<unsigned> node_to_post_local(nodes.size());
             vector<unsigned> post_sizes(n_postlist_of_graph);
-            kmeans.getAssign((int *) node_to_post_local.data(), nullptr, (int *) post_sizes.data());
+            postlist_centroids[g].resize(n_postlist_of_graph * dim);
+            {
+                vector<float> tmpCtr(n_postlist_of_graph * dim);
+                FastKmeans kmeans(nodes.size(), dim, n_postlist_of_graph, gData.data(), streams[outer_tid]);
+                kmeans.iterate(20);
+                kmeans.getCentroids(tmpCtr.data());
+                vector<std::pair<float, unsigned>> tmp(n_postlist_of_graph);
+                distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier querier(dim,
+                                                                                                       topCentroids.data() +
+                                                                                                       g * dim);
+                for (unsigned i = 0; i < n_postlist_of_graph; ++i) {
+                    tmp[i].second = i;
+                    tmp[i].first = querier(tmpCtr.data() + i * dim);
+                }
+                std::sort(tmp.begin(), tmp.end());
+                for (unsigned i = 0; i < n_postlist_of_graph; ++i) {
+                    memcpy(postlist_centroids[g].data() + i * dim, tmpCtr.data() + tmp[i].second * dim,
+                           dim * sizeof(float));
+                }
+                kmeans.setCentroids(postlist_centroids[g].data());
+//                kmeans.getCentroids(postlist_centroids[g].data());
+                kmeans.getAssign((int *) node_to_post_local.data(), nullptr, (int *) post_sizes.data());
+            }
+            auto &node_of_postlist_local = node_of_postlist[g];
+            node_of_postlist_local.resize(n_postlist_of_graph);
+            for (unsigned i = 0; i < n_postlist_of_graph; ++i) {
+                node_of_postlist_local[i].reserve(post_sizes[i]);
+            }
+            for (unsigned i = 0; i < nodes.size(); ++i) {
+                node_of_postlist_local[node_to_post_local[i]].push_back(nodes[i]);
+            }
             auto mm = std::minmax_element(post_sizes.begin(), post_sizes.end());
             std::cout << "post of graph " << g << ", min: " << *(mm.first) << ", max: " << *(mm.second) << std::endl;
+            // 下面整理node_of_graph,使之顺序与node_of_postlist相同. todo 这里可以有很多优化
+            for (unsigned i = 0, t = 0; i < n_postlist_of_graph; t += node_of_postlist_local[i++].size()) {
+                memcpy(nodes.data() + t, node_of_postlist_local[i].data(),
+                       sizeof(int) * node_of_postlist_local[i].size());
+            }
+            std::cout << "starting to build graph: " << g << std::endl;
+            // 重新排列数据
+            vector<float> gData_reordered(nodes.size() * dim);
+            vector<vector<int>> tmp(n_postlist_of_graph);
+            for (unsigned i = 0; i < n_postlist_of_graph; ++i) {
+                tmp[i].reserve(post_sizes[i]);
+            }
+            for (unsigned i = 0; i < nodes.size(); ++i) {
+                tmp[node_to_post_local[i]].push_back(i);
+            }
+            vector<unsigned> offset(1, 0);
+            offset.reserve(n_postlist_of_graph);
+            for (auto &x: tmp) {
+                offset.push_back(offset.back() + x.size());
+            }
+            assert(offset.back() == nodes.size());
+            for (unsigned i = 0; i < n_postlist_of_graph; ++i) {
+                for (unsigned j = 0; j < tmp[i].size(); ++j) {
+                    // gData_reordered[offset[i]+j] <- gData[tmp[i][j]]
+                    assert((offset[i] + j) < nodes.size());
+                    assert(tmp[i][j] < nodes.size());
+                    memcpy(gData_reordered.data() + dim * (offset[i] + j), gData.data() + tmp[i][j] * dim,
+                           sizeof(float) * dim);
+                }
+            }
+            {
+                adj_of_graph[g].resize(nodes.size() * out_degree);
+                gnn_descent::GNNDescent gnnDescent(out_degree, nodes.size(), dim, dev_list[omp_get_thread_num()],
+                                                   gData_reordered.data());
+                gnnDescent.buildGraph(10);
+                gnnDescent.reversePruning(1.0);
+                gnnDescent.getGraph(adj_of_graph[g].data());
+            }
+            std::cout << "build graph: " << g << " done!" << std::endl;
         }
         for (unsigned i = 0; i < dev_list.size(); ++i) {
             CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[i]));
-            CHECK_CUBLAS_STATUS(cublasLtDestroy((handles[i])));
             CHECK_CUDA_RETURN_CODE(cudaStreamDestroy((streams[i])));
         }
         streams.clear();
-        handles.clear();
         reader.batchDeregister();
         timer.stop();
         std::cout << "build postlist done!, time cost: " << timer.formatted_time() << std::endl;
+        std::cout << "start to build top graph" << std::endl;
+        n_total_postlist = 0;
+        for (const auto &x: postlist_centroids) {
+            n_total_postlist += x.size() / dim;
+        }
+        std::cout << "total " << n_total_postlist << " postlists" << std::endl;
+        vector<float> all_postlist_centroids(n_total_postlist * dim);
+        for (unsigned i = 0, j = 0; i < nGraph; j += postlist_centroids[i++].size() / dim) {
+            memcpy(all_postlist_centroids.data() + j * dim, postlist_centroids[i].data(),
+                   sizeof(float) * postlist_centroids.size());
+        }
+        {
+            CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[0]));
+            gnn_descent::GNNDescent gnnDescent(out_degree, n_total_postlist, dim, dev_list[0],
+                                               all_postlist_centroids.data());
+            gnnDescent.buildGraph(10);
+            gnnDescent.reversePruning(1.0f);
+            topAdj.resize(n_total_postlist * out_degree);
+            gnnDescent.getGraph(topAdj.data());
+        }
+        std::cout << "build top adj done" << std::endl;
+    }
+
+    template<typename vec_t>
+    void IndexBuilder<vec_t>::saveIndex(const std::string &indexFilename) {
+        std::ofstream out(indexFilename, std::ios::binary);
+        auto write = [&out](const auto &x) {
+            out.write((const char *) (&x), sizeof(x));
+        };
+        write(nGraph);
+        write(n);
+        write(dim);
+        write(out_degree);
+        write(n_total_postlist);
+        // 下面写入nGraph个数字，表示每个图有多少个postlist
+        auto p1 = out.tellp();
+        for (unsigned i = 0; i < nGraph; ++i) {
+            write((unsigned) node_of_postlist[i].size());
+        }
+        // 下面写入n_total_postlist个数字，表示每个postlist有多少个node
+        for (unsigned i = 0; i < nGraph; ++i) {
+            for (unsigned j = 0; j < node_of_postlist[i].size(); ++j) {
+                write((unsigned) node_of_postlist[i][j].size());
+            }
+        }
+        // 下面写入n个数字，表示node的id
+        for (const auto &x: node_of_graph) {
+            out.write((const char *) x.data(), sizeof(int) * x.size());
+        }
+        // 下面写入n_total_postlist个向量
+        for (const auto &x: postlist_centroids) {
+            out.write((const char *) x.data(), sizeof(float) * x.size());
+        }
+        // 写入topAdj
+        out.write((const char *) topAdj.data(), sizeof(unsigned) * topAdj.size());
+        auto p2 = out.tellp();
+        if (p2 - p1 != sizeof(unsigned) * nGraph + sizeof(unsigned) * n_total_postlist + sizeof(unsigned) * n +
+                       sizeof(float) * n_total_postlist * dim + sizeof(unsigned) * n_total_postlist * out_degree) {
+            std::cout << "Error! p2-p1" << std::endl;
+            assert(false);
+        }
+        // 下面写如每个graph的中心的向量
+        out.write((const char*)topCentroids.data(),sizeof(float)*topCentroids.size());
+        // 下面写入每个graph的adj
+        for (unsigned i = 0; i < nGraph; ++i) {
+            out.write((const char *) adj_of_graph[i].data(), adj_of_graph[i].size() * sizeof(unsigned));
+        }
+        auto p3 = out.tellp();
+        if (p3 - p2 != sizeof(unsigned) * n * out_degree+sizeof(float)*nGraph*dim) {
+            std::cout << "Error! p3-p2" << std::endl;
+            assert(false);
+        }
+        std::cout << "save index done" << std::endl;
     }
 }
 

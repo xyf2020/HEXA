@@ -201,8 +201,8 @@ def evaluate_index(index_path, query_path, groundtruth_path, k=10, efSearch=100)
 
 if __name__ == "__main__":
     m = 64
-    K=10
-    efSearch=30
+    K=100
+    efSearch=300
     efConstruction=200
     # base_filename="/home/xuyifei/ann_data/sift1m/sift1m_base.fvecs"
     # index_filename=f"/home/xuyifei/projects/bi_index/test_data/benchmark_faiss/sift1m_m{m}.faiss"
@@ -284,3 +284,6 @@ if __name__ == "__main__":
 # 平均查询时间: 0.74 毫秒
 # 召回率@10: 0.8955
 
+# 总查询时间: 1.99 秒
+# 平均查询时间: 1.99 毫秒
+# 召回率@100: 0.9825

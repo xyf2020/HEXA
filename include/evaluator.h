@@ -94,6 +94,9 @@ private:
 class RecallEvaluator {
 public:
     RecallEvaluator(const string &gtFilename) {
+        if (!gtFilename.ends_with("bin")) {
+            throw std::runtime_error("wrong gt file format");
+        }
         std::ifstream in(gtFilename, std::ios::binary);
         in.read((char *) &nq, 4);
         in.read((char *) &maxK, 4);
@@ -103,7 +106,9 @@ public:
         auto g2 = in.tellg();
     }
 
-    [[maybe_unused]] double evaluate(int k, const std::vector<std::vector<int>> &ans, int nThreads = omp_get_max_threads(),std::vector<float>* detailRecall=nullptr) {
+    [[maybe_unused]] double
+    evaluate(int k, const std::vector<std::vector<int>> &ans, int nThreads = omp_get_max_threads(),
+             std::vector<float> *detailRecall = nullptr) {
         assert(ans.size() <= nq);
         assert(k <= maxK);
         hits.resize(nq);
@@ -112,11 +117,11 @@ public:
         for (int i = 0; i < t; ++i) {
             hits[i] = getHit(k, data.data() + i * maxK, ans[i]);
         }
-        if(detailRecall){
+        if (detailRecall) {
             detailRecall->clear();
             detailRecall->reserve(t);
-            for(int i=0;i<t;++i){
-                detailRecall->emplace_back((float)hits[i]/k);
+            for (int i = 0; i < t; ++i) {
+                detailRecall->emplace_back((float) hits[i] / k);
             }
         }
         int totalHit = std::accumulate(hits.data(), hits.data() + t, 0);
@@ -160,8 +165,8 @@ namespace distributionAnalysis_ns {
     void uniform(size_t n, const T *data, size_t nGap) {
         auto t = std::minmax_element(data, data + n);
         std::cout << "minval: " << *(t.first) << ", maxval: " << *(t.second) << std::endl;
-        double meanVal = std::accumulate(data,data+n,0.0)/n;
-        std::cout<<"meanVal: "<<meanVal<<std::endl;
+        double meanVal = std::accumulate(data, data + n, 0.0) / n;
+        std::cout << "meanVal: " << meanVal << std::endl;
         double minVal = static_cast<double>(*(t.first));
         double maxVal = static_cast<double>(*(t.second));
         if constexpr (std::is_integral_v<T>) {

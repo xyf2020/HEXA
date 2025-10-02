@@ -8,9 +8,19 @@
 #include <cublasLt.h>
 #include <cublas_v2.h>
 #include <cuda_runtime.h>
+#include <omp.h>
 #include "cuda_utils.cuh"
 
-class Kmeans {
+class KmeansInterface {
+public:
+    virtual double iterate(int it = 1) = 0;
+
+    virtual void getCentroids(float *_centroids) = 0;
+
+    virtual void getAssign(int *indices, float *distance, int *clsSize) = 0;
+};
+
+class Kmeans : public KmeansInterface {
 public:
     // data 行优先布局 (n,dim)row
     Kmeans(int n, int dim, int k, const float *data, cublasLtHandle_t ltHandler, cudaStream_t stream);
@@ -28,7 +38,7 @@ public:
     static size_t estimateNSample(int dim, int k) {
         size_t freeMem, totalMem;
         CHECK_CUDA_RETURN_CODE(cudaMemGetInfo(&freeMem, &totalMem));
-        freeMem-=1024ul*1024ul*1024ul;
+        freeMem -= 1024ul * 1024ul * 1024ul;
         freeMem -= NUM_ITER(sizeof(float) * k * dim, 1024ul) * 1024 * 2; // centroids
         freeMem -= NUM_ITER(sizeof(int) * k, 1024ul) * 1024;
         size_t ans = (freeMem - 4 * 1024ul) / (sizeof(float) * (2 + dim));
@@ -62,6 +72,70 @@ private:
 
     template<bool MULTI_THREADS>
     static void countClsSize(int n, int k, const int *indices, int *clsSize);
+};
+
+class FastKmeans : public KmeansInterface {
+public:
+    FastKmeans(unsigned n, unsigned dim, unsigned K, const float *data, cudaStream_t stream);
+
+    ~FastKmeans();
+
+    double iterate(int it = 1) override;
+
+    void getCentroids(float *_centroids) override;
+
+    void getAssign(int *indices, float *distance, int *clsSize) override;
+
+    void setCentroids(const float *_centroids);
+
+protected:
+    float coe,rev_coe_squ;
+    cudaStream_t stream;
+    const float *const data;
+    unsigned n, dim, K;
+    float *centroids; // 临时
+    int *clusterSize; // 临时，有效数据存储在GPU
+    int *nearestIndices;
+
+    float *devCentroids;
+    float *devDataPower;
+    half *devDataHalf;
+    half *devCentroidsHalf;
+    float *devCentroidsPower;
+    float *devData;
+    int *devClusterSize;
+    int *devNearestIndices;
+    float *devNearestDistances;
+
+    unsigned multiProcessorCount;
+
+    // 返回centroids 为行优先布局
+    void initCentroids(); // 初始化GPU上的数据
+    void updateEmptyCentroids(); // 处理CPU上的数据
+
+    template<bool MULTI_THREADS>
+    static void countClsSize(int n, int num_clusters, const int *indices, int *clsSize) {
+        if constexpr (!MULTI_THREADS) {
+            memset(clsSize, 0, num_clusters * sizeof(int));
+            for (int i = 0; i < n; ++i) {
+                ++clsSize[indices[i]];
+            }
+        } else {
+            int nt = omp_get_num_threads();
+            std::vector<std::vector<int>> clsPerThread(nt, std::vector<int>(num_clusters, 0));
+#pragma omp parallel for schedule(static, 100)
+            for (int i = 0; i < n; ++i) {
+                ++clsPerThread[omp_get_thread_num()][indices[i]];
+            }
+            memset(clsSize, 0, num_clusters * sizeof(int));
+            for (const auto &cls: clsPerThread) {
+                for (int i = 0; i < num_clusters; ++i) {
+                    clsSize[i] += cls[i];
+                }
+            }
+        }
+    }
+
 };
 
 #endif //BI_INDEX_KMEANS_CUH

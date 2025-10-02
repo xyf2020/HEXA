@@ -47,6 +47,7 @@ message(STATUS "Found cutensor library: ${CUTENSOR_LIB}")
 link_libraries(${CUTENSOR_LIB})
 
 add_compile_options("-msse4.1")
+add_compile_options("-mfma")
 
 #find_package(Eigen3 REQUIRED)
 #include_directories(${EIGEN3_INCLUDE_DIR})

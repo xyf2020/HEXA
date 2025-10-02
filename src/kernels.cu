@@ -53,18 +53,18 @@ namespace kernel_ns {
         // gridDim (k), blockDim (32,x), shared_mem dim*sizeof(double) + x*32*sizeof(bool)
         __global__ void
         makeCentroids(int dim, int n, const int *indices, const float *data, float *__restrict__ centroids,
-                      int *__restrict__ clusterSize){
+                      int *__restrict__ clusterSize) {
             __shared__ unsigned total_count;
             extern __shared__ double sum_shared[]; // dim
             bool *const cluster_mask = ((bool *) (sum_shared + dim)) + threadIdx.y * blockDim.x;
             unsigned tid = threadIdx.x + threadIdx.y * blockDim.x;
             float local_sum[16] = {0.0};
             int cnt_reg = 0;
-            unsigned l = NUM_ITER(n, blockDim.y);
-            unsigned start = threadIdx.y * l;
-            unsigned end = min(start + l, n);
-            for (unsigned i = start; i < end; i += blockDim.x) {
-                bool b = (i + threadIdx.x < end) && (indices[i + threadIdx.x] == blockIdx.x);
+//            unsigned l = NUM_ITER(n, blockDim.y);
+//            unsigned start = threadIdx.y * l;
+//            unsigned end = min(start + l, n);
+            for (unsigned i = threadIdx.y * 32; i < n; i += blockDim.y*32) {
+                bool b = (i + threadIdx.x < n) && (indices[i + threadIdx.x] == blockIdx.x);
                 if (__any_sync(0xffff'ffff, b)) {
                     cluster_mask[threadIdx.x] = b;
                     for (unsigned j = 0; j < blockDim.x; ++j) {
@@ -77,18 +77,25 @@ namespace kernel_ns {
                     }
                 }
             }
-            if (tid == 0) {
-                total_count = cnt_reg;
-            }
-            for (unsigned i = tid; i < dim; i += blockDim.x * blockDim.y) {
-                sum_shared[i] = 0.0;
+//            for (unsigned i = tid; i < dim; i += blockDim.x * blockDim.y) {
+//                sum_shared[i] = 0.0;
+//            }
+            if (threadIdx.y == 0) {
+                if (tid == 0) {
+                    total_count = cnt_reg;
+                }
+                for (unsigned i = threadIdx.x; i < dim; i += blockDim.x) {
+                    sum_shared[i] = (double) (local_sum[i / 32]);
+                }
             }
             __syncthreads();
-            if (threadIdx.x == 0 && cnt_reg && threadIdx.y) {
-                atomicAdd(&total_count, cnt_reg);
-            }
-            for (unsigned i = threadIdx.x; i < dim; i += blockDim.x) {
-                atomicAdd(sum_shared + i, (double) (local_sum[i / 32]));
+            if(threadIdx.y&& cnt_reg){
+                if (threadIdx.x == 0 ) {
+                    atomicAdd(&total_count, cnt_reg);
+                }
+                for (unsigned i = threadIdx.x; i < dim; i += blockDim.x) {
+                    atomicAdd(sum_shared + i, (double) (local_sum[i / 32]));
+                }
             }
             __syncthreads();
             if (tid == 0) {
