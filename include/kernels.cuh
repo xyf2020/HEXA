@@ -81,6 +81,66 @@ namespace kernel_ns {
         }
 
         // query 行优先布局 (nq,dim)row, (dim,nq)col
+        // data  列优先布局 (dim,nd)row, (nd,dim)col
+        // gridDim (nq/x) blockDim (32,x) shared memory dim*sizeof(float)*x
+        template<typename idx_t>
+        __global__ void
+        getNearestTwo(int dim, int nd, int nq, const float *queryRow, const float *dataCol, idx_t *nearestIndices,
+                      float *nearestDistances, idx_t *secondIndices, float *secondDistances) {
+            extern __shared__ float smem[];
+            float *qvec = smem + dim * threadIdx.y;
+            unsigned iq = blockIdx.x * blockDim.y + threadIdx.y;
+            if (iq < nq) {
+                thrust::pair<float, unsigned> fst, snd;
+                fst.first = FLT_MAX;
+                snd.first = FLT_MAX;
+                // load vec
+                for (unsigned d = threadIdx.x; d < dim; d += blockDim.x) {
+                    qvec[d] = queryRow[(size_t) iq * dim + d];
+                }
+                for (unsigned i = threadIdx.x; i < nd; i += blockDim.x) {
+                    float dst = 0;
+                    for (unsigned d = 0; d < dim; ++d) {
+                        float v = dataCol[d * nd + i] - qvec[d];
+                        dst += v * v;
+                    }
+                    if (dst < fst.first) {
+                        snd = fst;
+                        fst.first = dst;
+                        fst.second = i;
+                    } else if (dst < snd.first) {
+                        snd.first = dst;
+                        snd.second = i;
+                    }
+                }
+#pragma unroll
+                for (unsigned lane_mask = 16; lane_mask; lane_mask >>= 1) {
+                    thrust::pair<float, unsigned> otrFst, otrSnd;
+                    otrFst.first = __shfl_down_sync(0xffff'ffff, fst.first, lane_mask, 32);
+                    otrFst.second = __shfl_down_sync(0xffff'ffff, fst.second, lane_mask, 32);
+                    otrSnd.first = __shfl_down_sync(0xffff'ffff, snd.first, lane_mask, 32);
+                    otrSnd.second = __shfl_down_sync(0xffff'ffff, snd.second, lane_mask, 32);
+                    if (otrFst.first < fst.first) {
+                        if (otrSnd.first < fst.first) {
+                            snd = otrSnd;
+                        } else {
+                            snd = fst;
+                        }
+                        fst = otrFst;
+                    } else if (otrFst.first < snd.first) {
+                        snd = otrFst;
+                    }
+                }
+                if (threadIdx.x == 0) {
+                    nearestIndices[iq] = fst.second;
+                    if (nearestDistances) { nearestDistances[iq] = fst.first; }
+                    secondIndices[iq] = snd.second;
+                    if (secondDistances) { secondDistances[iq] = snd.first; }
+                }
+            }
+        }
+
+        // query 行优先布局 (nq,dim)row, (dim,nq)col
         // data  列优先布局 (dim,na)row, (na,dim)col
         // gridDim ((nq+31)/32) blockDim (32,x) shared memory dim*sizeof(float)
 //        template<typename idx_t>

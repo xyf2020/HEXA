@@ -47,6 +47,7 @@ namespace final_ns {
         vector<vector<float>> postlist_centroids; // 每个graph的postlist中心
         vector<vector<unsigned>> adj_of_graph;
         vector<unsigned> topAdj;
+        vector<vector<unsigned>> eps_by_sec_graph; // 每个graph内，如果距离每个graph第二近，推荐的entrypoint。注意这里是graph内的local id
     };
 
     template<typename vec_t, typename res_t, DistanceType distanceType>
@@ -98,6 +99,7 @@ namespace final_ns {
         vector<float> graphCentroidsPower;
         vector<vector<int>> adjs;
         VisitedTableUM *visitedTables = 0;
+        vector<vector<unsigned>> eps_by_sec_graph; // 每个graph内，如果距离每个graph第二近，推荐的entrypoint。注意这里是graph内的local id
     };
 }
 

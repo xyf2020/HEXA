@@ -47,10 +47,12 @@ void build(const string &nnFilename, int dim, int n, const float *data) {
     Timer timer;
     std::cout << "start build graph" << std::endl;
     timer.start();
-    gnn_descent::GNNDescent gnnDescent(m,n,dim,0,data);
+    gnn_descent::GNNDescent gnnDescent(m, n, dim, 0, data);
     gnnDescent.buildGraph(10);
-    gnnDescent.reversePruning(1.0);
-    gnnDescent.nsgPruning();
+//    gnnDescent.reversePruning(1.0);
+    vector<unsigned> eps(n);
+    std::fill(eps.begin(), eps.end(), 123742);
+    gnnDescent.nsgPruning(eps.data(), 2);
     gnnDescent.getGraph(graph.data());
     timer.stop();
     std::cout << "build graph done, time: " << timer.formatted_time() << std::endl;
@@ -94,6 +96,8 @@ int main() {
         std::ifstream in(nnFilename, std::ios::binary);
         offset.resize(n + 1);
         in.read((char *) offset.data(), sizeof(uint32_t) * (n + 1));
+        size_t n_edge = offset.back();
+        std::cout << "average out degree: " << (float) n_edge / n << std::endl;
         assert(in.gcount() == sizeof(uint32_t) * (n + 1));
         value.resize(offset.back());
         in.read((char *) value.data(), sizeof(int) * value.size());
@@ -244,28 +248,30 @@ int main() {
     {
         vector<int> pathLength(n0);
         vector<unsigned> dist_cnt(n0);
-        std::cout<<"closest ep in random 100 points"<<std::endl;
+        std::cout << "closest ep in random 100 points" << std::endl;
         vector<unsigned> eps(100);
-        RandomUtils::sampleInteger(eps,n,100);
+        RandomUtils::sampleInteger(eps, n, 100);
         timer.start();
-        int nr=0;
+        int nr = 0;
 #pragma omp parallel for
-        for (int i = 0; i <n0; ++i) {
-            float dist=std::numeric_limits<float>::max();
-            int ep=-1;
-            distance_utils::QueryDistanceComputer<float,float,DistanceType::l2>::Querier querier(dim,data.data()+dim*i);
-            for(auto e:eps){
-                float d = querier(data.data()+dim*e);
-                if(d<dist){
-                    dist=d;
-                    ep=e;
+        for (int i = 0; i < n0; ++i) {
+            float dist = std::numeric_limits<float>::max();
+            int ep = -1;
+            distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier querier(dim, data.data() +
+                                                                                                        dim * i);
+            for (auto e: eps) {
+                float d = querier(data.data() + dim * e);
+                if (d < dist) {
+                    dist = d;
+                    ep = e;
                 }
             }
-            assert(ep>=0);
+            assert(ep >= 0);
             vector<int> path;
             vector<int> cur_eps;
             cur_eps.emplace_back(ep);
-            dist_cnt[i]=GraphSearcher::beamSearchGetPath<float, float, DistanceType::l2>(20, m, n, dim, cur_eps, i, adj, path, data.data());
+            dist_cnt[i] = GraphSearcher::beamSearchGetPath<float, float, DistanceType::l2>(20, m, n, dim, cur_eps, i,
+                                                                                           adj, path, data.data());
             pathLength[i] = path.size() - 1;
             if (path.empty()) {
 #pragma omp atomic
@@ -288,7 +294,7 @@ int main() {
                           return acc;
                       }
                   }) / (n0 - nr) << ", number of non-reachable point: " << nr << ", avg dist compute: "
-                                                                        << (float) cnt / (n0 - nr) << std::endl;
+                  << (float) cnt / (n0 - nr) << std::endl;
 
     }
 

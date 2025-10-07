@@ -23,6 +23,7 @@ namespace final_ns {
         FileVectorReader<vec_t> reader(dataFilename);
         dim = reader.getDim();
         n = reader.getN();
+        vector<unsigned> secNearGraph(n);
         // 使用kmeans为graph分组，下面首先采样
         {
             vector<float> kData;
@@ -110,8 +111,10 @@ namespace final_ns {
                     CHECK_CUDA_RETURN_CODE(cudaStreamCreate(&stream));
                     float *devCentroidsRow, *devCentroidsCol, *devDataRow;
                     unsigned *devIndices;
+                    unsigned *devSecIndices;
                     constexpr size_t blockSize = 100'000;
                     CHECK_CUDA_RETURN_CODE(cudaMalloc(&devIndices, blockSize * sizeof(unsigned)));
+                    CHECK_CUDA_RETURN_CODE(cudaMalloc(&devSecIndices, blockSize * sizeof(unsigned)));
                     CHECK_CUDA_RETURN_CODE(cudaMalloc(&devCentroidsRow, nGraph * dim * sizeof(float)));
                     CHECK_CUDA_RETURN_CODE(cudaMalloc(&devCentroidsCol, nGraph * dim * sizeof(float)));
                     CHECK_CUDA_RETURN_CODE(cudaMalloc(&devDataRow, blockSize * dim * sizeof(float)));
@@ -123,7 +126,7 @@ namespace final_ns {
                     vector<float> fVec(blockSize * dim);
                     FOREACH_BLOCK(bStart, bEnd, tEnd - tStart, blockSize) {
                         int bs = bEnd - bStart;
-                        in.seekg(sizeof(vec_t) * (bStart + tStart) * dim+8, in.beg);
+                        in.seekg(sizeof(vec_t) * (bStart + tStart) * dim + 8, in.beg);
                         if constexpr (std::is_same_v<vec_t, float>) {
                             in.read((char *) fVec.data(), sizeof(float) * bs * dim);
                         } else {
@@ -135,16 +138,18 @@ namespace final_ns {
                         CHECK_CUDA_RETURN_CODE(
                                 cudaMemcpyAsync(devDataRow, fVec.data(), sizeof(float) * bs * dim,
                                                 cudaMemcpyHostToDevice, stream));
-                        kernel_ns::distance_computing::getNearest<unsigned><<<bs, dim3(32, 2), sizeof(float) *
-                                                                                               dim, stream>>>(
-                                dim, nGraph, devDataRow, devCentroidsCol, devIndices, nullptr);
+                        kernel_ns::distance_computing::getNearestTwo<unsigned><<<NUM_ITER(bs, 2), dim3(32, 2),
+                                sizeof(float) * dim *
+                                2, stream>>>(dim, nGraph, bs, devDataRow, devCentroidsCol, devIndices, nullptr, devSecIndices, nullptr);
                         CHECK_CUDA_RETURN_CODE(
                                 cudaMemcpyAsync(node_to_graph.data() + tStart + bStart, devIndices,
                                                 bs * sizeof(unsigned),
                                                 cudaMemcpyDeviceToHost, stream));
+                        CHECK_CUDA_RETURN_CODE(cudaMemcpyAsync(secNearGraph.data() + tStart + bStart, devSecIndices,
+                                                               bs * sizeof(unsigned), cudaMemcpyDeviceToHost, stream));
                         CUDA_SYNC_STREAM(stream);
                     }
-                    CUDA_FREE_ALL(devCentroidsRow, devCentroidsCol, devDataRow, devIndices);
+                    CUDA_FREE_ALL(devCentroidsRow, devCentroidsCol, devDataRow, devIndices, devSecIndices);
                     CHECK_CUDA_RETURN_CODE(cudaStreamDestroy(stream));
                     CHECK_CUBLAS_STATUS(cublasLtDestroy(handle1));
                 }
@@ -169,6 +174,7 @@ namespace final_ns {
         node_of_postlist.resize(nGraph);
         postlist_centroids.resize(nGraph);
         adj_of_graph.resize(nGraph);
+        eps_by_sec_graph.resize(nGraph);
 //        vector<unsigned> adj_of_graph(nGraph);
 #pragma omp parallel for
         for (unsigned i = 0; i < nGraph; ++i) {
@@ -225,6 +231,7 @@ namespace final_ns {
             unsigned n_postlist_of_graph = nodes.size() / elePerPostList;
             vector<unsigned> node_to_post_local(nodes.size());
             vector<unsigned> post_sizes(n_postlist_of_graph);
+            vector<vector<std::pair<float, unsigned>>> node_dist_of_post(n_postlist_of_graph);
             postlist_centroids[g].resize(n_postlist_of_graph * dim);
             {
                 vector<float> tmpCtr(n_postlist_of_graph * dim);
@@ -235,6 +242,7 @@ namespace final_ns {
                 distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier querier(dim,
                                                                                                        topCentroids.data() +
                                                                                                        g * dim);
+#pragma omp parallel for num_threads(nInnerThread)
                 for (unsigned i = 0; i < n_postlist_of_graph; ++i) {
                     tmp[i].second = i;
                     tmp[i].first = querier(tmpCtr.data() + i * dim);
@@ -246,19 +254,33 @@ namespace final_ns {
                 }
                 kmeans.setCentroids(postlist_centroids[g].data());
 //                kmeans.getCentroids(postlist_centroids[g].data());
-                kmeans.getAssign((int *) node_to_post_local.data(), nullptr, (int *) post_sizes.data());
+                vector<float> node_to_post_local_dist(nodes.size());
+                kmeans.getAssign((int *) node_to_post_local.data(), node_to_post_local_dist.data(),
+                                 (int *) post_sizes.data());
+                for (unsigned i = 0; i < n_postlist_of_graph; ++i) {
+                    node_dist_of_post[i].reserve(post_sizes[i]);
+                }
+                for (unsigned i = 0; i < nodes.size(); ++i) {
+                    node_dist_of_post[node_to_post_local[i]].emplace_back(node_to_post_local_dist[i], i);
+                }
+#pragma omp parallel for num_threads(nInnerThread)
+                for (unsigned i = 0; i < n_postlist_of_graph; ++i) {
+                    std::sort(node_dist_of_post[i].begin(), node_dist_of_post[i].end());
+                }
             }
             auto &node_of_postlist_local = node_of_postlist[g];
             node_of_postlist_local.resize(n_postlist_of_graph);
+#pragma omp parallel for num_threads(nInnerThread)
             for (unsigned i = 0; i < n_postlist_of_graph; ++i) {
-                node_of_postlist_local[i].reserve(post_sizes[i]);
-            }
-            for (unsigned i = 0; i < nodes.size(); ++i) {
-                node_of_postlist_local[node_to_post_local[i]].push_back(nodes[i]);
+                auto &l = node_of_postlist_local[i];
+                l.reserve(post_sizes[i]);
+                for (auto &e: node_dist_of_post[i]) {
+                    l.emplace_back(nodes[e.second]);
+                }
             }
             auto mm = std::minmax_element(post_sizes.begin(), post_sizes.end());
             std::cout << "post of graph " << g << ", min: " << *(mm.first) << ", max: " << *(mm.second) << std::endl;
-            // 下面整理node_of_graph,使之顺序与node_of_postlist相同. todo 这里可以有很多优化
+            // 下面整理node_of_graph,使之顺序与node_of_postlist相同.
             for (unsigned i = 0, t = 0; i < n_postlist_of_graph; t += node_of_postlist_local[i++].size()) {
                 memcpy(nodes.data() + t, node_of_postlist_local[i].data(),
                        sizeof(int) * node_of_postlist_local[i].size());
@@ -266,26 +288,18 @@ namespace final_ns {
             std::cout << "starting to build graph: " << g << std::endl;
             // 重新排列数据
             vector<float> gData_reordered(nodes.size() * dim);
-            vector<vector<int>> tmp(n_postlist_of_graph);
-            for (unsigned i = 0; i < n_postlist_of_graph; ++i) {
-                tmp[i].reserve(post_sizes[i]);
-            }
-            for (unsigned i = 0; i < nodes.size(); ++i) {
-                tmp[node_to_post_local[i]].push_back(i);
-            }
             vector<unsigned> offset(1, 0);
             offset.reserve(n_postlist_of_graph);
-            for (auto &x: tmp) {
+            for (auto &x: node_dist_of_post) {
                 offset.push_back(offset.back() + x.size());
             }
             assert(offset.back() == nodes.size());
+#pragma omp parallel for num_threads(nInnerThread)
             for (unsigned i = 0; i < n_postlist_of_graph; ++i) {
-                for (unsigned j = 0; j < tmp[i].size(); ++j) {
-                    // gData_reordered[offset[i]+j] <- gData[tmp[i][j]]
+                for (unsigned j = 0; j < node_dist_of_post[i].size(); ++j) {
                     assert((offset[i] + j) < nodes.size());
-                    assert(tmp[i][j] < nodes.size());
-                    memcpy(gData_reordered.data() + dim * (offset[i] + j), gData.data() + tmp[i][j] * dim,
-                           sizeof(float) * dim);
+                    memcpy(gData_reordered.data() + dim * (offset[i] + j),
+                           gData.data() + (size_t) node_dist_of_post[i][j].second * dim, sizeof(float) * dim);
                 }
             }
             {
@@ -293,7 +307,56 @@ namespace final_ns {
                 gnn_descent::GNNDescent gnnDescent(out_degree, nodes.size(), dim, dev_list[omp_get_thread_num()],
                                                    gData_reordered.data());
                 gnnDescent.buildGraph(10);
-                gnnDescent.reversePruning(1.0);
+                vector<unsigned> eps;
+                eps.reserve(nodes.size() + 1);
+                for (unsigned i = 0; i < n_postlist_of_graph; ++i) {
+                    eps.resize(eps.size() + node_dist_of_post[i].size(), i);
+                }
+                gnnDescent.nsgPruning(eps.data(), 2, true);
+                {
+                    // 之前计算得到的secNearGraph数组按照原始顺序，下面将其中的元素提取出来，按照当前graph的local顺序排列，得到当前local中的secNearGraph
+                    vector<vector<unsigned>> sec_near_of_graph_local(nGraph);
+                    for (auto &x: sec_near_of_graph_local) {
+                        x.reserve(nodes.size() / nGraph);
+                    }
+                    for (unsigned i = 0; i < nodes.size(); ++i) {
+                        sec_near_of_graph_local[secNearGraph[nodes[i]]].push_back(i);
+                    }
+                    eps_by_sec_graph[g].resize(nGraph);
+#pragma omp parallel for num_threads(nInnerThread) schedule(dynamic)
+                    for (unsigned i = 0; i < nGraph; ++i) {
+                        if (i == g) {
+                            eps_by_sec_graph[g][i] = ~0u;
+                        } else if (sec_near_of_graph_local[i].empty()) {
+                            eps_by_sec_graph[g][i] = ~0u;
+                        } else if (sec_near_of_graph_local[i].size() <= 2) {
+                            eps_by_sec_graph[g][i] = sec_near_of_graph_local[i].front();
+                        } else {
+                            vector<float> ctr(dim, 0.0f);
+                            for (auto j: sec_near_of_graph_local[i]) {
+                                for (unsigned d = 0; d < dim; ++d) {
+                                    ctr[d] += gData_reordered[j * dim + d];
+                                }
+                            }
+                            for (unsigned d = 0; d < dim; ++d) {
+                                ctr[d] /= sec_near_of_graph_local[i].size();
+                            }
+                            distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier querier(dim,
+                                                                                                                   ctr.data());
+                            unsigned nearId;
+                            float nearDist = FLT_MAX;
+                            for (auto j: sec_near_of_graph_local[i]) {
+                                float dst = querier(gData_reordered.data() + j * dim);
+                                if (dst < nearDist) {
+                                    nearDist = dst;
+                                    nearId = j;
+                                }
+                            }
+                            eps_by_sec_graph[g][i] = nearId;
+                        }
+                    }
+                }
+                gnnDescent.nsgPruningSync();
                 gnnDescent.getGraph(adj_of_graph[g].data());
             }
             std::cout << "build graph: " << g << " done!" << std::endl;
@@ -368,13 +431,23 @@ namespace final_ns {
             assert(false);
         }
         // 下面写如每个graph的中心的向量
-        out.write((const char*)topCentroids.data(),sizeof(float)*topCentroids.size());
+        out.write((const char *) topCentroids.data(), sizeof(float) * topCentroids.size());
         // 下面写入每个graph的adj
         for (unsigned i = 0; i < nGraph; ++i) {
             out.write((const char *) adj_of_graph[i].data(), adj_of_graph[i].size() * sizeof(unsigned));
         }
         auto p3 = out.tellp();
-        if (p3 - p2 != sizeof(unsigned) * n * out_degree+sizeof(float)*nGraph*dim) {
+        if (p3 - p2 != sizeof(unsigned) * n * out_degree + sizeof(float) * nGraph * dim) {
+            std::cout << "Error! p3-p2" << std::endl;
+            assert(false);
+        }
+        for (unsigned i = 0; i < nGraph; ++i) {
+            assert(eps_by_sec_graph[i].size() == nGraph);
+            out.write((const char *) eps_by_sec_graph[i].data(), nGraph * sizeof(unsigned));
+        }
+        auto p4 = out.tellp();
+
+        if (p4 - p3 != sizeof(unsigned) * nGraph * nGraph) {
             std::cout << "Error! p3-p2" << std::endl;
             assert(false);
         }

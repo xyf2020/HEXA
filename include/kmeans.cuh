@@ -18,6 +18,7 @@ public:
     virtual void getCentroids(float *_centroids) = 0;
 
     virtual void getAssign(int *indices, float *distance, int *clsSize) = 0;
+    virtual void setCentroids(const float *_centroids)=0;
 };
 
 class Kmeans : public KmeansInterface {
@@ -33,7 +34,7 @@ public:
 
     void getAssign(int *indices, float *distance, int *clsSize);
 
-    void setCentroids(const float *_centroids);
+    void setCentroids(const float *_centroids)override;
 
     static size_t estimateNSample(int dim, int k) {
         size_t freeMem, totalMem;
@@ -86,9 +87,15 @@ public:
 
     void getAssign(int *indices, float *distance, int *clsSize) override;
 
-    void setCentroids(const float *_centroids);
+    void setCentroids(const float *_centroids)override;
+
+    // 每个点计算距离自己最近的两个聚类，indices的尺寸为（n,2）,distance同理
+    void getAssignTwo(int *indices, float *distance);
+
+    void assignTwoForExternalData(unsigned n_ex, const float *exData, int *indices, float*distance);
 
 protected:
+    bool valid_data_flag;
     float coe,rev_coe_squ;
     cudaStream_t stream;
     const float *const data;

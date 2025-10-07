@@ -105,7 +105,7 @@ void test(const string &filename, int k,const string &queryFilename, const strin
                   << std::sqrt(var)
                   << std::endl;
         CHECK_CUBLAS_STATUS(cublasLtDestroy(handler));
-        eval(dim,n,k,centroids.data(),indices.data(),queryFilename, gtFilename);
+//        eval(dim,n,k,centroids.data(),indices.data(),queryFilename, gtFilename);
     }
     {
         std::cout << "start to test fast kmeans" << std::endl;
@@ -130,6 +130,45 @@ void test(const string &filename, int k,const string &queryFilename, const strin
         auto end = std::chrono::high_resolution_clock::now();
         std::chrono::duration<float> duration = end - start;
         std::cout << "time of fast kmeans: " << duration.count() << "s" << std::endl;
+        vector<int> indicesTwo(n*2);
+        vector<float> distanceTwo(n*2);
+        fastKmeans.getAssignTwo(indicesTwo.data(),distanceTwo.data());
+//#pragma omp parallel for
+        for(unsigned i=0;i<n/100;++i){
+            distance_utils::QueryDistanceComputer<float,float,DistanceType::l2>::Querier querier(dim,fdata.data()+i*dim);
+            auto firstIdx=indicesTwo[2*i];
+            auto secondIdx=indicesTwo[2*i+1];
+            if(!(firstIdx>=0 && secondIdx>=0 && firstIdx<k && secondIdx<k && firstIdx!=secondIdx)){
+                std::cout<<i<<": Err,wrong idx range: "<<firstIdx<<", "<<secondIdx<<", "<<distanceTwo[2*i]<<", "<<distanceTwo[2*i+1]<<std::endl;
+                throw std::runtime_error("wrong idx range");
+            }
+            vector<pair<float,int>> tmp;
+            for(unsigned j=0;j<k;++j){
+                tmp.emplace_back(querier(centroids.data()+j*dim),j);
+            }
+            std::sort(tmp.begin(), tmp.end());
+            if(tmp[0].second!=firstIdx){
+                auto gtDist=tmp[0].first;
+                auto gtIdx=tmp[0].second;
+                auto predDist=  querier(centroids.data()+firstIdx*dim);
+                if(abs(gtDist-predDist) > gtDist*1e-3) {
+                    std::cout <<i<< ": wrong first value, pred: " << secondIdx << ", " << distanceTwo[2 * i]
+                              << ", actual: " << tmp[0].second << ", " << tmp[0].first << std::endl;
+                    throw std::runtime_error("wrong second value");
+                }
+            }
+            if(tmp[1].second!=secondIdx){
+                auto gtDist=tmp[1].first;
+                auto gtIdx=tmp[1].second;
+                auto predDist=  querier(centroids.data()+secondIdx*dim);
+                if(abs(gtDist-predDist) > gtDist*1e-3) {
+                    std::cout <<i<< ": wrong second value, pred: " << secondIdx << ", " << distanceTwo[2 * i + 1]
+                              << ", actual: " << tmp[1].second << ", " << tmp[1].first << std::endl;
+                    throw std::runtime_error("wrong second value");
+                }
+            }
+        }
+        std::cout<<"test assignTwo pass"<<std::endl;
         int m = std::accumulate(clsSize.begin(), clsSize.end(), 0);
         assert(m == n);
         int minSize = *std::min_element(clsSize.begin(), clsSize.end());

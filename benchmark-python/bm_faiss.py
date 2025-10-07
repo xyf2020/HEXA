@@ -202,7 +202,7 @@ def evaluate_index(index_path, query_path, groundtruth_path, k=10, efSearch=100)
 if __name__ == "__main__":
     m = 64
     K=100
-    efSearch=300
+    efSearch=100
     efConstruction=200
     # base_filename="/home/xuyifei/ann_data/sift1m/sift1m_base.fvecs"
     # index_filename=f"/home/xuyifei/projects/bi_index/test_data/benchmark_faiss/sift1m_m{m}.faiss"
