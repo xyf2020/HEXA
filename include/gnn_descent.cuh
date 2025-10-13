@@ -34,6 +34,7 @@ public:
     // 修改graph和nei_distance，但是nei_visit失效
     void reversePruning(float threshold);
 
+
 protected:
     bool needSyncNsgPruning=false;
     std::vector<void *> nsgSyncFreePtrs;

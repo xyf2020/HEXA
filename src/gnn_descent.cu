@@ -2034,6 +2034,10 @@ The main steps are as follows:
                                                                reverse_id_dev,
                                                                reverse_distance_dev, reverse_num_dev, data_dev);
         }
+        // 下面要处理in-degree和out-degree，避免节点in-degree过小
+//        todo 1.  count in-out degree
+//        todo 2.  collect
+//        todo 3.  merge
         if (!async) {
             CUDA_SYNC_STREAM(stream);
             CHECK_CUDA_RETURN_CODE(cudaGetLastError());

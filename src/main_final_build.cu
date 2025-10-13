@@ -19,12 +19,12 @@ int main() {
     unsigned nGraph = 100;
     unsigned elePerPostList = 50000;
     unsigned outDegree = 64;
-    unsigned efSearch = 300;
+    unsigned efSearch = 400;
 //    unsigned pLook=50;
     unsigned K = 100;
     {
-        final_ns::IndexBuilder<float> indexBuilder(dataFilename, nGraph, elePerPostList, outDegree, dev_list);
-        indexBuilder.saveIndex(indexFilename);
+//        final_ns::IndexBuilder<float> indexBuilder(dataFilename, nGraph, elePerPostList, outDegree, dev_list);
+//        indexBuilder.saveIndex(indexFilename);
     }
     final_ns::IndexSearcher<float, float, DistanceType::l2> indexSearcher(dataFilename, indexFilename);
     vector<float> query;

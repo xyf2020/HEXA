@@ -3,8 +3,10 @@
 //
 #include <omp.h>
 #include <cuda_runtime.h>
+#include <cuda_fp16.h>
 #include <iostream>
 #include <vector>
+#include <mma.h>
 #include <algorithm>
 #include <numeric>
 #include <string>
@@ -20,6 +22,8 @@
 #include "kmeans.cuh"
 
 using std::vector, std::string;
+using namespace nvcuda;
+
 
 void checkGpuResources() {
     cudaDeviceProp prop;
