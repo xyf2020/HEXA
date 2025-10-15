@@ -15,6 +15,7 @@
 #include <queue>
 #include <optional>
 #include <type_traits>
+#include <numeric>
 #include <vector>
 #include <sys/resource.h>
 #include <mutex>
@@ -183,15 +184,15 @@ uint32_t alignToPowerOfTwo(uint32_t x);
 
 class VisitedTable {
 public:
-    VisitedTable(int n) : n(n) {}
+    VisitedTable(unsigned n) : n(n) {}
 
     VisitedTable(const VisitedTable &v) : n(v.n) {}
 
-    virtual inline void set(int x) = 0;
+    virtual inline void set(unsigned x) = 0;
 
-    virtual inline bool isSet(int x) const = 0;
+    virtual inline bool isSet(unsigned x) const = 0;
 
-    virtual inline bool checkAndSet(int x) = 0;
+    virtual inline bool checkAndSet(unsigned x) = 0;
 
     virtual inline void reset() = 0;
 
@@ -202,30 +203,28 @@ public:
     }
 
 protected:
-    int n;
+    unsigned n;
 };
 
 class VisitedTableUM : public VisitedTable {
 public:
-    VisitedTableUM(int n) : VisitedTable(n), data(n, 0) {}
+    VisitedTableUM(unsigned n) : VisitedTable(n), data(n, 0) {}
 
     VisitedTableUM(const VisitedTableUM &v) : VisitedTable(v) {
         data.assign(v.data.begin(), v.data.end());
         assert(data.size() == v.data.size());
-        modified = v.modified;
         flag = v.flag;
     }
 
-    inline void set(int x) override {
+    inline void set(unsigned x) override {
         data[x] = flag;
-        modified = true;
     }
 
-    inline bool isSet(int x) const override {
+    inline bool isSet(unsigned x) const override {
         return data[x] == flag;
     }
 
-    inline bool checkAndSet(int x) override {
+    inline bool checkAndSet(unsigned x) override {
         if (data[x] == flag) {
             return true;
         } else {
@@ -235,32 +234,28 @@ public:
     }
 
     inline void reset() override {
-        if (modified) {
-            if (flag == std::numeric_limits<uint8_t>::max()) {
-                flag = 1;
-                std::fill(data.begin(), data.end(), 0);
-            } else {
-                ++flag;
-            }
-            modified = false;
+        if (flag == std::numeric_limits<uint8_t>::max()) {
+            flag = 1;
+            std::fill(data.begin(), data.end(), 0);
+        } else {
+            ++flag;
         }
+
     }
 
     inline void forceReset() override {
         flag = 1;
         std::fill(data.begin(), data.end(), 0);
-        modified = false;
     }
 
 protected:
-    bool modified = false;
     uint8_t flag = 1;
     std::vector<uint8_t> data;
 };
 
 class VisitedTableNUM : public VisitedTable {
 public:
-    VisitedTableNUM(int n, int socket) : VisitedTable(n), socket(socket) {
+    VisitedTableNUM(unsigned n, int socket) : VisitedTable(n), socket(socket) {
         assert(numa_available() >= 0);
         assert(socket <= numa_max_node());
         data = (uint8_t *) numa_alloc_onnode(n, socket);
@@ -276,16 +271,16 @@ public:
         numa_free(data, n);
     }
 
-    inline void set(int x) override {
+    inline void set(unsigned x) override {
         data[x] = flag;
         modified = true;
     }
 
-    inline bool isSet(int x) const override {
+    inline bool isSet(unsigned x) const override {
         return data[x] == flag;
     }
 
-    inline bool checkAndSet(int x) override {
+    inline bool checkAndSet(unsigned x) override {
         if (data[x] == flag) {
             return true;
         } else {
@@ -343,15 +338,15 @@ public:
         }
     }
 
-    inline void set(int x) override {
+    inline void set(unsigned x) override {
         table->set(x);
     }
 
-    inline bool isSet(int x) const override {
+    inline bool isSet(unsigned x) const override {
         return table->isSet(x);
     }
 
-    inline bool checkAndSet(int x) override {
+    inline bool checkAndSet(unsigned x) override {
         return table->checkAndSet(x);
     }
 
@@ -1194,7 +1189,8 @@ public:
     const container_type &getContainer() const {
         return this->c;
     }
-    container_type& _getContainer(){
+
+    container_type &_getContainer() {
         return this->c;
     }
 
@@ -1217,7 +1213,7 @@ public:
     template<typename _other_sequence, typename _other_compare>
     void assign(const updatable_priority_queue<_Tp, _other_sequence, _other_compare> &other) {
         assert(this->c.empty());
-        this->c.assign(other.getContainer().begin(),other.getContainer().end());
+        this->c.assign(other.getContainer().begin(), other.getContainer().end());
         std::make_heap(this->c.begin(), this->c.end(), this->comp);
     }
 
@@ -1280,5 +1276,44 @@ public:
         }
     }
 };
+
+// 按照第一个数组的值升序排列，并同步交换其余元素
+template<typename T, typename... Args>
+void sortWithOthers(unsigned n, T *first, Args *... rest) {
+    unsigned *indices = (unsigned *) malloc(n * sizeof(unsigned));
+    if (!indices) {
+        throw std::bad_alloc();
+    }
+    size_t max_size = sizeof(T);  // 基准数组元素大小
+    size_t max_align = alignof(T);  // 基准数组元素对齐要求
+    // 折叠表达式计算其他数组的最大尺寸和对齐（C++17）
+    ((max_size = std::max(max_size, sizeof(Args))), ...);
+    ((max_align = std::max(max_align, alignof(Args))), ...);
+    size_t buffer_size = max_size * n;
+    void *buffer = std::aligned_alloc(max_align, buffer_size);
+    if (!buffer) {
+        free(indices);
+        throw std::bad_alloc();  // 分配失败
+    }
+    std::iota(indices, indices + n, 0);
+    std::sort(indices, indices + n, [&first](auto x, auto y) {
+        return first[x] < first[y];
+    });
+    auto rearrange = [&](auto *arr) {
+        using ElemType = std::decay_t<decltype(*arr)>;
+        // 将共享缓冲区转换为当前元素类型的指针（类型安全，因已保证对齐）
+        ElemType *temp = static_cast<ElemType *>(buffer);
+        // 先按索引将数据存入临时缓冲区
+        for (int i = 0; i < n; ++i) {
+            temp[i] = arr[indices[i]];
+        }
+        memcpy(arr, temp, n * sizeof(ElemType));
+    };
+    rearrange(first);
+    (rearrange(rest), ...);
+
+    std::free(buffer);
+    free(indices);
+}
 
 #endif //BI_INDEX_COMMON_UTILS_H

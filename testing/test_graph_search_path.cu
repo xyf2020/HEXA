@@ -33,15 +33,6 @@ void checkGpuResources() {
     std::cout << "Max threads per block: " << prop.maxThreadsPerBlock << std::endl;
     std::cout << "Max grid size: (" << prop.maxGridSize[0] << ", "
               << prop.maxGridSize[1] << ", " << prop.maxGridSize[2] << ")" << std::endl;
-
-//    if (blockDim.x * blockDim.y * blockDim.z > prop.maxThreadsPerBlock) {
-//        std::cerr << "ERROR: Block size too large! Max: " << prop.maxThreadsPerBlock
-//                  << ", Requested: " << blockDim.x * blockDim.y * blockDim.z << std::endl;
-//    }
-//
-//    if (gridDim.x > prop.maxGridSize[0] || gridDim.y > prop.maxGridSize[1] || gridDim.z > prop.maxGridSize[2]) {
-//        std::cerr << "ERROR: Grid size too large!" << std::endl;
-//    }
 }
 
 void build(const string &nnFilename, int dim, int n, const float *data) {

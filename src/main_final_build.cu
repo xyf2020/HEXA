@@ -61,42 +61,44 @@ int main() {
         std::cout << "time: " << timer.formatted_time() << std::endl;
     }
 
-    {
-        vector<vector<int>> ans(nq);
-        for (auto &x: ans) {
-            x.reserve(100);
-        }
-        std::cout << "postlist search, start querying" << std::endl;
-        Timer timer;
-        timer.start();
-#pragma omp parallel for
-        for (int iq = 0; iq < nq; ++iq) {
-            std::priority_queue<std::pair<float, unsigned>, std::vector<std::pair<float, unsigned>>, std::less<std::pair<float, unsigned>>> res;
-            indexSearcher.postlistSearch(queryVecs.data() + iq * dim, 100, efSearch, 100, res);
-//        indexSearcher.postlistGraphSearch(queryVecs.data()+iq*dim,K,efSearch,pLook,res);
-//            indexSearcher.graphSearch(queryVecs.data() + iq * dim, K, efSearch, pLook, res);
-            auto &a = ans[iq];
-            PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res, ele, { a.emplace_back(ele.second); });
-        }
-        timer.stop();
-        RecallEvaluator evaluator(gtFilename);
-        evaluator.evaluate(K, ans);
-        std::cout << "time: " << timer.formatted_time() << std::endl;
-    }
+//    {
+//        vector<vector<int>> ans(nq);
+//        for (auto &x: ans) {
+//            x.reserve(100);
+//        }
+//        std::cout << "postlist search, start querying" << std::endl;
+//        Timer timer;
+//        timer.start();
+//#pragma omp parallel for
+//        for (int iq = 0; iq < nq; ++iq) {
+//            std::priority_queue<std::pair<float, unsigned>, std::vector<std::pair<float, unsigned>>, std::less<std::pair<float, unsigned>>> res;
+//            indexSearcher.postlistSearch(queryVecs.data() + iq * dim, 100, efSearch, 100, res);
+////        indexSearcher.postlistGraphSearch(queryVecs.data()+iq*dim,K,efSearch,pLook,res);
+////            indexSearcher.graphSearch(queryVecs.data() + iq * dim, K, efSearch, pLook, res);
+//            auto &a = ans[iq];
+//            PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res, ele, { a.emplace_back(ele.second); });
+//        }
+//        timer.stop();
+//        RecallEvaluator evaluator(gtFilename);
+//        evaluator.evaluate(K, ans);
+//        std::cout << "time: " << timer.formatted_time() << std::endl;
+//    }
 
-    for (auto pLook: {30, 50, 80, 100, 120, 150, 200}) {
+    for (auto glook: {5, 10, 20, 30, 40, 50, 60}) {
         vector<vector<int>> ans(nq);
         for (auto &x: ans) {
             x.reserve(100);
         }
-        std::cout << "postlist_graph search, pLook: " << pLook << ", start querying" << std::endl;
+        auto pLook = glook * 8;
+        std::cout << "postlist_graph search, glook: " << glook << ", pLook: " << pLook << ", start querying"
+                  << std::endl;
         Timer timer;
         timer.start();
 #pragma omp parallel for
         for (int iq = 0; iq < nq; ++iq) {
             std::priority_queue<std::pair<float, unsigned>, std::vector<std::pair<float, unsigned>>, std::less<std::pair<float, unsigned>>> res;
 //        indexSearcher.postlistSearch(queryVecs.data()+iq*dim,100,efSearch,pLook,res);
-            indexSearcher.postlistGraphSearch(queryVecs.data() + iq * dim, K, pLook * 2, pLook, res);
+            indexSearcher.postlistGraphSearch(queryVecs.data() + iq * dim, K, glook, pLook, efSearch, res);
 //            indexSearcher.graphSearch(queryVecs.data() + iq * dim, K, efSearch, pLook, res);
             auto &a = ans[iq];
             PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res, ele, { a.emplace_back(ele.second); });
