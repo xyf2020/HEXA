@@ -190,6 +190,7 @@ namespace final_ns {
             CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[i]));
             CHECK_CUDA_RETURN_CODE(cudaStreamCreate(&(streams[i])));
         }
+        vector<vector<unsigned >> eps_by_sec_graph_pst(nGraph);
 #pragma omp parallel for num_threads(dev_list.size())
         for (unsigned g = 0; g < nGraph; ++g) {
             auto &nodes = node_of_graph[g];
@@ -257,6 +258,9 @@ namespace final_ns {
                                                                n_postlist); // 在新的节点序列中，前n_postlist对应每个list的中心节点。接下来一次把每个list的节点依次写入。所以说，offset的第0个元素位置是n_postlist
             new_postlist_to_local_node_offset.reserve(n_postlist + 1);
             new_local_node_order.reserve(nodes.size());
+            vector<unsigned> node_to_pst(n_postlist);
+            node_to_pst.reserve(nodes.size());
+            std::iota(node_to_pst.data(), node_to_pst.data() + n_postlist, 0);
             for (unsigned i = 0; i < n_postlist; ++i) {
                 new_local_node_order.emplace_back(node_dist_of_post[i].front().second);
             }
@@ -264,19 +268,21 @@ namespace final_ns {
                 for (unsigned j = 1; j < node_dist_of_post[i].size(); ++j) {
                     new_local_node_order.emplace_back(node_dist_of_post[i][j].second);
                 }
+                node_to_pst.resize(node_to_pst.size() + node_dist_of_post[i].size() - 1, i);
                 new_postlist_to_local_node_offset.emplace_back(new_local_node_order.size());
             }
             assert(new_postlist_to_local_node_offset.back() == nodes.size());
-            vector<unsigned> new_global_node(nodes.size()); // 这里边装的是新的顺序的全局 node id
-            for (unsigned i = 0; i < nodes.size(); ++i) {
-                new_global_node[i] = nodes[new_local_node_order[i]];
+            {
+                vector<unsigned> new_global_node(nodes.size()); // 这里边装的是新的顺序的全局 node id
+                for (unsigned i = 0; i < nodes.size(); ++i) {
+                    new_global_node[i] = nodes[new_local_node_order[i]];
+                }
+                nodes = std::move(new_global_node);
             }
-            memcpy(nodes.data(), new_global_node.data(), sizeof(unsigned) * nodes.size());
-
             std::cout << "starting to build graph: " << g << std::endl;
-            // 重新排列数据
+            // 重新排列向量数据
             vector<float> gData_reordered(nodes.size() * dim);
-#pragma omp parallel for num_threads(nInnerThread) schedule(static)
+#pragma omp parallel for num_threads(nInnerThread) schedule(static, 100)
             for (unsigned i = 0; i < nodes.size(); ++i) {
                 memcpy(gData_reordered.data() + i * dim, gData.data() + new_local_node_order[i] * dim,
                        dim * sizeof(float));
@@ -301,6 +307,7 @@ namespace final_ns {
                         sec_near_of_graph_local[secNearGraph[nodes[i]]].push_back(i);
                     }
                     eps_by_sec_graph[g].resize(nGraph);
+                    vector<bool> needProcessLater(nGraph, false);
 #pragma omp parallel for num_threads(nInnerThread) schedule(dynamic)
                     for (unsigned i = 0; i < nGraph; ++i) {
                         if (i == g) {
@@ -309,7 +316,8 @@ namespace final_ns {
                             eps_by_sec_graph[g][i] = ~0u;
                         } else if (sec_near_of_graph_local[i].size() <= 2) {
                             eps_by_sec_graph[g][i] = sec_near_of_graph_local[i].front();
-                        } else {
+                        } else if (sec_near_of_graph_local[i].size() <=
+                                   std::max(elePerPostList, (unsigned) (nodes.size() / nGraph))) {
                             vector<float> ctr(dim, 0.0f);
                             for (auto j: sec_near_of_graph_local[i]) {
                                 for (unsigned d = 0; d < dim; ++d) {
@@ -331,6 +339,56 @@ namespace final_ns {
                                 }
                             }
                             eps_by_sec_graph[g][i] = nearId;
+                        } else {
+                            needProcessLater[i] = true;
+                        }
+                    }
+                    vector<unsigned> idProcessLater;
+                    idProcessLater.reserve(nGraph);
+                    for (unsigned i = 0; i < nGraph; ++i) {
+                        if (needProcessLater[i]) {
+                            idProcessLater.emplace_back(i);
+                        }
+                    }
+                    eps_by_sec_graph_pst[g].resize(idProcessLater.size() * n_postlist, ~0u);
+#pragma omp parallel for
+                    for (unsigned i = 0; i < idProcessLater.size(); ++i) {
+                        auto j = idProcessLater[i];
+                        eps_by_sec_graph[g][j] = 0x8000'0000 + i * n_postlist;
+                        vector<vector<float>> ctrs(n_postlist);
+                        for (auto &x: ctrs) {
+                            x.resize(dim, 0.0f);
+                        }
+                        vector<vector<unsigned >> local_pst_to_node(n_postlist);
+                        for (auto &x: sec_near_of_graph_local[j]) {
+                            auto p = node_to_pst[x];
+                            local_pst_to_node[p].emplace_back(x);
+                            for (unsigned d = 0; d < dim; ++d) {
+                                ctrs[p][d] += gData_reordered[x * dim + d];
+                            }
+                        }
+                        for (unsigned p = 0; p < n_postlist; ++p) {
+                            if (local_pst_to_node[p].empty()) {
+//                                eps_by_sec_graph_pst[g][i * n_postlist + p] = ~0u;
+                            } else if (local_pst_to_node[p].size() <= 3) {
+                                eps_by_sec_graph_pst[g][i * n_postlist + p] = local_pst_to_node[p].front();
+                            } else {
+                                for (unsigned d = 0; d < dim; ++d) {
+                                    ctrs[p][d] /= local_pst_to_node[p].size();
+                                }
+                                distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier qur(dim,
+                                                                                                                   ctrs[p].data());
+                                float nearDist = FLT_MAX;
+                                unsigned nearIdLocal;
+                                for (auto x: local_pst_to_node[p]) {
+                                    float dst = qur(gData_reordered.data() + x * dim);
+                                    if (dst < nearDist) {
+                                        nearDist = dst;
+                                        nearIdLocal = x;
+                                    }
+                                }
+                                eps_by_sec_graph_pst[g][i * n_postlist + p] = nearIdLocal;
+                            }
                         }
                     }
                 }
@@ -373,6 +431,9 @@ namespace final_ns {
                                 x = old_to_new[x];
                             }
                         }
+                        for (auto &x: eps_by_sec_graph_pst[g]) {
+                            if (x < t) { x = old_to_new[x]; }
+                        }
                     }
 #pragma omp section
                     {
@@ -391,9 +452,28 @@ namespace final_ns {
                 }
             }
 
-            std::cout << "build graph: " << g << " done!" <<std::endl;
+            std::cout << "build graph: " << g << " done!" << std::endl;
         }
-        timer. stop();
+        for (unsigned g = 0; g < nGraph; ++g) {
+            unsigned t = eps_by_sec_graph_pst_linear.size();
+            unsigned t1 = 0;
+            for (unsigned i = 0; i < nGraph; ++i) {
+                if (eps_by_sec_graph[g][i] >= 0x8000'0000 && eps_by_sec_graph[g][i] != ~0u) {
+                    eps_by_sec_graph[g][i] += t;
+                    ++t1;
+                }
+            }
+            if (t1 * n_postlist_per_graph[g] != eps_by_sec_graph_pst[g].size()) {
+                std::cout << "EEE";
+            }
+            eps_by_sec_graph_pst_linear.insert(eps_by_sec_graph_pst_linear.end(), eps_by_sec_graph_pst[g].begin(),
+                                               eps_by_sec_graph_pst[g].end());
+        }
+        std::cout << *std::max_element((int *) eps_by_sec_graph_pst_linear.data(),
+                                      (int *) eps_by_sec_graph_pst_linear.data() + eps_by_sec_graph_pst_linear.size())
+                  << std::endl;
+        std::cout << "#eps by graph & pst: " << eps_by_sec_graph_pst_linear.size() << std::endl;
+        timer.stop();
         std::cout << "build postlist done!, time cost: " << timer.formatted_time() << std::endl;
         for (unsigned i = 0; i < dev_list.size(); ++i) {
             CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[i]));
@@ -460,6 +540,9 @@ namespace final_ns {
             std::cout << "Error! p3-p2" << std::endl;
             assert(false);
         }
+        write((unsigned) eps_by_sec_graph_pst_linear.size());
+        out.write((const char *) eps_by_sec_graph_pst_linear.data(),
+                  sizeof(unsigned) * eps_by_sec_graph_pst_linear.size());
         std::cout << "save index done" << std::endl;
     }
 

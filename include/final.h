@@ -48,6 +48,7 @@ namespace final_ns {
         vector<vector<unsigned>> adjOffsets;
 //        vector<vector<unsigned>> adj_of_graph;
         vector<vector<unsigned>> eps_by_sec_graph; // 每个graph内，如果距离每个graph第二近，推荐的entrypoint。注意这里是graph内的local id
+        vector<unsigned> eps_by_sec_graph_pst_linear;
     };
 
     template<typename vec_t, typename res_t, DistanceType distanceType>
@@ -97,6 +98,7 @@ namespace final_ns {
         vector<vector<unsigned >> adjOffsets;
         VisitedTableUM *visitedTables = 0;
         vector<unsigned> eps_by_sec_graph; // 尺寸nGraph*nGraph, 每个graph内，如果距离每个graph第二近，推荐的entrypoint。注意这里是graph内的local id
+        vector<unsigned> eps_by_sec_graph_pst_linear;
     };
 }
 
