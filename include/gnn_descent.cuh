@@ -13,7 +13,7 @@ namespace gnn_descent {
     struct __align__(8) half4 {
     half2 x, y;
 };
-
+using std::vector;
 class GNNDescent {
 public:
     GNNDescent(unsigned out_degree, unsigned points_num, unsigned dim, unsigned dev_id, const float *data);
@@ -30,10 +30,13 @@ public:
     void nsgPruning(const unsigned *eps, unsigned times = 1,bool async=false);
 
     void nsgPruningSync();
+    // removeHead指的是，删除编号小于removeHead的节点的入边
+    void getOffsetIndexedGraph(std::vector<unsigned> &values, unsigned *offsets, unsigned removeHead=0);
 
     // 修改graph和nei_distance，但是nei_visit失效
     void reversePruning(float threshold);
 
+    void reorder(const unsigned *old_to_new);
 
 protected:
     bool needSyncNsgPruning=false;

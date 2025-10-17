@@ -2,6 +2,7 @@
 // Created by xuyifei on 25-9-24.
 //
 #include <omp.h>
+#include <queue>
 #include <cublasLt.h>
 #include <cuda_runtime.h>
 #include <string>
@@ -172,7 +173,8 @@ namespace final_ns {
         // 下面对每个graph的节点聚类并构建graph
         Timer timer;
         timer.start();
-        adj_of_graph.resize(nGraph);
+        adjValues.resize(nGraph);
+        adjOffsets.resize(nGraph);
         eps_by_sec_graph.resize(nGraph);
         n_postlist_per_graph.resize(nGraph);
 #pragma omp parallel for
@@ -280,7 +282,6 @@ namespace final_ns {
                        dim * sizeof(float));
             }
             {
-                adj_of_graph[g].resize(nodes.size() * out_degree);
                 gnn_descent::GNNDescent gnnDescent(out_degree, nodes.size(), dim, dev_list[omp_get_thread_num()],
                                                    gData_reordered.data());
                 gnnDescent.buildGraph(10);
@@ -333,22 +334,76 @@ namespace final_ns {
                         }
                     }
                 }
+                adjOffsets[g].resize(nodes.size() + 1);
                 gnnDescent.nsgPruningSync();
-                gnnDescent.getGraph(adj_of_graph[g].data());
+                gnnDescent.getOffsetIndexedGraph(adjValues[g], adjOffsets[g].data(), n_postlist);
+                vector<unsigned> new_to_old(nodes.size(), ~0u), old_to_new(nodes.size(), ~0u);
+                unsigned p1 = 0, p2 = n_postlist;
+                std::iota(new_to_old.data(), new_to_old.data() + n_postlist, 0);
+                std::iota(old_to_new.data(), old_to_new.data() + n_postlist, 0);
+                unsigned t = n_postlist;
+                while (p2 < nodes.size()) {
+                    auto x = new_to_old[p1++];
+                    for (unsigned i = adjOffsets[g][x]; i < adjOffsets[g][x + 1]; ++i) {
+                        auto y = adjValues[g][i];
+                        if (old_to_new[y] == ~0u) {
+                            new_to_old[p2] = y;
+                            old_to_new[y] = p2;
+                            ++p2;
+                        }
+                    }
+                    if (p1 == p2 && p1 < nodes.size()) {
+                        for (; t < nodes.size(); ++t) {
+                            if (old_to_new[t] == ~0u) {
+                                new_to_old[p2] = t;
+                                old_to_new[t] = p2;
+                                ++p2;
+                                break;
+                            }
+                        }
+                    }
+                }
+                t = nodes.size();
+#pragma omp parallel sections num_threads(nInnerThread)
+                {
+#pragma omp section
+                    {
+                        for (auto &x: eps_by_sec_graph[g]) {
+                            if (x < t) {
+                                x = old_to_new[x];
+                            }
+                        }
+                    }
+#pragma omp section
+                    {
+                        vector<unsigned> nodes1;
+                        nodes1.reserve(nodes.size());
+                        for (unsigned i = 0; i < nodes.size(); ++i) {
+                            nodes1.emplace_back(nodes[new_to_old[i]]);
+                        }
+                        nodes = std::move(nodes1);
+                    }
+#pragma omp section
+                    {
+                        gnnDescent.reorder(old_to_new.data());
+                        gnnDescent.getOffsetIndexedGraph(adjValues[g], adjOffsets[g].data(), n_postlist);
+                    }
+                }
             }
-            std::cout << "build graph: " << g << " done!" << std::endl;
+
+            std::cout << "build graph: " << g << " done!" <<std::endl;
         }
+        timer. stop();
+        std::cout << "build postlist done!, time cost: " << timer.formatted_time() << std::endl;
         for (unsigned i = 0; i < dev_list.size(); ++i) {
             CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[i]));
             CHECK_CUDA_RETURN_CODE(cudaStreamDestroy((streams[i])));
         }
         streams.clear();
         reader.batchDeregister();
-        timer.stop();
-        std::cout << "build postlist done!, time cost: " << timer.formatted_time() << std::endl;
-        std::cout << "start to build top graph" << std::endl;
         n_total_postlist = std::accumulate(n_postlist_per_graph.begin(), n_postlist_per_graph.end(), 0);
-        std::cout << "total " << n_total_postlist << " postlists" << std::endl;
+        std::cout << "total " << n_total_postlist << " postlists" <<
+                  std::endl;
     }
 
     template<typename vec_t>
@@ -374,18 +429,25 @@ namespace final_ns {
             out.write((const char *) node_of_graph[i].data(), node_of_graph[i].size() * sizeof(unsigned));
         }
         auto p2 = out.tellp();
-        if (p2 - p1 != nGraph*sizeof(unsigned )*2+n*sizeof(unsigned )) {
+        if (p2 - p1 != nGraph * sizeof(unsigned) * 2 + n * sizeof(unsigned)) {
             std::cout << "Error! p2-p1" << std::endl;
             assert(false);
         }
         // 下面写如每个graph的中心的向量
-        out.write((const char*) topCentroids.data(), sizeof(float) * topCentroids.size());
-        // 下面写入每个graph的adj
+        out.write((const char *) topCentroids.data(), sizeof(float) * topCentroids.size());
+        // 下面写入每个graph的adjOffset和adjValues.先写offset再写value
         for (unsigned i = 0; i < nGraph; ++i) {
-            out.write((const char *) adj_of_graph[i].data(), adj_of_graph[i].size() * sizeof(unsigned));
+            out.write((const char *) adjOffsets[i].data(), adjOffsets[i].size() * sizeof(unsigned));
+            out.write((const char *) adjValues[i].data(), adjValues[i].size() * sizeof(unsigned));
         }
         auto p3 = out.tellp();
-        if (p3 - p2 != sizeof(unsigned) * n * out_degree + sizeof(float) * nGraph * dim) {
+        size_t n_edge = std::accumulate(adjOffsets.begin(), adjOffsets.end(), 0ul,
+                                        [](size_t acc, const vector<unsigned> &x) {
+                                            return acc + x.back();
+                                        });
+        std::cout << "total average out_degree: " << (double) n_edge / n << std::endl;
+        if (p3 - p2 != sizeof(unsigned) * (n + nGraph) + sizeof(unsigned) *
+                                                         n_edge + sizeof(float) * nGraph * dim) {
             std::cout << "Error! p3-p2" << std::endl;
             assert(false);
         }
@@ -400,6 +462,7 @@ namespace final_ns {
         }
         std::cout << "save index done" << std::endl;
     }
+
 }
 
 template

@@ -38,31 +38,31 @@ void checkGpuResources() {
 void build(const string &nnFilename, int dim, int n, const float *data) {
     checkGpuResources();
     int m = 64;
-    vector<unsigned> graph(m * n);
+    vector<unsigned> flattenedGraph;
+    vector<unsigned> offset(n + 1);
     Timer timer;
     std::cout << "start build graph" << std::endl;
     timer.start();
     gnn_descent::GNNDescent gnnDescent(m, n, dim, 0, data);
     gnnDescent.buildGraph(10);
-//    gnnDescent.reversePruning(1.0);
     vector<unsigned> eps(n);
     std::fill(eps.begin(), eps.end(), 123742);
     gnnDescent.nsgPruning(eps.data(), 2);
-    gnnDescent.getGraph(graph.data());
+    gnnDescent.getOffsetIndexedGraph(flattenedGraph, offset.data(), 0);
     timer.stop();
     std::cout << "build graph done, time: " << timer.formatted_time() << std::endl;
-    vector<unsigned> offset(n + 1);
-    offset[0] = 0;
-    for (int i = 0; i < n; ++i) {
-        int j = 0;
-        for (; j < m && graph[i * m + j] < n; ++j);
-        offset[i + 1] = offset[i] + j;
-    }
+//    offset[0] = 0;
+//    for (int i = 0; i < n; ++i) {
+//        int j = 0;
+//        for (; j < m && graph[i * m + j] < n; ++j);
+//        offset[i + 1] = offset[i] + j;
+//    }
     std::ofstream out(nnFilename, std::ios::binary);
     out.write((const char *) offset.data(), sizeof(unsigned) * (n + 1));
-    for (int i = 0; i < n; ++i) {
-        out.write((const char *) (graph.data() + (size_t) i * m), sizeof(unsigned) * (offset[i + 1] - offset[i]));
-    }
+    out.write((const char *) flattenedGraph.data(), sizeof(unsigned) * flattenedGraph.size());
+//    for (int i = 0; i < n; ++i) {
+//        out.write((const char *) (graph.data() + (size_t) i * m), sizeof(unsigned) * (offset[i + 1] - offset[i]));
+//    }
     std::cout << "graph saved: " << nnFilename << std::endl;
 }
 

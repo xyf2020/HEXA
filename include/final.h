@@ -42,9 +42,11 @@ namespace final_ns {
 
         vector<float> topCentroids;
 //        注意node_of_graph和node_of_postlist里边每个graph的节点id顺序要保持一致，因为这关乎于邻接矩阵的含义
-        vector<vector<int>> node_of_graph; // 每个graph包含的节点id.
+        vector<vector<unsigned >> node_of_graph; // 每个graph包含的节点id.
         vector<unsigned> n_postlist_per_graph; // 每个graph中有多少个postlist。所有postlist centroids对应的node 就是node_of_graph中的前若干个。并不在意每个postlist包含多少个node
-        vector<vector<unsigned>> adj_of_graph;
+        vector<vector<unsigned>> adjValues;
+        vector<vector<unsigned>> adjOffsets;
+//        vector<vector<unsigned>> adj_of_graph;
         vector<vector<unsigned>> eps_by_sec_graph; // 每个graph内，如果距离每个graph第二近，推荐的entrypoint。注意这里是graph内的local id
     };
 
@@ -70,7 +72,7 @@ namespace final_ns {
 //        void postlistSearch(const vec_t *query, unsigned int K, unsigned efSearch, unsigned pLook,
 //                            std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans);
 
-        void postlistGraphSearch(const vec_t *query, unsigned int K, unsigned gLook, unsigned pLook,unsigned efSearch,
+        void postlistGraphSearch(const vec_t *query, unsigned int K, unsigned gLook, unsigned pLook, unsigned efSearch,
                                  std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans);
 
         void graphSearch(const vec_t *query, unsigned int K, unsigned efSearch, unsigned gLook,
@@ -91,10 +93,12 @@ namespace final_ns {
         vector<unsigned> nodes;
         float *graphCentroids;
         vector<float> graphCentroidsPower;
-        vector<vector<int>> adjs;
+//        vector<vector<int>> adjs;
+        vector<vector<unsigned >> adjValues;
+        vector<vector<unsigned >> adjOffsets;
         VisitedTableUM *visitedTables = 0;
         // todo 这里用法改变
-        vector<unsigned > eps_by_sec_graph; // 尺寸nGraph*nGraph, 每个graph内，如果距离每个graph第二近，推荐的entrypoint。注意这里是graph内的local id
+        vector<unsigned> eps_by_sec_graph; // 尺寸nGraph*nGraph, 每个graph内，如果距离每个graph第二近，推荐的entrypoint。注意这里是graph内的local id
     };
 }
 

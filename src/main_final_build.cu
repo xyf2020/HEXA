@@ -23,8 +23,12 @@ int main() {
 //    unsigned pLook=50;
     unsigned K = 100;
     {
-//        final_ns::IndexBuilder<float> indexBuilder(dataFilename, nGraph, elePerPostList, outDegree, dev_list);
-//        indexBuilder.saveIndex(indexFilename);
+        Timer timer;
+        timer.start();
+        final_ns::IndexBuilder<float> indexBuilder(dataFilename, nGraph, elePerPostList, outDegree, dev_list);
+        timer.stop();
+        std::cout<<"build index took: "<<timer.formatted_time()<<std::endl;
+        indexBuilder.saveIndex(indexFilename);
     }
     final_ns::IndexSearcher<float, float, DistanceType::l2> indexSearcher(dataFilename, indexFilename);
     vector<float> query;

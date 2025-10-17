@@ -1724,6 +1724,57 @@ The main steps are as follows:
             }
         }
     }
+    // 统计出度，但是忽略了指向id<removeSmall的边
+    // gridDim(n/64), blockDim(64)
+    __global__ void
+    countOutDegree(unsigned n, unsigned out_degree, unsigned removeSmall, const unsigned *graph, unsigned *d_out) {
+        unsigned tid = blockIdx.x * blockDim.x + threadIdx.x;
+        if (tid < n) {
+            auto g = graph + tid * out_degree;
+            unsigned c = 0;
+            for (unsigned i = 0; i < out_degree; ++i) {
+                auto x = g[i];
+                if (x >= n) { break; }
+                c += (x >= removeSmall && x != tid);
+            }
+            d_out[tid] = c;
+        }
+    }
+
+    __global__ void
+    flattenGraph(unsigned n, unsigned out_degree, unsigned removeSmall, const unsigned *graph, const unsigned *offset,
+                 unsigned *flattenedGraph) {
+        unsigned tid = blockIdx.x * blockDim.x + threadIdx.x;
+        if (tid < n) {
+            auto g = graph + tid * out_degree;
+            auto f = flattenedGraph + offset[tid];
+            unsigned c = 0;
+            for (unsigned i = 0; i < out_degree; ++i) {
+                auto x = g[i];
+                if (x >= n) { break; }
+                if (x >= removeSmall && x != tid) {
+                    f[c++] = x;
+                }
+            }
+        }
+    }
+    // gridDim(n/32) blockDim(32)
+    __global__ void
+    reorderGraph(unsigned n, unsigned out_degree, const unsigned *graph, unsigned *newGraph, const unsigned *old_to_new) {
+        __shared__ unsigned nbs[MAX_K];
+        for (unsigned id = blockIdx.x * 32; id < min(n, blockIdx.x * 32 + 32); ++id) {
+            unsigned to = old_to_new[id];
+            for (unsigned i = threadIdx.x; i < out_degree; i += 32) {
+                unsigned vOld = graph[id * out_degree + i];
+//                newGraph[to * out_degree + i] = (vOld < n) ? old_to_new[vOld] : (~0u);
+                nbs[i]=(vOld < n) ? old_to_new[vOld] : (~0u);
+            }
+            bitonic_sort(out_degree,threadIdx.x,nbs);
+            for(unsigned i=threadIdx.x;i<out_degree;i+=32){
+                newGraph[to * out_degree + i]=nbs[i];
+            }
+        }
+    }
 
 // 每个线程对应一个GPU，每个线程调用一次该函数
 // out_degree： 最终graph的出度
@@ -2088,5 +2139,54 @@ The main steps are as follows:
         CHECK_CUDA_RETURN_CODE(cudaGetLastError());
         CUDA_FREE_ALL(reverse_distance_dev, reverse_num_dev, reverse_id_dev);
         std::cout << "reverse pruning done" << std::endl;
+    }
+
+    void
+    GNNDescent::getOffsetIndexedGraph(vector<unsigned int> &values, unsigned int *offsets, unsigned int removeHead) {
+        CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_id));
+        if (needSyncNsgPruning) {
+            nsgPruningSync();
+        }
+        unsigned *dev_offset;
+        unsigned *dev_values;
+        unsigned *dev_d_out;
+        CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_offset, sizeof(unsigned) * (points_num + 1)));
+        CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_d_out, sizeof(unsigned) * (points_num + 1)));
+        countOutDegree<<<NUM_ITER(points_num, 64), 64, 0, stream>>>(points_num, out_degree, removeHead, graph_dev,
+                                                                    dev_d_out);
+        CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(dev_offset, 0, sizeof(unsigned) * (points_num + 1)));
+        thrust::exclusive_scan(thrust::cuda::par.on(stream), thrust::device_ptr<unsigned>(dev_d_out),
+                               thrust::device_ptr<unsigned>(dev_d_out) + points_num + 1,
+                               thrust::device_ptr<unsigned>(dev_offset));
+        CHECK_CUDA_RETURN_CODE(
+                cudaMemcpyAsync(offsets, dev_offset, sizeof(unsigned) * (points_num + 1), cudaMemcpyDeviceToHost,
+                                stream));
+        CUDA_SYNC_STREAM(stream);
+        CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_values, sizeof(unsigned) * offsets[points_num]));
+        flattenGraph<<<NUM_ITER(points_num, 64), 64, 0, stream>>>(points_num, out_degree, removeHead, graph_dev,
+                                                                  dev_offset, dev_values);
+        values.resize(offsets[points_num]);
+        CHECK_CUDA_RETURN_CODE(cudaMemcpyAsync(values.data(), dev_values, offsets[points_num] * sizeof(unsigned),
+                                               cudaMemcpyDeviceToHost, stream));
+        CUDA_SYNC_STREAM(stream);
+        CUDA_FREE_ALL(dev_offset, dev_values, dev_d_out);
+    }
+
+    void GNNDescent::reorder(const unsigned int *old_to_new) {
+        CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_id));
+        if (needSyncNsgPruning) {
+            nsgPruningSync();
+        }
+        unsigned *dev_old_to_new, *dev_new_graph;
+        CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_old_to_new, sizeof(unsigned) * points_num));
+        CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_new_graph, sizeof(unsigned) * points_num * out_degree));
+        CHECK_CUDA_RETURN_CODE(
+                cudaMemcpyAsync(dev_old_to_new, old_to_new, sizeof(unsigned) * points_num, cudaMemcpyHostToDevice,
+                                stream));
+        reorderGraph<<<NUM_ITER(points_num, 32), 32, 0, stream>>>(points_num, out_degree, graph_dev, dev_new_graph,
+                                                                  dev_old_to_new);
+        CUDA_SYNC_STREAM(stream);
+        CUDA_FREE_ALL(graph_dev, dev_old_to_new);
+        graph_dev = dev_new_graph;
     }
 }
