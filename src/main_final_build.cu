@@ -22,14 +22,14 @@ int main() {
     unsigned efSearch = 400;
 //    unsigned pLook=50;
     unsigned K = 100;
-    {
-        Timer timer;
-        timer.start();
-        final_ns::IndexBuilder<float> indexBuilder(dataFilename, nGraph, elePerPostList, outDegree, dev_list);
-        timer.stop();
-        std::cout<<"build index took: "<<timer.formatted_time()<<std::endl;
-        indexBuilder.saveIndex(indexFilename);
-    }
+//    {
+//        Timer timer;
+//        timer.start();
+//        final_ns::IndexBuilder<float> indexBuilder(dataFilename, nGraph, elePerPostList, outDegree, dev_list);
+//        timer.stop();
+//        std::cout<<"build index took: "<<timer.formatted_time()<<std::endl;
+//        indexBuilder.saveIndex(indexFilename);
+//    }
     final_ns::IndexSearcher<float, float, DistanceType::l2> indexSearcher(dataFilename, indexFilename);
     vector<float> query;
     unsigned dim;

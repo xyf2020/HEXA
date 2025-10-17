@@ -93,11 +93,9 @@ namespace final_ns {
         vector<unsigned> nodes;
         float *graphCentroids;
         vector<float> graphCentroidsPower;
-//        vector<vector<int>> adjs;
         vector<vector<unsigned >> adjValues;
         vector<vector<unsigned >> adjOffsets;
         VisitedTableUM *visitedTables = 0;
-        // todo 这里用法改变
         vector<unsigned> eps_by_sec_graph; // 尺寸nGraph*nGraph, 每个graph内，如果距离每个graph第二近，推荐的entrypoint。注意这里是graph内的local id
     };
 }
