@@ -16,7 +16,11 @@ set(CMAKE_CUDA_STANDARD 20)
 set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --extended-lambda")
 add_compile_options(-msse3)
 add_compile_options(-mbmi -mbmi2)
-add_compile_options(-mavx512f)
+
+set(CUDA_NVCC_FLAGS ${CUDA_NVCC_FLAGS};-mavx512f -mfma)
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -mavx512f -mfma")
+
+set(CUDA_NVCC_FLAGS "${CUDA_NVCC_FLAGS} -Xcompiler -mno-amx-tile -Xcompiler -mno-amx-int8 -Xcompiler -mno-amx-bf16")
 
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3")
 set(CUDA_NVCC_FLAGS "${CUDA_NVCC_FLAGS} -O3")

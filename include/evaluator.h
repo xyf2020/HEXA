@@ -4,7 +4,8 @@
 
 #ifndef BI_INDEX_EVALUATOR_H
 #define BI_INDEX_EVALUATOR_H
-
+#include <cassert>
+#include <vector>
 #include <string>
 #include<fstream>
 #include <numeric>
@@ -12,7 +13,7 @@
 #include <unordered_set>
 #include <omp.h>
 
-using std::string;
+using std::string, std::vector;
 
 class Timer {
 public:
@@ -86,8 +87,8 @@ public:
     };
 
 private:
-    std::chrono::time_point<std::chrono::high_resolution_clock> start_time;
-    std::chrono::time_point<std::chrono::high_resolution_clock> end_time;
+    std::chrono::time_point <std::chrono::high_resolution_clock> start_time;
+    std::chrono::time_point <std::chrono::high_resolution_clock> end_time;
     bool running = false;
 };
 
@@ -106,9 +107,9 @@ public:
         auto g2 = in.tellg();
     }
 
-    [[maybe_unused]] double
-    evaluate(int k, const std::vector<std::vector<int>> &ans, int nThreads = omp_get_max_threads(),
-             std::vector<float> *detailRecall = nullptr) {
+//    detailRecall表示每个query的recall
+    double evaluate(int k, const std::vector <std::vector<int>> &ans, int nThreads = omp_get_max_threads(),
+                    std::vector<float> *detailRecall = nullptr) {
         assert(ans.size() <= nq);
         assert(k <= maxK);
         hits.resize(nq);
@@ -142,6 +143,53 @@ public:
         return avgRecall;
     }
 
+    // 按照每个K，每个groundtruth point是否被召回进行细致分析
+//    返回值 vector<vector<unsigned>> hits, miss. 外层分别表示对于每个k，内层表示每个groundtruth points。 注意相同的元素可能出现多次
+    double evaluateByGroundTruth(int k, const std::vector <std::vector<int>> &ans,
+                                 std::vector <std::vector<unsigned>> &hits_gt,
+                                 std::vector <std::vector<unsigned>> &miss_gt) {
+        hits_gt.clear();
+        miss_gt.clear();
+        hits_gt.resize(k);
+        miss_gt.resize(k);
+        vector <std::unordered_set<unsigned>> ans_set;
+        ans_set.resize(ans.size());
+#pragma omp parallel for
+        for (unsigned i = 0; i < ans.size(); ++i) {
+            ans_set[i].insert(ans[i].begin(), ans[i].end());
+        }
+#pragma omp parallel for
+        for (unsigned i = 0; i < k; ++i) {
+            for (unsigned j = 0; j < ans.size(); ++j) {
+                unsigned g = data[j * maxK + i];
+                if (ans_set[j].contains(g)) {
+                    hits_gt[i].push_back(g);
+                } else {
+                    miss_gt[i].push_back(g);
+                }
+            }
+        }
+        // 下面计算总recall
+        unsigned total_hit = 0;
+        unsigned total_miss = 0;
+#pragma omp parallel sections
+        {
+#pragma omp section
+            {
+                for (const auto &x: hits_gt) {
+                    total_hit += x.size();
+                }
+            }
+#pragma omp section
+            {
+                for (const auto &x: miss_gt) {
+                    total_miss += x.size();
+                }
+            };
+        };
+        return ((double) total_hit) / (total_hit + total_miss);
+    }
+
 private:
     int nq;
     int maxK;
@@ -169,18 +217,20 @@ namespace distributionAnalysis_ns {
         std::cout << "meanVal: " << meanVal << std::endl;
         double minVal = static_cast<double>(*(t.first));
         double maxVal = static_cast<double>(*(t.second));
-        if constexpr (std::is_integral_v<T>) {
+        if constexpr(std::is_integral_v < T > )
+        {
             nGap = std::min(nGap, (size_t) maxVal - (size_t) minVal + 1);
-        } else if constexpr (std::is_floating_point_v<T>) {
+        } else if constexpr(std::is_floating_point_v < T > )
+        {
 
         } else {
             assert(false && "data type not supported");
         }
         double gap = (maxVal - minVal + 1) / nGap;
-        std::vector<size_t> cnt(nGap, 0);
+        std::vector <size_t> cnt(nGap, 0);
         for (size_t i = 0; i < n; ++i) {
             double t = static_cast<double>(data[i]);
-            size_t idx = (size_t) ((t - minVal) / gap);
+            size_t idx = (size_t)((t - minVal) / gap);
             cnt[idx]++;
         }
         for (size_t i = 0; i < nGap; ++i) {

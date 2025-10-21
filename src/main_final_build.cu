@@ -21,7 +21,7 @@ int main() {
     unsigned outDegree = 64;
     unsigned efSearch = 400;
 //    unsigned pLook=50;
-    unsigned K = 100;
+    unsigned K = 1;
 //    {
 //        Timer timer;
 //        timer.start();
@@ -42,77 +42,64 @@ int main() {
         queryVecs.resize(nq * dim);
         queryIn.read((char *) queryVecs.data(), (size_t) nq * dim * sizeof(float));
     }
-    for (auto glook: {5, 10, 20, 30, 40, 50, 60}) {
-        vector<vector<int>> ans(nq);
-        for (auto &x: ans) {
-            x.reserve(100);
-        }
-        std::cout << "graph search, graph: " << glook << ", start querying" << std::endl;
-        Timer timer;
-        timer.start();
+    for(unsigned efSearch : {10,20,40,60,100}){
+        for (unsigned glook: {5, 10, 20, 30}) {
+            {
+                vector<vector<int>> ans(nq);
+                for (auto &x: ans) {
+                    x.reserve(K);
+                }
+                std::cout << "graph search, efSearch: " << efSearch << ", graph: " << glook << ", start querying"
+                          << std::endl;
+                Timer timer;
+                timer.start();
 #pragma omp parallel for
-        for (int iq = 0; iq < nq; ++iq) {
-            std::priority_queue<std::pair<float, unsigned>, std::vector<std::pair<float, unsigned>>, std::less<std::pair<float, unsigned>>> res;
+                for (int iq = 0; iq < nq; ++iq) {
+                    std::priority_queue<std::pair<float, unsigned>, std::vector<std::pair<float, unsigned>>, std::less<std::pair<float, unsigned>>> res;
+                    PRIORITY_QUEUE_RESERVE(res,K+1);
 //        indexSearcher.postlistSearch(queryVecs.data()+iq*dim,100,efSearch,pLook,res);
 //        indexSearcher.postlistGraphSearch(queryVecs.data()+iq*dim,K,efSearch,pLook,res);
-            indexSearcher.graphSearch(queryVecs.data() + iq * dim, K, efSearch, glook, res);
-            auto &a = ans[iq];
-            PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res, ele, { a.emplace_back(ele.second); });
-        }
-        timer.stop();
-        RecallEvaluator evaluator(gtFilename);
-        evaluator.evaluate(K, ans);
-        std::cout << "time: " << timer.formatted_time() << std::endl;
-    }
-
-//    {
-//        vector<vector<int>> ans(nq);
-//        for (auto &x: ans) {
-//            x.reserve(100);
-//        }
-//        std::cout << "postlist search, start querying" << std::endl;
-//        Timer timer;
-//        timer.start();
-//#pragma omp parallel for
-//        for (int iq = 0; iq < nq; ++iq) {
-//            std::priority_queue<std::pair<float, unsigned>, std::vector<std::pair<float, unsigned>>, std::less<std::pair<float, unsigned>>> res;
-//            indexSearcher.postlistSearch(queryVecs.data() + iq * dim, 100, efSearch, 100, res);
-////        indexSearcher.postlistGraphSearch(queryVecs.data()+iq*dim,K,efSearch,pLook,res);
-////            indexSearcher.graphSearch(queryVecs.data() + iq * dim, K, efSearch, pLook, res);
-//            auto &a = ans[iq];
-//            PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res, ele, { a.emplace_back(ele.second); });
-//        }
-//        timer.stop();
-//        RecallEvaluator evaluator(gtFilename);
-//        evaluator.evaluate(K, ans);
-//        std::cout << "time: " << timer.formatted_time() << std::endl;
-//    }
-
-    for (auto glook: {5, 10, 20, 30, 40, 50, 60}) {
-        vector<vector<int>> ans(nq);
-        for (auto &x: ans) {
-            x.reserve(100);
-        }
-        auto pLook = glook * 8;
-        std::cout << "postlist_graph search, glook: " << glook << ", pLook: " << pLook << ", start querying"
-                  << std::endl;
-        Timer timer;
-        timer.start();
+                    indexSearcher.graphSearch(queryVecs.data() + iq * dim, K, efSearch, glook, res);
+                    auto &a = ans[iq];
+                    PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res, ele, { a.emplace_back(ele.second); });
+                }
+                timer.stop();
+                std::cout << "time: " << timer.formatted_time() << std::endl;
+                std::cout << "recall@" << K << ":" << std::endl;
+                RecallEvaluator evaluator(gtFilename);
+                evaluator.evaluate(K, ans);
+                std::cout << std::endl;
+            }
+            {
+                vector<vector<int>> ans(nq);
+                for (auto &x: ans) {
+                    x.reserve(100);
+                }
+                auto pLook = glook * 6;
+                std::cout << "postlist_graph search, efSearch: " << efSearch << ", glook: " << glook << ", pLook: " << pLook
+                          << ", start querying"
+                          << std::endl;
+                Timer timer;
+                timer.start();
 #pragma omp parallel for
-        for (int iq = 0; iq < nq; ++iq) {
-            std::priority_queue<std::pair<float, unsigned>, std::vector<std::pair<float, unsigned>>, std::less<std::pair<float, unsigned>>> res;
+                for (int iq = 0; iq < nq; ++iq) {
+                    std::priority_queue<std::pair<float, unsigned>, std::vector<std::pair<float, unsigned>>, std::less<std::pair<float, unsigned>>> res;
+                    PRIORITY_QUEUE_RESERVE(res,K+1);
 //        indexSearcher.postlistSearch(queryVecs.data()+iq*dim,100,efSearch,pLook,res);
-            indexSearcher.postlistGraphSearch(queryVecs.data() + iq * dim, K, glook, pLook, efSearch, res);
+                    indexSearcher.postlistGraphSearch(queryVecs.data() + iq * dim, K, glook, pLook, efSearch, res);
 //            indexSearcher.graphSearch(queryVecs.data() + iq * dim, K, efSearch, pLook, res);
-            auto &a = ans[iq];
-            PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res, ele, { a.emplace_back(ele.second); });
+                    auto &a = ans[iq];
+                    PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res, ele, { a.emplace_back(ele.second); });
+                }
+                timer.stop();
+                std::cout << "time: " << timer.formatted_time() << std::endl;
+                std::cout << "recall@" << K << ":" << std::endl;
+                RecallEvaluator evaluator(gtFilename);
+                evaluator.evaluate(K, ans);
+                std::cout << std::endl;
+            }
         }
-        timer.stop();
-        RecallEvaluator evaluator(gtFilename);
-        evaluator.evaluate(K, ans);
-        std::cout << "time: " << timer.formatted_time() << std::endl;
     }
-
 
     return 0;
 }

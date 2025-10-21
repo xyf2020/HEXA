@@ -4,13 +4,15 @@
 
 #ifndef BI_INDEX_DISTANCE_UTILS_H
 #define BI_INDEX_DISTANCE_UTILS_H
+
 #include <cstdint>
 #include <string>
 #include <cassert>
 #include <xmmintrin.h>
 #include <pmmintrin.h>
 #include <smmintrin.h>
-#include <immintrin.h>
+//#include <avxintrin.h>
+//#include <immintrin.h>
 
 enum class DistanceType {
     l2,
@@ -24,6 +26,22 @@ namespace distance_utils {
                                                                                !std::is_same_v<res_t, float>))
     class QueryDistanceComputer {
     public:
+
+        class HighPreciseQuerier {
+        public:
+            HighPreciseQuerier(int dim, const res_t *query):dim(dim),query(query) {
+
+            }
+
+            res_t operator()(const vec_t *px) const {
+                return QueryDistanceComputer<vec_t, res_t, distType>::dist(query, px, dim);
+            }
+
+        protected:
+            int dim;
+            const res_t *query;
+        };
+
         class Querier {
         public:
             Querier(int dim, const res_t *query) : dim(dim), query(query), f(dim % 4 == 0) {
@@ -31,7 +49,7 @@ namespace distance_utils {
                 assert(reinterpret_cast<uintptr_t>(query) % 16 == 0);
             }
 
-            float operator()(const vec_t *px) const {
+            res_t operator()(const vec_t *px) const {
                 res_t res;
                 if (f && reinterpret_cast<uintptr_t>(px) % 16 == 0)[[likely]] {
                     if constexpr (std::is_same_v<res_t, float> && std::is_same_v<vec_t, float>) {
@@ -47,9 +65,12 @@ namespace distance_utils {
                             }
                             res128 = _mm_add_ps(res128, mx);
                         }
-                        res128 = _mm_hadd_ps(res128, res128);
-                        res128 = _mm_hadd_ps(res128, res128);
-                        _mm_store_ss(&res, res128);
+                        alignas(16) float res_arr[4];
+                        _mm_store_ps(res_arr, res128);
+                        res = res_arr[0] + res_arr[1] + res_arr[2] + res_arr[3];
+//                        res128 = _mm_hadd_ps(res128, res128);
+//                        res128 = _mm_hadd_ps(res128, res128);
+//                        _mm_store_ss(&res, res128);
                     } else if constexpr (std::is_same_v<res_t, int> && std::is_same_v<vec_t, uint8_t>) {
                         __m128i res128 = _mm_setzero_si128();
                         for (int d = 0; d < dim; d += 4) {
@@ -174,22 +195,31 @@ namespace distance_utils {
             if (!transpose && subDim == 4) {
                 makeDistBookSD4<transpose>(bytePerVec, query, pivots, distBook);
             } else if constexpr (transpose) {
-                assert(reinterpret_cast<uintptr_t>(distBook) % 64==0);
-                assert(reinterpret_cast<uintptr_t>(pivots) % 64==0);
+                assert(reinterpret_cast<uintptr_t>(distBook) % 64 == 0);
+                assert(reinterpret_cast<uintptr_t>(pivots) % 64 == 0);
                 for (int b = 0; b < bytePerVec; ++b) {
                     auto q = query + b * subDim; // (subDim,)
                     auto pv = pivots + b * 256 * subDim; // (subDim,256)
                     auto pr = distBook + b * 256; // (256,)
-#pragma unroll
-                    for (int i = 0; i < 256; i += 16) {
-                        __m512 mr = _mm512_setzero_ps();
+                    // todo change here
+#pragma unroll 8
+                    for (int i = 0; i < 256; i += 8) {
+//                        __m256  mr = _mm256_setzero_ps();
+//                        for (int d = 0; d < subDim; ++d) {
+//                            __m256  m1 = _mm256_load_ps(pv + d * 256 + i);
+//                            m1 = _mm256_sub_ps(m1, _mm256_set1_ps(q[d]));
+//                            m1 = _mm256_mul_ps(m1, m1);
+//                            mr = _mm256_add_ps(m1, mr);
+//                        }
+//                        _mm256_store_ps(pr + i, mr);
+                        __m128  mr = _mm_setzero_ps();  // 初始化128位零向量（4个float）
                         for (int d = 0; d < subDim; ++d) {
-                            __m512 m1 = _mm512_load_ps(pv + d * 256 + i);
-                            m1 = _mm512_sub_ps(m1, _mm512_set1_ps(q[d]));
-                            m1 = _mm512_mul_ps(m1, m1);
-                            mr = _mm512_add_ps(m1, mr);
+                            __m128  m1 = _mm_load_ps(pv + d * 256 + i);  // 加载128位向量（4个float）
+                            m1 = _mm_sub_ps(m1, _mm_set1_ps(q[d]));      // 向量减法（替换AVX的_mm256_sub_ps）
+                            m1 = _mm_mul_ps(m1, m1);                    // 向量乘法（替换AVX的_mm256_mul_ps）
+                            mr = _mm_add_ps(m1, mr);                    // 向量累加（替换AVX的_mm256_add_ps）
                         }
-                        _mm512_store_ps(pr + i, mr);
+                        _mm_store_ps(pr + i, mr);  // 存储128位结果（4个float）
                     }
                 }
             } else {

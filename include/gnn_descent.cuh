@@ -16,7 +16,8 @@ namespace gnn_descent {
 using std::vector;
 class GNNDescent {
 public:
-    GNNDescent(unsigned out_degree, unsigned points_num, unsigned dim, unsigned dev_id, const float *data);
+    // g表示自己所在的graph编号
+    GNNDescent(unsigned out_degree, unsigned points_num, unsigned dim, unsigned dev_id, const float *data,const float *graphCentroids=nullptr,unsigned nGraph=0,unsigned g=0);
 
     ~GNNDescent() {
         cudaStreamDestroy(stream);
@@ -51,6 +52,8 @@ protected:
     unsigned *graph_dev;
     float *nei_distance_dev;
     bool *nei_visit_dev;
+    half * envelop_half_dev=nullptr;
+
     const float *data;
 };
 

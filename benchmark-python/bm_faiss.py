@@ -1,6 +1,9 @@
 import faiss
 import numpy as np
 import os
+import datetime
+import logging
+import sys
 import time
 from tqdm import tqdm
 from memory_profiler import profile
@@ -142,8 +145,8 @@ def build_hnsw_index(fvecs_path, index_path, chunk_size=100000, M=16, efConstruc
 
     return index, build_time, index_size
 
-# @profile(precision=4)
-def evaluate_index(index_path, query_path, groundtruth_path, k=10, efSearch=100):
+# k_efSearch_list = [(k, efSearch), ]
+def evaluate_index(index_path, query_path, groundtruth_path, k_efSearch_list):
     """评估索引性能，带内存分析"""
     if not os.path.exists(index_path):
         raise FileNotFoundError(f"索引文件不存在: {index_path}")
@@ -155,7 +158,6 @@ def evaluate_index(index_path, query_path, groundtruth_path, k=10, efSearch=100)
     # 加载索引
     print(f"加载索引: {index_path}")
     index = faiss.read_index(index_path)
-    index.hnsw.efSearch = efSearch  # 设置查询时的探索参数
 
     # 读取查询向量
     print(f"读取查询向量: {query_path}")
@@ -173,42 +175,43 @@ def evaluate_index(index_path, query_path, groundtruth_path, k=10, efSearch=100)
         raise ValueError(f"查询数量与groundtruth数量不匹配: {queries.shape[0]} vs {groundtruth.shape[0]}")
 
     # 执行查询并计时
-    print(f"开始查询，k={k}, efSearch={efSearch}")
-    start_time = time.time()
-    distances, predictions = index.search(queries, k)
-    query_time = time.time() - start_time
-    print(f"查询完成，耗时: {query_time:.2f} 秒")
-    print(f"平均每个查询耗时: {query_time * 1000 / queries.shape[0]:.2f} 毫秒")
+    for idx, (k,efSearch) in enumerate([(1,1),]+k_efSearch_list):
+        start_time = time.time()
+        index.hnsw.efSearch = efSearch  # 设置查询时的探索参数
+        distances, predictions = index.search(queries, k)
+        query_time = time.time() - start_time
 
-    # 计算召回率
-    recall = 0.0
-    for i in range(queries.shape[0]):
-        # 计算预测结果与groundtruth的交集
-        pred_set = set(predictions[i])
-        gt_set = set(groundtruth[i, :k])  # 只取前k个groundtruth
-        intersection = pred_set & gt_set
-        recall += len(intersection) / min(k, len(gt_set))
+        # 计算召回率
+        recall = 0.0
+        for i in range(queries.shape[0]):
+            # 计算预测结果与groundtruth的交集
+            pred_set = set(predictions[i])
+            gt_set = set(groundtruth[i, :k])  # 只取前k个groundtruth
+            intersection = pred_set & gt_set
+            recall += len(intersection) / min(k, len(gt_set))
+        recall /= queries.shape[0]
+        if idx>0:
+            logging.info(f"({idx}), k={k}, efSearch={efSearch}, time: {query_time:.4f} sec, QPS: {queries.shape[0] / query_time:.2f}, recall@{k}: {recall:.4f}")
 
-    recall /= queries.shape[0]
-    print(f"召回率@k: {recall:.4f}")
 
-    return {
-        "query_time": query_time,
-        "avg_query_time_ms": query_time * 1000 / queries.shape[0],
-        "recall@k": recall
-    }
-
+current_time = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+log_filename = f"/home/xuyifei/projects/bi_index/test_data/benchmark_faiss/{current_time}.log"
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(message)s",  # 日志内容格式（含时间戳）
+    handlers=[
+        logging.FileHandler(log_filename, encoding="utf-8"),  # 写入带时间戳的文件
+        logging.StreamHandler()  # 输出到控制台
+    ]
+)
 
 if __name__ == "__main__":
     m = 64
-    K=100
-    efSearch=100
     efConstruction=200
     # base_filename="/home/xuyifei/ann_data/sift1m/sift1m_base.fvecs"
     # index_filename=f"/home/xuyifei/projects/bi_index/test_data/benchmark_faiss/sift1m_m{m}.faiss"
     # query_filename="/home/xuyifei/ann_data/sift1m/sift1m_query.fvecs"
     # gt_filename="/home/xuyifei/ann_data/sift1m/sift1m_groundtruth.ivecs"
-
     base_filename = "/home/xuyifei/ann_data/sift100m/base.fvecs"
     index_filename = f"/home/xuyifei/projects/bi_index/test_data/benchmark_faiss/sift100m_m{m}.faiss"
     query_filename = "/home/xuyifei/ann_data/sift100m/query.fvecs"
@@ -222,25 +225,15 @@ if __name__ == "__main__":
     #     M=int(m/2),
     #     efConstruction=efConstruction
     # )
-
-    print("\n===== 开始查询测试 (测量峰值内存) =====")
-    results = evaluate_index(
+    k_efSearch_list = [(1,5),(1,10),(1,20),(10,10),(10,30),(10,50), (10,70),(10,100), (100,100),(100,150),(100,200),(100,300),(100,400)]
+    print("\n===== 开始查询测试 =====")
+    evaluate_index(
         index_path=index_filename,
         query_path=query_filename,
         groundtruth_path=gt_filename,
-        k=K,
-        efSearch=efSearch
+        k_efSearch_list=k_efSearch_list
     )
 
-    print("\n===== 最终评估结果汇总 =====")
-    # print(f"索引构建时间: {build_time:.2f} 秒")
-    # print(f"索引文件大小: {index_size / (1024 * 1024):.2f} MB")
-    print(f"总查询时间: {results['query_time']:.2f} 秒")
-    print(f"平均查询时间: {results['avg_query_time_ms']:.2f} 毫秒")
-    print(f"召回率@{K}: {results['recall@k']:.4f}")
-    print("\n===== 峰值内存信息已在上方内存分析中显示 =====")
-
-#     ===== 开始构建索引 (测量峰值内存) =====
 # 检测到向量维度: 128
 # 创建HNSW索引，维度: 128, M: 32, efConstruction: 200
 # 检测到向量维度: 128
@@ -254,7 +247,7 @@ if __name__ == "__main__":
 # 索引已保存到: /home/xuyifei/projects/bi_index/test_data/benchmark_faiss/sift100m_m64.faiss
 # 索引文件大小: 74780.17 MB
 #
-# ===== 开始查询测试 (测量峰值内存) =====
+# ===== 开始查询测试 =====
 # 加载索引: /home/xuyifei/projects/bi_index/test_data/benchmark_faiss/sift100m_m64.faiss
 # 读取查询向量: /home/xuyifei/ann_data/sift100m/query.fvecs
 # 检测到向量维度: 128

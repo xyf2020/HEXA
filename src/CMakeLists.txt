@@ -107,3 +107,6 @@ foreach(param_set ${PARAM_SETS})
 endforeach()
 
 add_executable(final_build main_final_build.cu ${SOURCE_FILES})
+add_executable(final_analysis main_final_analysis.cu ${SOURCE_FILES})
+target_link_libraries(final_analysis PRIVATE Python::Python)
+target_include_directories(final_analysis PRIVATE ${Python_INCLUDE_DIRS} ${NUMPY_INCLUDE_DIR})

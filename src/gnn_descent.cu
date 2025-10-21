@@ -3,6 +3,8 @@
 //
 #include <thrust/reduce.h>
 #include <thrust/device_vector.h>
+#include <thrust/sequence.h>
+#include <thrust/sort.h>
 #include <iostream>
 #include <cuda.h>
 #include <cuda_runtime.h>
@@ -347,6 +349,83 @@ namespace gnn_descent {
         warp_sum(threadIdx.x, val);
         if (threadIdx.x == 0) {
             data_power[blockIdx.x] = val;
+        }
+    }
+
+    // gridDim(point_num) blockDim(32)
+    template<typename vec_t, typename res_t>
+    __global__ void cal_power_transfer_type(const vec_t *__restrict__ data_origin, half *__restrict__ data_half,
+                                            res_t *__restrict__ data_power, unsigned dim, float coe) {
+        data_origin += blockIdx.x * dim;
+        data_half += blockIdx.x * dim;
+        res_t pw{};
+        for (unsigned i = threadIdx.x; i < dim; i += 32) {
+            float v = static_cast<float>(data_origin[i]) * coe;
+            pw += static_cast<res_t>(v * v);
+            data_half[i] = __float2half(v);
+        }
+        warp_sum(threadIdx.x, pw);
+        if (threadIdx.x == 0) {
+            data_power[blockIdx.x] = pw;
+        }
+    }
+
+    // 下面的代码目的是，基于与包络线的距离
+    // data (n,dim), envelop (16,dim),ne可能小于16
+    // result(ne,n)
+    // gridDim(n/16), blockDim (32)
+    __global__ void make_distance_to_envelop(unsigned dim, unsigned n, unsigned ne, const half *__restrict__ data,
+                                             const half *__restrict__ envelop, float *__restrict__ result) {
+        __shared__ half smem[16 * 16 * 2];
+        unsigned id = blockIdx.x * 16;
+        if (id >= n) { return; }
+        wmma::fragment<wmma::matrix_a, 16, 16, 16, half, wmma::row_major> frag_a; //elp
+        wmma::fragment<wmma::matrix_b, 16, 16, 16, half, wmma::col_major> frag_b; // data
+        wmma::fragment<wmma::accumulator, 16, 16, 16, float> frag_acc;
+        wmma::fill_fragment(frag_acc, 0);
+        for (unsigned d = 0; d < dim; d += 16) {
+            // load a
+            if (ne == 16 && d + 16 <= dim) {
+                wmma::load_matrix_sync(frag_a, envelop + d, dim);
+            } else {
+                for (unsigned i = threadIdx.x / 16; i < 16; i += 2) {
+                    smem[i * 16 + threadIdx.x % 16] = (d + threadIdx.x % 16 < dim && i < ne) ? (envelop[i * dim + d +
+                                                                                                        threadIdx.x %
+                                                                                                        16]) : half{};
+                }
+                wmma::load_matrix_sync(frag_a, smem, 16);
+            }
+            // load b
+            if (id + 16 <= n && d + 16 <= dim) {
+                wmma::load_matrix_sync(frag_b, data + id * dim + d, dim);
+            } else {
+                for (unsigned i = threadIdx.x / 16; i < 16; i += 2) {
+                    smem[i * 16 + threadIdx.x % 16] = (d + threadIdx.x % 16 < dim && id + i < n) ? (data[
+                            (i + id) * dim + d + threadIdx.x % 16]) : half{};
+                }
+                wmma::load_matrix_sync(frag_b, smem, 16);
+            }
+            wmma::mma_sync(frag_acc, frag_a, frag_b, frag_acc);
+        }
+        if (ne == 16 && id + 16 <= n) {
+            wmma::store_matrix_sync(result + id, frag_acc, n, wmma::mem_row_major);
+        } else {
+            auto *fs = reinterpret_cast<float *>(smem);
+            wmma::store_matrix_sync(fs, frag_acc, 16, wmma::mem_row_major); //(ne,16)
+            for (unsigned i = threadIdx.x / 16; i < ne; i += 2) {
+                if (id + threadIdx.x % 16 < n) {
+                    result[i * n + id + threadIdx.x % 16] = fs[i * 16 + threadIdx.x % 16];
+                }
+            }
+        }
+    }
+
+
+    __global__ void mark_plus_one(const unsigned *__restrict__ indices, unsigned n, unsigned *values) {
+        unsigned id = blockIdx.x * blockDim.x + threadIdx.x;
+        unsigned step = gridDim.x * blockDim.x;
+        for (unsigned i = id; i < n; i += step) {
+            atomicAdd(values + indices[i], 1);
         }
     }
 
@@ -1760,18 +1839,19 @@ The main steps are as follows:
     }
     // gridDim(n/32) blockDim(32)
     __global__ void
-    reorderGraph(unsigned n, unsigned out_degree, const unsigned *graph, unsigned *newGraph, const unsigned *old_to_new) {
+    reorderGraph(unsigned n, unsigned out_degree, const unsigned *graph, unsigned *newGraph,
+                 const unsigned *old_to_new) {
         __shared__ unsigned nbs[MAX_K];
         for (unsigned id = blockIdx.x * 32; id < min(n, blockIdx.x * 32 + 32); ++id) {
             unsigned to = old_to_new[id];
             for (unsigned i = threadIdx.x; i < out_degree; i += 32) {
                 unsigned vOld = graph[id * out_degree + i];
 //                newGraph[to * out_degree + i] = (vOld < n) ? old_to_new[vOld] : (~0u);
-                nbs[i]=(vOld < n) ? old_to_new[vOld] : (~0u);
+                nbs[i] = (vOld < n) ? old_to_new[vOld] : (~0u);
             }
-            bitonic_sort(out_degree,threadIdx.x,nbs);
-            for(unsigned i=threadIdx.x;i<out_degree;i+=32){
-                newGraph[to * out_degree + i]=nbs[i];
+            bitonic_sort(out_degree, threadIdx.x, nbs);
+            for (unsigned i = threadIdx.x; i < out_degree; i += 32) {
+                newGraph[to * out_degree + i] = nbs[i];
             }
         }
     }
@@ -1906,15 +1986,15 @@ The main steps are as follows:
     }
 
     GNNDescent::GNNDescent(unsigned out_degree, unsigned int points_num, unsigned int dim, unsigned int dev_id,
-                           const float *data) : dev_id(dev_id), points_num(points_num), dim(dim),
-                                                out_degree(out_degree), data(data) {
+                           const float *data, const float *graphCentroids, unsigned nGraph, unsigned g) : dev_id(
+            dev_id), points_num(points_num), dim(dim),
+                                                                                                          out_degree(
+                                                                                                                  out_degree),
+                                                                                                          data(data) {
         CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_id));
         cudaStreamCreate(&stream);
         cudaMalloc((void **) &data_power_dev, points_num * sizeof(float));
         cudaMalloc((void **) &data_dev, points_num * dim * sizeof(half));
-        cudaMalloc((void **) &graph_dev, points_num * out_degree * sizeof(unsigned));
-        cudaMalloc((void **) &nei_distance_dev, points_num * out_degree * sizeof(float));
-        cudaMalloc((void **) &nei_visit_dev, points_num * out_degree * sizeof(bool));
         float tmp_ave = 0.0;
         for (unsigned i = 0; i < std::max(points_num, dim) * 2; i++)
             tmp_ave += abs(data[i]);
@@ -1928,16 +2008,91 @@ The main steps are as follows:
             tmp_ave /= 2;
             norm_factor /= 2;
         }
-        half *data_half = new half[points_num * dim];
-        for (unsigned i = 0; i < points_num * dim; i++) {
-            data_half[i] = __float2half(data[i] * norm_factor);
+//        half *data_half = new half[points_num * dim];
+//        for (unsigned i = 0; i < points_num * dim; i++) {
+//            data_half[i] = __float2half(data[i] * norm_factor);
+//        }
+//        cudaMemcpyAsync(data_dev, data_half, points_num * dim * sizeof(half), cudaMemcpyHostToDevice, stream);
+//        cal_power<<<points_num, 32, 0, stream>>>(data_dev, data_power_dev, dim);
+//        CUDA_SYNC_STREAM(stream);
+//        delete[] data_half;
+        float *dev_data_origin;
+        CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_data_origin, sizeof(float) * points_num * dim));
+        CHECK_CUDA_RETURN_CODE(
+                cudaMemcpyAsync(dev_data_origin, data, sizeof(float) * points_num * dim, cudaMemcpyHostToDevice,
+                                stream));
+        cal_power_transfer_type<<<points_num, 32, 0, stream>>>(dev_data_origin, data_dev, data_power_dev, dim,
+                                                               norm_factor);
+        if (graphCentroids) {
+            float *envelop = nullptr;
+            envelop = (float *) malloc((nGraph - 1) * dim * sizeof(float));
+            float avg = 0.0f;
+            for (unsigned i = 0; i < nGraph; ++i) {
+                if (i != g) {
+                    for (unsigned d = 0; d < dim; ++d) {
+                        envelop[(i - (i >= g)) * dim + d] = graphCentroids[g * dim + d] - graphCentroids[i * dim + d];
+                        avg += abs(envelop[(i - (i >= g)) * dim + d]);
+                    }
+                }
+            }
+            avg /= (float) (nGraph - 1) * dim;
+            float coe = 1.0f;
+            while (avg > 2.0) {
+                avg /= 2.0;
+                coe /= 2.0;
+            }
+            while (avg < 0.5) {
+                avg *= 2;
+                coe *= 2;
+            }
+            half *envelop_half = (half *) malloc(sizeof(half) * dim * (nGraph - 1));
+            for (unsigned i = 0; i < (nGraph - 1) * dim; ++i) {
+                envelop_half[i] = __float2half(envelop[i] * coe);
+            }
+            CHECK_CUDA_RETURN_CODE(cudaMalloc(&envelop_half_dev, sizeof(half) * (nGraph - 1) * dim));
+            CHECK_CUDA_RETURN_CODE(cudaMemcpyAsync(envelop_half_dev, envelop_half, sizeof(half) * (nGraph - 1) * dim,
+                                                   cudaMemcpyHostToDevice, stream));
+            if (dim < 18) {
+                CUDA_SYNC_STREAM(stream);
+                CUDA_FREE_ALL(dev_data_origin);
+                CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_data_origin, sizeof(float) * points_num * (dim + 2)));
+            }
+            cudaDeviceProp prop;
+            cudaGetDeviceProperties(&prop, dev_id);
+            unsigned *dev_p1 = reinterpret_cast<unsigned *>(dev_data_origin + points_num * dim); // 辅助排序
+            unsigned *dev_p2 = reinterpret_cast<unsigned *>(dev_p1 + points_num); // 标记
+            CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(dev_p2, 0, sizeof(unsigned) * points_num));
+            for (unsigned i = 0; i < nGraph - 1; i += 16) {
+                make_distance_to_envelop<<<NUM_ITER(points_num, 16), 16, 0, stream>>>(dim, points_num,
+                                                                                      std::min(16u, nGraph - 1 - i),
+                                                                                      data_dev,
+                                                                                      envelop_half_dev + i * dim,
+                                                                                      dev_data_origin);
+                for (unsigned j = 0; j < std::min(16u, nGraph - 1 - i); ++j) {
+                    thrust::sequence(thrust::cuda::par.on(stream), dev_p1, dev_p1 + points_num, 0);
+                    thrust::sort_by_key(thrust::cuda::par.on(stream), dev_data_origin + j * points_num,
+                                        dev_data_origin + (j + 1) * points_num, dev_p1);
+                    // 保存数量 points_num/(nGraph-1)/10
+                    mark_plus_one<<<2 * prop.multiProcessorCount, 1024, 0, stream>>>(dev_p1,
+                                                                                     NUM_ITER(points_num,
+                                                                                              (nGraph - 1) * 10),
+                                                                                     dev_p2);
+                }
+            }
+            // 现在命中次数已经被标记过了，下面计算alpha
+            // todo 计算alpha
+            free(envelop);
+            free(envelop_half);
         }
-        cudaMemcpyAsync(data_dev, data_half, points_num * dim * sizeof(half), cudaMemcpyHostToDevice, stream);
-        cal_power<<<points_num, 32, 0, stream>>>(data_dev, data_power_dev, dim);
+
+        CUDA_SYNC_STREAM(stream);
+        CUDA_FREE_ALL(dev_data_origin);
+        cudaMalloc((void **) &graph_dev, points_num * out_degree * sizeof(unsigned));
+        cudaMalloc((void **) &nei_distance_dev, points_num * out_degree * sizeof(float));
+        cudaMalloc((void **) &nei_visit_dev, points_num * out_degree * sizeof(bool));
         initialize_graph<<<points_num, 32, 0, stream>>>(graph_dev, points_num, nei_distance_dev, nei_visit_dev,
                                                         out_degree);
         CUDA_SYNC_STREAM(stream);
-        delete[] data_half;
     }
 
     void GNNDescent::buildGraph(unsigned int iter) {
