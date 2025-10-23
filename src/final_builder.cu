@@ -19,7 +19,7 @@
 namespace final_ns {
     template<typename vec_t>
     IndexBuilder<vec_t>::IndexBuilder(const string &dataFilename, unsigned nGraph, unsigned elePerPostList,
-                                      unsigned out_degree, const vector<unsigned> &dev_list)
+                                      unsigned out_degree, const vector<unsigned> &dev_list,float maxAlpha)
             : dataFilename(dataFilename), nGraph(nGraph), elePerPostList(elePerPostList), dev_list(dev_list),
               out_degree(out_degree) {
         FileVectorReader<vec_t> reader(dataFilename);
@@ -289,7 +289,7 @@ namespace final_ns {
             }
             {
                 gnn_descent::GNNDescent gnnDescent(out_degree, nodes.size(), dim, dev_list[omp_get_thread_num()],
-                                                   gData_reordered.data());
+                                                   gData_reordered.data(), ((maxAlpha>=1.1f && maxAlpha<5.0f)? topCentroids.data() : nullptr),nGraph,g,maxAlpha,nInnerThread);
                 gnnDescent.buildGraph(10);
                 vector<unsigned> eps(n_postlist);
                 std::iota(eps.data(), eps.data() + n_postlist, 0);

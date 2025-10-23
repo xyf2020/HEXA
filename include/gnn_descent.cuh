@@ -7,6 +7,7 @@
 
 #include <cuda.h>
 #include <cuda_fp16.h>
+#include <vector>
 #include "cuda_utils.cuh"
 
 namespace gnn_descent {
@@ -14,25 +15,28 @@ namespace gnn_descent {
     half2 x, y;
 };
 using std::vector;
+
 class GNNDescent {
 public:
     // g表示自己所在的graph编号
-    GNNDescent(unsigned out_degree, unsigned points_num, unsigned dim, unsigned dev_id, const float *data,const float *graphCentroids=nullptr,unsigned nGraph=0,unsigned g=0);
+    GNNDescent(unsigned out_degree, unsigned points_num, unsigned dim, unsigned dev_id, const float *data,
+               const float *graphCentroids = nullptr, unsigned nGraph = 0, unsigned g = 0, float max_alpha = 1.0f,unsigned nOmpThread=1);
 
     ~GNNDescent() {
         cudaStreamDestroy(stream);
-        CUDA_FREE_ALL(data_dev, data_power_dev, graph_dev, nei_distance_dev, nei_visit_dev);
+        CUDA_FREE_ALL(data_dev, data_power_dev, graph_dev, nei_distance_dev, nei_visit_dev,alphas_dev);
     }
 
     void buildGraph(unsigned iter);
 
     void getGraph(unsigned *graph);
 
-    void nsgPruning(const unsigned *eps, unsigned times = 1,bool async=false);
+    void nsgPruning(const unsigned *eps, unsigned times = 1, bool async = false);
 
     void nsgPruningSync();
+
     // removeHead指的是，删除编号小于removeHead的节点的入边
-    void getOffsetIndexedGraph(std::vector<unsigned> &values, unsigned *offsets, unsigned removeHead=0);
+    void getOffsetIndexedGraph(std::vector<unsigned> &values, unsigned *offsets, unsigned removeHead = 0);
 
     // 修改graph和nei_distance，但是nei_visit失效
     void reversePruning(float threshold);
@@ -40,7 +44,7 @@ public:
     void reorder(const unsigned *old_to_new);
 
 protected:
-    bool needSyncNsgPruning=false;
+    bool needSyncNsgPruning = false;
     std::vector<void *> nsgSyncFreePtrs;
     unsigned dim;
     unsigned points_num;
@@ -52,7 +56,7 @@ protected:
     unsigned *graph_dev;
     float *nei_distance_dev;
     bool *nei_visit_dev;
-    half * envelop_half_dev=nullptr;
+    float *alphas_dev = nullptr;
 
     const float *data;
 };

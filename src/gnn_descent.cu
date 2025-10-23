@@ -2,9 +2,11 @@
 // Created by xuyifei on 25-9-15.
 //
 #include <thrust/reduce.h>
+#include <thrust/extrema.h>
 #include <thrust/device_vector.h>
 #include <thrust/sequence.h>
 #include <thrust/sort.h>
+#include<thrust/transform.h>
 #include <iostream>
 #include <cuda.h>
 #include <cuda_runtime.h>
@@ -17,6 +19,7 @@
 #include <vector>
 #include <map>
 #include <string>
+#include <format>
 #include "gnn_descent.cuh"
 #include "cuda_utils.cuh"
 #include "distance_utils.h"
@@ -1448,6 +1451,20 @@ The main steps are as follows:
         return __shfl_sync(0xffff'ffff, f, 0, 32);
     }
 
+    __forceinline__ __device__ float warp_ip_dist(unsigned laneid, unsigned dim, const half *x, const half *y) {
+        half2 val{};
+        for (unsigned i = laneid; i < dim / 2; i += 32) {
+            val = __hfma2(reinterpret_cast<const half2 *>(x)[i], reinterpret_cast<const half2 *>(y)[i], val);
+        }
+        float f = __half2float(val.x) + __half2float(val.y);
+#pragma unroll
+        for (unsigned lane_mask = 16; lane_mask > 0; lane_mask >>= 1) {
+            f += __shfl_down_sync(0xffff'ffff, f, lane_mask, 32);
+        }
+        return __shfl_sync(0xffff'ffff, f, 0, 32);
+
+    }
+
     // 从ep到tar的路径，tar也就是blockIdx.x. n是gridDim.x, ep是eps[blockIdx.x]
     // gridDim(n) blockDim(32,x)
     // 下面采用简化的计算方法。在smem中存储所有explored过的节点id；计算过距离但是还没有explored过的节点的id和距离cdd。每次explore的时候从cdd数组中选择元素
@@ -1665,7 +1682,8 @@ The main steps are as follows:
     //blockDim (32,x)
     __global__ void
     rng_update(unsigned K, unsigned dim, unsigned *graph, float *nei_dist, unsigned *reverse_id, float *reverse_dist,
-               unsigned *reverse_num, const half *__restrict__ data) {
+               unsigned *reverse_num, const half *__restrict__ data, const float *__restrict__ data_power) {
+        __shared__ half vec_shared[MAX_DIM];
         __shared__ unsigned id_shared[MAX_K + RESERVENUM];
         __shared__ float dist_shared[MAX_K + RESERVENUM];
         __shared__ unsigned id_shared_2[RESERVENUM];
@@ -1742,11 +1760,17 @@ The main steps are as follows:
         for (unsigned i = 1; i < old_nei_num && new_nei_num < K; ++i) {
             assert(new_nei_num <= i);
             unsigned to_ins = id_shared[i];
+            float to_ins_power = data_power[to_ins];
             assert(to_ins < gridDim.x);
+            for (unsigned j = tid; j < dim; j += blockDim.x * blockDim.y) {
+                vec_shared[j] = data[to_ins * dim + j];
+            }
+            __syncthreads();
             // 下边遍历已经final中的所有点
             for (unsigned j = threadIdx.y; j < new_nei_num && !skip_shared; j += blockDim.y) {
                 unsigned inserted = id_shared_2[j];
-                float d = warp_l2_dist(threadIdx.x, dim, data + to_ins * dim, data + dim * inserted);
+                float d = to_ins_power + data_power[inserted] -
+                          2 * warp_ip_dist(threadIdx.x, dim, vec_shared, data + dim * inserted);
                 if (d < (dist_shared_2[j] + dist_shared[i]) / 2) {
                     if (threadIdx.x == 0) {
                         skip_shared = true;
@@ -1775,6 +1799,133 @@ The main steps are as follows:
             nei_dist[blockIdx.x * K + i] = (i < new_nei_num) ? dist_shared_2[i] : FLT_MAX;
         }
     }
+
+
+    // reverse 每行NUMRESERVE，graph每行K
+    //blockDim (32,x)
+    __global__ void
+    rng_update(unsigned K, unsigned dim, unsigned *graph, float *nei_dist, unsigned *reverse_id, float *reverse_dist,
+               unsigned *reverse_num, const half *__restrict__ data, const float *__restrict__ data_power,
+               const float *__restrict__ alphas) {
+        __shared__ half vec_shared[MAX_DIM];
+        __shared__ unsigned id_shared[MAX_K + RESERVENUM];
+        __shared__ float dist_shared[MAX_K + RESERVENUM];
+        __shared__ unsigned id_shared_2[RESERVENUM];
+        __shared__ float dist_shared_2[RESERVENUM];
+        __shared__ unsigned old_cnt_shared;
+        __shared__ unsigned new_cnt_shared;
+        __shared__ bool skip_shared;
+        unsigned new_nei_num = min(RESERVENUM, reverse_num[blockIdx.x]);
+        if (new_nei_num == 0) { return; }
+        unsigned tid = threadIdx.x + threadIdx.y * blockDim.x;
+        if (tid == 0) {
+            old_cnt_shared = K;
+            new_cnt_shared = 0;
+        }
+        for (unsigned i = tid; i < new_nei_num; i += blockDim.x * blockDim.y) {
+            id_shared_2[i] = reverse_id[blockIdx.x * RESERVENUM + i];
+            dist_shared_2[i] = reverse_dist[blockIdx.x * RESERVENUM + i];
+        }
+        __syncthreads();
+        for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
+            unsigned id = graph[blockIdx.x * K + i];
+            if (id >= gridDim.x) {
+                atomicMin(&old_cnt_shared, i);
+                break;
+            }
+            id_shared[i] = id;
+            dist_shared[i] = nei_dist[blockIdx.x * K + i];
+        }
+        __syncthreads();
+        // 现在old_nei_numt装的是graph中原本的邻居数目，也就是此时id_shared中的有效元素数目
+        unsigned old_nei_num = old_cnt_shared;
+        // old 按照id升序排列
+        bitonic_sort(old_nei_num, tid, id_shared, dist_shared);
+        bitonic_sort(new_nei_num, tid, id_shared_2, dist_shared_2);
+        // 遍历所有新插入的节点，去重
+        for (unsigned i = tid; i < new_nei_num; i += blockDim.x * blockDim.y) {
+            unsigned nb = id_shared_2[i];
+            assert(nb < gridDim.x);
+            if (nb != blockIdx.x && (i == 0 || id_shared_2[i - 1] != nb)) {
+                bool dup = old_nei_num != 0 && nb >= id_shared[0] && nb <= id_shared[old_nei_num - 1];
+                if (dup) {
+                    unsigned tmp = old_nei_num, res_id = 0;
+                    while (tmp > 1) {
+                        unsigned halfsize = tmp / 2;
+                        unsigned cand = id_shared[res_id + halfsize];
+                        res_id += (cand <= nb) ? halfsize : 0;
+                        tmp -= halfsize;
+                    }
+                    res_id += id_shared[res_id] < nb;
+                    dup = res_id < old_nei_num && id_shared[res_id] == nb;
+                }
+                if (!dup) {
+                    unsigned pos = atomicAdd(&new_cnt_shared, 1);
+                    assert(old_nei_num + pos < K + RESERVENUM);
+                    id_shared[old_nei_num + pos] = nb;
+                    dist_shared[old_nei_num + pos] = dist_shared_2[i];
+                }
+            }
+        }
+        __syncthreads();
+        new_nei_num = new_cnt_shared;
+        if (new_nei_num == 0) { return; }
+        old_nei_num += new_nei_num;
+        bitonic_sort(old_nei_num, tid, dist_shared, id_shared);
+        // 下面把final结果装入id_shared2中
+        if (tid == 0) {
+            id_shared_2[0] = id_shared[0];
+            assert(id_shared[0] < gridDim.x);
+            dist_shared_2[0] = dist_shared[0];
+            skip_shared = false;
+        }
+        new_nei_num = 1;
+        __syncthreads();
+        float ctr_alpha = alphas[blockIdx.x];
+        for (unsigned i = 1; i < old_nei_num && new_nei_num < K; ++i) {
+            assert(new_nei_num <= i);
+            unsigned to_ins = id_shared[i];
+            for (unsigned j = tid; j < dim; j += blockDim.x * blockDim.y) {
+                vec_shared[j] = data[to_ins * dim + j];
+            }
+            __syncthreads();
+            float to_ins_power = data_power[to_ins];
+            float alpha = ctr_alpha * alphas[to_ins]*2.0f;
+            assert(to_ins < gridDim.x);
+            // 下边遍历已经final中的所有点
+            for (unsigned j = threadIdx.y; j < new_nei_num && !skip_shared; j += blockDim.y) {
+                unsigned inserted = id_shared_2[j];
+                float d = to_ins_power + data_power[inserted] -
+                          2.0f * warp_ip_dist(threadIdx.x, dim, vec_shared, data + dim * inserted);
+                if (d * alpha < (dist_shared[i]+dist_shared_2[j])) {
+                    if (threadIdx.x == 0) {
+                        skip_shared = true;
+                    }
+                    break;
+                }
+            }
+            __syncthreads();
+            if (!skip_shared) {
+                if (tid == 0) {
+                    assert(to_ins < gridDim.x);
+                    id_shared_2[new_nei_num] = to_ins;
+                    dist_shared_2[new_nei_num] = dist_shared[i];
+                }
+                new_nei_num++;
+            } else {
+                __syncthreads();
+                if (tid == 0) {
+                    skip_shared = false;
+                }
+            }
+            __syncthreads();
+        }
+        for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
+            graph[blockIdx.x * K + i] = (i < new_nei_num) ? id_shared_2[i] : 0xffff'ffff;
+            nei_dist[blockIdx.x * K + i] = (i < new_nei_num) ? dist_shared_2[i] : FLT_MAX;
+        }
+    }
+
     //gridDim(n/32), blockDim(32)
     __global__ void
     countInOutDegree(unsigned n, unsigned out_degree, const unsigned *graph, unsigned *d_outs, unsigned *d_in) {
@@ -1855,6 +2006,17 @@ The main steps are as follows:
             }
         }
     }
+
+    struct MakeAlpha {
+        const float t;
+        const unsigned clip;
+
+        __host__ __device__ MakeAlpha(float t, unsigned clip) : t(t), clip(clip) {}
+
+        __host__ __device__ float operator()(unsigned x) const {
+            return 1.0f + (float) ((x < clip) ? x : clip) * t;
+        }
+    };
 
 // 每个线程对应一个GPU，每个线程调用一次该函数
 // out_degree： 最终graph的出度
@@ -1986,11 +2148,9 @@ The main steps are as follows:
     }
 
     GNNDescent::GNNDescent(unsigned out_degree, unsigned int points_num, unsigned int dim, unsigned int dev_id,
-                           const float *data, const float *graphCentroids, unsigned nGraph, unsigned g) : dev_id(
-            dev_id), points_num(points_num), dim(dim),
-                                                                                                          out_degree(
-                                                                                                                  out_degree),
-                                                                                                          data(data) {
+                           const float *data, const float *graphCentroids, unsigned nGraph, unsigned g, float max_alpha,
+                           unsigned nOmpThread)
+            : dev_id(dev_id), points_num(points_num), dim(dim), out_degree(out_degree), data(data) {
         CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_id));
         cudaStreamCreate(&stream);
         cudaMalloc((void **) &data_power_dev, points_num * sizeof(float));
@@ -1999,14 +2159,14 @@ The main steps are as follows:
         for (unsigned i = 0; i < std::max(points_num, dim) * 2; i++)
             tmp_ave += abs(data[i]);
         tmp_ave /= std::max(points_num, dim) * 2;
-        float norm_factor = 1.0;
-        while (tmp_ave < 0.5) {
-            tmp_ave *= 2;
-            norm_factor *= 2;
+        float norm_factor = 1.0f;
+        while (tmp_ave <= 0.5f) {
+            tmp_ave *= 2.0f;
+            norm_factor *= 2.0f;
         }
-        while (tmp_ave > 2) {
-            tmp_ave /= 2;
-            norm_factor /= 2;
+        while (tmp_ave >= 2.0f) {
+            tmp_ave /= 2.0f;
+            norm_factor /= 2.0f;
         }
 //        half *data_half = new half[points_num * dim];
 //        for (unsigned i = 0; i < points_num * dim; i++) {
@@ -2024,44 +2184,45 @@ The main steps are as follows:
         cal_power_transfer_type<<<points_num, 32, 0, stream>>>(dev_data_origin, data_dev, data_power_dev, dim,
                                                                norm_factor);
         if (graphCentroids) {
-            float *envelop = nullptr;
-            envelop = (float *) malloc((nGraph - 1) * dim * sizeof(float));
-            float avg = 0.0f;
+            float *envelop = (float *) malloc((nGraph - 1) * dim * sizeof(float));
+            half *envelop_half = (half *) malloc(sizeof(half) * dim * (nGraph - 1));
+#pragma omp parallel for num_threads(nOmpThread)
             for (unsigned i = 0; i < nGraph; ++i) {
                 if (i != g) {
+                    float avg = 0.0f;
                     for (unsigned d = 0; d < dim; ++d) {
                         envelop[(i - (i >= g)) * dim + d] = graphCentroids[g * dim + d] - graphCentroids[i * dim + d];
                         avg += abs(envelop[(i - (i >= g)) * dim + d]);
                     }
+                    avg /= (float) dim;
+                    float coe = 1.0f;
+                    while (avg >= 2.0f) {
+                        avg /= 2.0f;
+                        coe /= 2.0f;
+                    }
+                    while (avg <= 0.5f) {
+                        avg *= 2.0f;
+                        coe *= 2.0f;
+                    }
+                    for (unsigned d = 0; d < dim; ++d) {
+                        envelop_half[(i - (i >= g)) * dim + d] = __float2half(envelop[(i - (i >= g)) * dim + d] * coe);
+                    }
                 }
             }
-            avg /= (float) (nGraph - 1) * dim;
-            float coe = 1.0f;
-            while (avg > 2.0) {
-                avg /= 2.0;
-                coe /= 2.0;
-            }
-            while (avg < 0.5) {
-                avg *= 2;
-                coe *= 2;
-            }
-            half *envelop_half = (half *) malloc(sizeof(half) * dim * (nGraph - 1));
-            for (unsigned i = 0; i < (nGraph - 1) * dim; ++i) {
-                envelop_half[i] = __float2half(envelop[i] * coe);
-            }
+            half *envelop_half_dev = nullptr;
             CHECK_CUDA_RETURN_CODE(cudaMalloc(&envelop_half_dev, sizeof(half) * (nGraph - 1) * dim));
             CHECK_CUDA_RETURN_CODE(cudaMemcpyAsync(envelop_half_dev, envelop_half, sizeof(half) * (nGraph - 1) * dim,
                                                    cudaMemcpyHostToDevice, stream));
             if (dim < 18) {
                 CUDA_SYNC_STREAM(stream);
                 CUDA_FREE_ALL(dev_data_origin);
-                CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_data_origin, sizeof(float) * points_num * (dim + 2)));
+                CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_data_origin, sizeof(float) * points_num * (18)));
             }
             cudaDeviceProp prop;
             cudaGetDeviceProperties(&prop, dev_id);
-            unsigned *dev_p1 = reinterpret_cast<unsigned *>(dev_data_origin + points_num * dim); // 辅助排序
+            unsigned *dev_p1 = reinterpret_cast<unsigned *>(dev_data_origin + points_num * 16); // 辅助排序
             unsigned *dev_p2 = reinterpret_cast<unsigned *>(dev_p1 + points_num); // 标记
-            CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(dev_p2, 0, sizeof(unsigned) * points_num));
+            CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(dev_p2, 0, sizeof(unsigned) * points_num, stream));
             for (unsigned i = 0; i < nGraph - 1; i += 16) {
                 make_distance_to_envelop<<<NUM_ITER(points_num, 16), 16, 0, stream>>>(dim, points_num,
                                                                                       std::min(16u, nGraph - 1 - i),
@@ -2080,12 +2241,36 @@ The main steps are as follows:
                 }
             }
             // 现在命中次数已经被标记过了，下面计算alpha
-            // todo 计算alpha
+            float t = sqrt(max_alpha);
+            CHECK_CUDA_RETURN_CODE(cudaMalloc(&alphas_dev, sizeof(float) * points_num));
+            if (!alphas_dev) { std::terminate(); }
+            thrust::device_ptr<unsigned> dev_p2_thr = thrust::device_pointer_cast(dev_p2);
+            unsigned max_hit = *thrust::max_element(thrust::cuda::par.on(stream), dev_p2_thr, dev_p2_thr + points_num);
+            constexpr unsigned clip = 6;
+            max_hit = std::min(max_hit, clip);
+            t = (t - 1.0f) / max_hit;
+            thrust::device_ptr<float> alphas_dev_thr = thrust::device_pointer_cast(alphas_dev);
+            // 之后alpha_dev元素等于1.0+hit*t
+            thrust::transform(thrust::cuda::par.on(stream), dev_p2_thr, dev_p2_thr + points_num, alphas_dev_thr,
+                              MakeAlpha(t, clip));
+//            {
+//                auto it = thrust::minmax_element(thrust::cuda::par.on(stream), alphas_dev_thr,
+//                                                 alphas_dev_thr + points_num);
+//                float min_val = *(it.first);
+//                float max_val = *(it.second);
+//                float mean =
+//                        thrust::reduce(thrust::cuda::par.on(stream), alphas_dev_thr, alphas_dev_thr + points_num, 0.0) /
+//                        points_num;
+//                std::cout << std::format("graph: {}, alpha: ({:.3f} ~ {:.3f}), mean {:.3f}", g, min_val, max_val, mean)
+//                          << std::endl;
+//            }
+            CUDA_SYNC_STREAM(stream);
             free(envelop);
             free(envelop_half);
+            CUDA_FREE_ALL(envelop_half_dev);
+        } else {
+            CUDA_SYNC_STREAM(stream);
         }
-
-        CUDA_SYNC_STREAM(stream);
         CUDA_FREE_ALL(dev_data_origin);
         cudaMalloc((void **) &graph_dev, points_num * out_degree * sizeof(unsigned));
         cudaMalloc((void **) &nei_distance_dev, points_num * out_degree * sizeof(float));
@@ -2211,8 +2396,17 @@ The main steps are as follows:
         // reverse pruning
         sampleReverse<<<points_num, out_degree, 0, stream>>>(graph_dev, nei_distance_dev, reverse_num_dev,
                                                              reverse_id_dev, reverse_distance_dev);
-        rng_update<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev, reverse_id_dev,
-                                                           reverse_distance_dev, reverse_num_dev, data_dev);
+        if (alphas_dev) {
+            rng_update<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
+                                                               reverse_id_dev,
+                                                               reverse_distance_dev, reverse_num_dev, data_dev,
+                                                               data_power_dev, alphas_dev);
+        } else {
+            rng_update<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
+                                                               reverse_id_dev,
+                                                               reverse_distance_dev, reverse_num_dev, data_dev,
+                                                               data_power_dev);
+        }
         CHECK_CUDA_RETURN_CODE(
                 cudaMemcpyAsync(eps_dev, eps, sizeof(unsigned) * points_num, cudaMemcpyHostToDevice, stream)
         );
@@ -2230,9 +2424,17 @@ The main steps are as follows:
                                                                                               reverse_distance_dev,
                                                                                               reverse_num_dev);
             }
-            rng_update<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
-                                                               reverse_id_dev,
-                                                               reverse_distance_dev, reverse_num_dev, data_dev);
+            if (alphas_dev) {
+                rng_update<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
+                                                                   reverse_id_dev, reverse_distance_dev,
+                                                                   reverse_num_dev,
+                                                                   data_dev, data_power_dev, alphas_dev);
+            } else {
+                rng_update<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
+                                                                   reverse_id_dev, reverse_distance_dev,
+                                                                   reverse_num_dev,
+                                                                   data_dev, data_power_dev);
+            }
         }
         // 下面要处理in-degree和out-degree，避免节点in-degree过小
 //        {
@@ -2289,7 +2491,8 @@ The main steps are as follows:
         sampleReverse<<<points_num, out_degree, 0, stream>>>(graph_dev, nei_distance_dev, reverse_num_dev,
                                                              reverse_id_dev, reverse_distance_dev);
         rng_update<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev, reverse_id_dev,
-                                                           reverse_distance_dev, reverse_num_dev, data_dev);
+                                                           reverse_distance_dev, reverse_num_dev, data_dev,
+                                                           data_power_dev);
         CUDA_SYNC_STREAM(stream);
         CHECK_CUDA_RETURN_CODE(cudaGetLastError());
         CUDA_FREE_ALL(reverse_distance_dev, reverse_num_dev, reverse_id_dev);

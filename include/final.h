@@ -19,7 +19,7 @@ namespace final_ns {
     class IndexBuilder {
     public:
         IndexBuilder(const string &dataFilename, unsigned nGraph, unsigned elePerPostList, unsigned out_degree,
-                     const vector<unsigned> &dev_list);
+                     const vector<unsigned> &dev_list,float maxAlpha);
 
         ~IndexBuilder() {
         }

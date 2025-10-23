@@ -282,7 +282,7 @@ namespace final_ns {
             plt::ylabel("miss rate");
             plt::legend();
             plt::grid(true);
-            plt::save("/home/xuyifei/projects/bi_index/test_data/images/analysis/" +
+            plt::save("/home/xuyifei/projects/bi_index/test_data/images/analysis1/" +
                       std::format("{:.0f}_percent_",(float) edge_node->size() * 100 / n) + selection_title + "_1.png");
             plt::clf();
         }
@@ -302,10 +302,10 @@ namespace final_ns {
             RecallEvaluator evaluator(gtFilename);
             eval(nq, queryVecs, &edge_nodes1, "farthest_from_graph_center", evaluator);
             eval(nq, queryVecs, &edge_nodes2, "closest_to_each_envelop", evaluator);
-            unordered_set<unsigned > edge_union;
-            edge_union.insert(edge_nodes1.begin(),edge_nodes1.end());
-            edge_union.insert(edge_nodes2.begin(),edge_nodes2.end());
-            eval(nq, queryVecs, &edge_union, "closest_union_farthest", evaluator);
+//            unordered_set<unsigned > edge_union;
+//            edge_union.insert(edge_nodes1.begin(),edge_nodes1.end());
+//            edge_union.insert(edge_nodes2.begin(),edge_nodes2.end());
+//            eval(nq, queryVecs, &edge_union, "closest_union_farthest", evaluator);
 //            eval(nq, queryVecs, &edge_nodes_loose, "closest_to_all_loose_envelop", evaluator);
 //            eval(nq, queryVecs, &edge_nodes_tight, "closest_to_all_tight_envelop", evaluator);
 //            eval(nq, queryVecs, &edge_nodes_mid, "closest_to_all_mid_envelop", evaluator);

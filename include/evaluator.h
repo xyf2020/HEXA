@@ -109,7 +109,7 @@ public:
 
 //    detailRecall表示每个query的recall
     double evaluate(int k, const std::vector <std::vector<int>> &ans, int nThreads = omp_get_max_threads(),
-                    std::vector<float> *detailRecall = nullptr) {
+                    std::vector<float> *detailRecall = nullptr,bool verbose=true) {
         assert(ans.size() <= nq);
         assert(k <= maxK);
         hits.resize(nq);
@@ -132,14 +132,18 @@ public:
         float p90 = (float) hits[int(t * 0.9)] / k;
         float p95 = (float) hits[int(t * 0.95)] / k;
         float p99 = (float) hits[int(t * 0.99)] / k;
-        std::cout << "===== ANN Recall Evaluation =====" << std::endl;
-        std::cout << "Queries: " << t << ", Top-K: " << k << std::endl;
-        std::cout << "Average Recall: " << avgRecall << std::endl;
-        std::cout << "50th Percentile: " << p50 << std::endl;
-        std::cout << "90th Percentile: " << p90 << std::endl;
-        std::cout << "95th Percentile: " << p95 << std::endl;
-        std::cout << "99th Percentile: " << p99 << std::endl;
-        std::cout << "===============================" << std::endl;
+        if(verbose) {
+            std::cout << "===== ANN Recall Evaluation =====" << std::endl;
+            std::cout << "Queries: " << t << ", Top-K: " << k << std::endl;
+            std::cout << "Average Recall: " << avgRecall << std::endl;
+            std::cout << "50th Percentile: " << p50 << std::endl;
+            std::cout << "90th Percentile: " << p90 << std::endl;
+            std::cout << "95th Percentile: " << p95 << std::endl;
+            std::cout << "99th Percentile: " << p99 << std::endl;
+            std::cout << "===============================" << std::endl;
+        }else{
+            std::cout<<"recall@"<<k<<" = "<<avgRecall<<std::endl;
+        }
         return avgRecall;
     }
 
