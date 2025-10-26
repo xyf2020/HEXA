@@ -8,6 +8,7 @@
 #include <cuda.h>
 #include <cuda_fp16.h>
 #include <vector>
+#include "kmeans.cuh"
 #include "cuda_utils.cuh"
 
 namespace gnn_descent {
@@ -21,6 +22,8 @@ public:
     // g表示自己所在的graph编号
     GNNDescent(unsigned out_degree, unsigned points_num, unsigned dim, unsigned dev_id, const float *data,
                const float *graphCentroids = nullptr, unsigned nGraph = 0, unsigned g = 0, float max_alpha = 1.0f,unsigned nOmpThread=1);
+
+//    GNNDescent(FastKmeans&& fastKmeans, unsigned out_degree, unsigned )
 
     ~GNNDescent() {
         cudaStreamDestroy(stream);

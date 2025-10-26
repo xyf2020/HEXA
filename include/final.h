@@ -9,6 +9,7 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <tuple>
 #include "common_utils.h"
 #include "distance_utils.h"
 
@@ -19,7 +20,7 @@ namespace final_ns {
     class IndexBuilder {
     public:
         IndexBuilder(const string &dataFilename, unsigned nGraph, unsigned elePerPostList, unsigned out_degree,
-                     const vector<unsigned> &dev_list,float maxAlpha);
+                     const vector<unsigned> &dev_list, float maxAlpha);
 
         ~IndexBuilder() {
         }
@@ -99,6 +100,23 @@ namespace final_ns {
         VisitedTableUM *visitedTables = 0;
         vector<unsigned> eps_by_sec_graph; // 尺寸nGraph*nGraph, 每个graph内，如果距离每个graph第二近，推荐的entrypoint。注意这里是graph内的local id
         vector<unsigned> eps_by_sec_graph_pst_linear;
+    private:
+        // 步骤1：定义判断是否为std::tuple的traits
+        template<typename T>
+        struct is_tuple : std::false_type {
+        }; // 默认：非tuple
+
+// 特化：当T是std::tuple<任意参数>时，标记为true
+        template<typename... Args>
+        struct is_tuple<std::tuple<Args...>> : std::true_type {
+        };
+
+        template<typename Tuple, typename = typename std::enable_if<is_tuple<Tuple>::value>::type>
+        struct TupleFirstGreater {
+            bool operator()(const Tuple &a, const Tuple &b) const {
+                return std::get<0>(a) > std::get<0>(b);
+            }
+        };
     };
 }
 

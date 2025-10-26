@@ -80,6 +80,66 @@ namespace gnn_descent {
         return res;
     }
 
+    template<typename T>
+    __device__ __forceinline__ T inclusive_warp_prefix_sum(T val, unsigned laneid) {
+        T tmp;
+        tmp = __shfl_sync(0xffff'ffff, val, 0, 2);
+        if (laneid & 1) {
+            val += tmp;
+        }
+        tmp = __shfl_sync(0xffff'ffff, val, 1, 4);
+        if (laneid & 0b10) {
+            val += tmp;
+        }
+        tmp = __shfl_sync(0xffff'ffff, val, 3, 8);
+        if (laneid & 0b100) {
+            val += tmp;
+        }
+        tmp = __shfl_sync(0xffff'ffff, val, 7, 16);
+        if (laneid & 0b1000) {
+            val += tmp;
+        }
+        tmp = __shfl_sync(0xffff'ffff, val, 15, 32);
+        if (laneid & 0b10000) {
+            val += tmp;
+        }
+        return val;
+    }
+
+    template<typename T>
+    __device__ __forceinline__ T exclusive_warp_prefix_sum(T val, unsigned laneid) {
+        T tmp;
+        tmp = __shfl_sync(0xffff'ffff, val, 0, 2);
+        T x = val + ((laneid & 1) ? tmp : T{});
+        tmp = __shfl_sync(0xffff'ffff, x, 1, 4);
+        if (laneid & 0b10) {
+            x += tmp;
+        }
+        tmp = __shfl_sync(0xffff'ffff, x, 3, 8);
+        if (laneid & 0b100) {
+            x += tmp;
+        }
+        tmp = __shfl_sync(0xffff'ffff, x, 7, 16);
+        if (laneid & 0b1000) {
+            x += tmp;
+        }
+        tmp = __shfl_sync(0xffff'ffff, x, 15, 32);
+        if (laneid & 0b10000) {
+            x += tmp;
+        }
+        return x - val;
+    }
+
+    __device__ __forceinline__ unsigned inclusive_warp_prefix_sum(bool val, unsigned laneid) {
+        unsigned mask = __ballot_sync(__activemask(), val);
+        return __popc(mask << (31 - laneid));
+    }
+
+    __device__ __forceinline__ unsigned exclusive_warp_prefix_sum(bool val, unsigned laneid) {
+        unsigned mask = __ballot_sync(__activemask(), val);
+        return __popc(mask << (31 - laneid)) - val;
+    }
+
     // block-level bitonic sort按照第一个排序，并随之调整之后的数组
     template<typename T>
     __device__ void bitonic_sort(unsigned len, unsigned tid, T *shared_arr) {
@@ -950,6 +1010,7 @@ General process:
 1. Filter neighbors have no potential to be updated in shared memory based on min_ele (the maximum distance among the current k-NN neighbors);
 2. Use Bitonic sorting and binary search to remove duplicates and insert them into the neighbor list of the graph;
 3. Perform a unified reordering and write back of the newly merged data.
+     blockDim.x=32!!
 */
     __global__ void
     nn_descent_opt_merge(unsigned *graph, const unsigned *__restrict__ reverse_graph, float *nei_distance,
@@ -965,8 +1026,20 @@ General process:
         __syncthreads();
         unsigned new_num = min(RESERVENUM, reverse_num[bid]);
         for (unsigned i = tid; i < new_num; i += blockDim.x * blockDim.y) {
+//            if (reverse_distance[bid * RESERVENUM + i] < min_ele) {
+//                unsigned id_tmp = atomicAdd(&dup_num, 1);
+//                new_list_shared[id_tmp] = reverse_graph[bid * RESERVENUM + i];
+//                new_dist_shared[id_tmp] = reverse_distance[bid * RESERVENUM + i];
+//            }
+
             if (reverse_distance[bid * RESERVENUM + i] < min_ele) {
-                unsigned id_tmp = atomicAdd(&dup_num, 1);
+                unsigned mask = __activemask();
+                unsigned id_tmp = __popc(mask << (31 - laneid)) - 1;
+                unsigned t;
+                if (laneid == __ffs(mask) - 1) {
+                    t = atomicAdd(&dup_num, __popc(mask));
+                }
+                id_tmp += __shfl_sync(mask, t, __ffs(mask) - 1, 32);
                 new_list_shared[id_tmp] = reverse_graph[bid * RESERVENUM + i];
                 new_dist_shared[id_tmp] = reverse_distance[bid * RESERVENUM + i];
             }
@@ -1229,8 +1302,20 @@ The main processes are as follows:
         __syncthreads();
 
         for (unsigned i = tid; i < MAX_P; i += blockDim.x * blockDim.y) {
+//            if (new_dist2[i] < min_ele) {
+//                unsigned id_tmp = atomicAdd(&dup_num, 1);
+//                new_list_shared[id_tmp] = new_list2[i];
+//                new_dist_shared[id_tmp] = new_dist2[i];
+//            }
+
             if (new_dist2[i] < min_ele) {
-                unsigned id_tmp = atomicAdd(&dup_num, 1);
+                unsigned mask = __activemask();
+                unsigned id_tmp = __popc(mask << (31 - laneid)) - 1;
+                unsigned t;
+                if (laneid == __ffs(mask) - 1) {
+                    t = atomicAdd(&dup_num, __popc(mask));
+                }
+                id_tmp += __shfl_sync(mask, t, __ffs(mask) - 1, 32);
                 new_list_shared[id_tmp] = new_list2[i];
                 new_dist_shared[id_tmp] = new_dist2[i];
             }
@@ -1575,8 +1660,6 @@ The main steps are as follows:
                 }
                 if (!skip) {
                     unsigned pos = atomicAdd(&tmp_cnt_shared, 1);
-                    assert(cdd_num <= MAX_PATH_L);
-                    assert(pos <= MAX_K);
                     cdd_id_shared[cdd_num + pos] = nb;
                 }
             }
@@ -1736,8 +1819,13 @@ The main steps are as follows:
                     dup = res_id < old_nei_num && id_shared[res_id] == nb;
                 }
                 if (!dup) {
-                    unsigned pos = atomicAdd(&new_cnt_shared, 1);
-                    assert(old_nei_num + pos < K + RESERVENUM);
+                    unsigned mask = __activemask();
+                    unsigned pos = __popc(mask << (31 - threadIdx.x)) - 1;
+                    unsigned t;
+                    if (threadIdx.x == __ffs(mask) - 1) {
+                        t = atomicAdd(&new_cnt_shared, __popc(mask));
+                    }
+                    pos += __shfl_sync(mask, t, __ffs(mask) - 1, 32);
                     id_shared[old_nei_num + pos] = nb;
                     dist_shared[old_nei_num + pos] = dist_shared_2[i];
                 }
@@ -1749,15 +1837,17 @@ The main steps are as follows:
         old_nei_num += new_nei_num;
         bitonic_sort(old_nei_num, tid, dist_shared, id_shared);
         // 下面把final结果装入id_shared2中
-        if (tid == 0) {
-            id_shared_2[0] = id_shared[0];
-            assert(id_shared[0] < gridDim.x);
-            dist_shared_2[0] = dist_shared[0];
-            skip_shared = false;
+        new_nei_num = min(min(4,old_nei_num),K);
+        if (tid <new_nei_num) {
+            id_shared_2[tid] = id_shared[tid];
+            assert(id_shared[tid] < gridDim.x);
+            dist_shared_2[tid] = dist_shared[tid];
+            if(tid==0){
+                skip_shared=false;
+            }
         }
-        new_nei_num = 1;
         __syncthreads();
-        for (unsigned i = 1; i < old_nei_num && new_nei_num < K; ++i) {
+        for (unsigned i = new_nei_num; i < old_nei_num && new_nei_num < K; ++i) {
             assert(new_nei_num <= i);
             unsigned to_ins = id_shared[i];
             float to_ins_power = data_power[to_ins];
@@ -1860,8 +1950,14 @@ The main steps are as follows:
                     dup = res_id < old_nei_num && id_shared[res_id] == nb;
                 }
                 if (!dup) {
-                    unsigned pos = atomicAdd(&new_cnt_shared, 1);
-                    assert(old_nei_num + pos < K + RESERVENUM);
+//                    unsigned pos = atomicAdd(&new_cnt_shared, 1);
+                    unsigned mask = __activemask();
+                    unsigned pos = __popc(mask << (31 - threadIdx.x)) - 1;
+                    unsigned t;
+                    if (threadIdx.x == __ffs(mask) - 1) {
+                        t = atomicAdd(&new_cnt_shared, __popc(mask));
+                    }
+                    pos += __shfl_sync(mask, t, __ffs(mask) - 1, 32);
                     id_shared[old_nei_num + pos] = nb;
                     dist_shared[old_nei_num + pos] = dist_shared_2[i];
                 }
@@ -1890,14 +1986,14 @@ The main steps are as follows:
             }
             __syncthreads();
             float to_ins_power = data_power[to_ins];
-            float alpha = ctr_alpha * alphas[to_ins]*2.0f;
+            float alpha = ctr_alpha * alphas[to_ins] * 2.0f;
             assert(to_ins < gridDim.x);
             // 下边遍历已经final中的所有点
             for (unsigned j = threadIdx.y; j < new_nei_num && !skip_shared; j += blockDim.y) {
                 unsigned inserted = id_shared_2[j];
                 float d = to_ins_power + data_power[inserted] -
                           2.0f * warp_ip_dist(threadIdx.x, dim, vec_shared, data + dim * inserted);
-                if (d * alpha < (dist_shared[i]+dist_shared_2[j])) {
+                if (d * alpha < (dist_shared[i] + dist_shared_2[j])) {
                     if (threadIdx.x == 0) {
                         skip_shared = true;
                     }
@@ -2004,6 +2100,94 @@ The main steps are as follows:
             for (unsigned i = threadIdx.x; i < out_degree; i += 32) {
                 newGraph[to * out_degree + i] = nbs[i];
             }
+        }
+    }
+
+//    candidates(n,RESERVENUM)
+//gridDim (n), blockDim(32,x)
+    __global__ void
+    sample_2hop(unsigned out_degree, unsigned dim, const unsigned *__restrict__ graph,
+                unsigned *__restrict__ candidates, unsigned *__restrict__ candidates_num,
+                float *__restrict__ candidates_dist, const half *__restrict__ data,
+                const float *__restrict__ data_power) {
+        __shared__ unsigned shared_nb[MAX_K];
+        __shared__ unsigned shared_cdd[RESERVENUM + 10];
+        __shared__ float shared_cdd_dist[RESERVENUM];
+        __shared__ half shared_vec[MAX_DIM];
+        __shared__ unsigned n_cdd, n_nb;
+        unsigned tid = threadIdx.x + threadIdx.y * blockDim.x;
+        if (tid == 0) { n_nb = 0; }
+        __syncthreads();
+        {// load nb
+            unsigned n_nb_reg = 0;
+            for (unsigned i = tid; i < out_degree; i += blockDim.x * blockDim.y) {
+                auto t = graph[blockIdx.x * out_degree + i];
+                n_nb_reg += (t < gridDim.x);
+                t = shared_nb[i] = t;
+            }
+            warp_sum(threadIdx.x, n_nb_reg);
+            if (threadIdx.x == 0) {
+                atomicAdd(&n_nb, n_nb_reg);
+            }
+        }
+        if (tid == 0) { n_cdd = RESERVENUM; }
+        __syncthreads();
+        if (n_nb == 0) {
+            if (tid == 0) { candidates_num[blockIdx.x] = 0; }
+            return;
+        }
+        bool has_invalid = false;
+        for (unsigned i = tid; i < RESERVENUM + 10; i += blockDim.x * blockDim.y) {
+            auto t = graph[shared_nb[i % n_nb] * out_degree + i / n_nb];
+            t = (t != blockIdx.x) ? t : ~0u;
+            shared_cdd[i] = t;
+            has_invalid = (t > gridDim.x && i<RESERVENUM) || has_invalid;
+        }
+        has_invalid = __any_sync(~0u, has_invalid);
+        if (threadIdx.x == 0 && has_invalid) {
+            n_cdd = 0;
+        }
+        __syncthreads();
+        has_invalid = n_cdd == 0;
+        __syncthreads();
+        if (has_invalid) {
+            if (threadIdx.y == 0) {
+                if (threadIdx.x == 0) { n_cdd = 0; }
+                for (unsigned i = threadIdx.x; i < RESERVENUM + 10; i += blockDim.x) {
+                    unsigned v = shared_cdd[i];
+                    if (v < gridDim.x) {
+                        unsigned act_mask = __activemask();
+                        unsigned pos = n_cdd + __popc(act_mask << (31 - threadIdx.x)) - 1;
+                        shared_cdd[pos] = v;
+                        if (threadIdx.x == __ffs(act_mask) - 1) {
+                            n_cdd += __popc(act_mask);
+                        }
+                    }
+                }
+                if (threadIdx.x == 0) {
+                    n_cdd = min(n_cdd, RESERVENUM);
+                }
+            }
+        }
+        float ctr_pow = data_power[blockIdx.x];
+        for (unsigned i = tid; i < dim; i += blockDim.x * blockDim.y) {
+            shared_vec[i] = data[blockIdx.x * dim + i];
+        }
+        __syncthreads();
+        for (unsigned i = threadIdx.y; i < n_cdd; i += blockDim.y) {
+            assert(shared_cdd[i] < gridDim.x);
+            float dist = warp_ip_dist(threadIdx.x, dim, shared_vec, data + shared_cdd[i] * dim);
+            if (threadIdx.x == 0) {
+                shared_cdd_dist[i] = ctr_pow + data_power[shared_cdd[i]] - 2.0f * dist;
+            }
+        }
+        if (tid == 0) {
+            candidates_num[blockIdx.x] = n_cdd;
+        }
+        __syncthreads();
+        for (unsigned i = tid; i < n_cdd; i += blockDim.x * blockDim.y) {
+            candidates[blockIdx.x * RESERVENUM + i] = shared_cdd[i];
+            candidates_dist[blockIdx.x * RESERVENUM + i] = shared_cdd_dist[i];
         }
     }
 
@@ -2236,7 +2420,7 @@ The main steps are as follows:
                     // 保存数量 points_num/(nGraph-1)/10
                     mark_plus_one<<<2 * prop.multiProcessorCount, 1024, 0, stream>>>(dev_p1,
                                                                                      NUM_ITER(points_num,
-                                                                                              (nGraph - 1) * 10),
+                                                                                              (nGraph - 1) * 5),
                                                                                      dev_p2);
                 }
             }
@@ -2393,6 +2577,7 @@ The main steps are as follows:
         cudaMalloc((void **) &reverse_id_dev, sizeof(unsigned) * RESERVENUM * points_num);
         cudaMalloc((void **) &reverse_num_dev, sizeof(unsigned) * points_num);
         cudaMalloc((void **) &reverse_distance_dev, sizeof(float) * RESERVENUM * points_num);
+
         // reverse pruning
         sampleReverse<<<points_num, out_degree, 0, stream>>>(graph_dev, nei_distance_dev, reverse_num_dev,
                                                              reverse_id_dev, reverse_distance_dev);
@@ -2407,6 +2592,21 @@ The main steps are as follows:
                                                                reverse_distance_dev, reverse_num_dev, data_dev,
                                                                data_power_dev);
         }
+
+        sample_2hop<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, reverse_id_dev, reverse_num_dev,
+                                                            reverse_distance_dev, data_dev, data_power_dev);
+        if (alphas_dev) {
+            rng_update<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
+                                                               reverse_id_dev,
+                                                               reverse_distance_dev, reverse_num_dev, data_dev,
+                                                               data_power_dev, alphas_dev);
+        } else {
+            rng_update<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
+                                                               reverse_id_dev,
+                                                               reverse_distance_dev, reverse_num_dev, data_dev,
+                                                               data_power_dev);
+        }
+
         CHECK_CUDA_RETURN_CODE(
                 cudaMemcpyAsync(eps_dev, eps, sizeof(unsigned) * points_num, cudaMemcpyHostToDevice, stream)
         );

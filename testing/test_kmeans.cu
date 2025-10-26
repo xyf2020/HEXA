@@ -110,7 +110,7 @@ void test(const string &filename, int k,const string &queryFilename, const strin
     {
         std::cout << "start to test fast kmeans" << std::endl;
         auto start = std::chrono::high_resolution_clock::now();
-        FastKmeans fastKmeans(n, dim, k, fdata.data(), 0);
+        FastKmeans fastKmeans(n, dim, k, fdata.data(), 0,0);
         double prevD = std::numeric_limits<double>::max();
         for (int i = 0; i < 30; i += 2) {
             auto d = fastKmeans.iterate(2);

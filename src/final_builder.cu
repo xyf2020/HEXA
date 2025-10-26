@@ -90,7 +90,7 @@ namespace final_ns {
             }
             Timer timer;
             timer.start();
-            FastKmeans kmeans(kData.size() / dim, dim, nGraph, kData.data(), 0);
+            FastKmeans kmeans(kData.size() / dim, dim, nGraph, kData.data(), 0,0);
             kmeans.iterate(25);
             topCentroids.resize(nGraph * dim);
             kmeans.getCentroids(topCentroids.data());
@@ -231,13 +231,14 @@ namespace final_ns {
             } // 加载向量到gData
             CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[omp_get_thread_num()]));
             unsigned n_postlist = nodes.size() / elePerPostList;
+            n_postlist = std::min(std::max((int)dim-(int)nGraph+2, (int)n_postlist), (int)(n_postlist*1.5));
             n_postlist_per_graph[g] = n_postlist;
             vector<unsigned> node_to_post(nodes.size()); // graph 内node到最近的postlist的映射，元素是postlist id
             vector<float> node_to_post_dist(nodes.size()); // graph 内node到postlist距离
             vector<unsigned> post_sizes(n_postlist);
             vector<vector<std::pair<float, unsigned>>> node_dist_of_post(n_postlist);
             {
-                FastKmeans kmeans(nodes.size(), dim, n_postlist, gData.data(), streams[outer_tid]);
+                FastKmeans kmeans(nodes.size(), dim, n_postlist, gData.data(), streams[outer_tid],dev_list[outer_tid]);
                 kmeans.iterate(20);
                 kmeans.getAssign((int *) node_to_post.data(), node_to_post_dist.data(), (int *) post_sizes.data());
                 for (unsigned i = 0; i < n_postlist; ++i) {
@@ -317,7 +318,7 @@ namespace final_ns {
                         } else if (sec_near_of_graph_local[i].size() <= 2) {
                             eps_by_sec_graph[g][i] = sec_near_of_graph_local[i].front();
                         } else if (sec_near_of_graph_local[i].size() <=
-                                   std::max(elePerPostList, (unsigned) (nodes.size() / nGraph))) {
+                                   std::max((unsigned )nodes.size()/n_postlist, (unsigned) (nodes.size() / nGraph))) {
                             vector<float> ctr(dim, 0.0f);
                             for (auto j: sec_near_of_graph_local[i]) {
                                 for (unsigned d = 0; d < dim; ++d) {
@@ -351,7 +352,7 @@ namespace final_ns {
                         }
                     }
                     eps_by_sec_graph_pst[g].resize(idProcessLater.size() * n_postlist, ~0u);
-#pragma omp parallel for
+#pragma omp parallel for num_threads(nInnerThread)
                     for (unsigned i = 0; i < idProcessLater.size(); ++i) {
                         auto j = idProcessLater[i];
                         eps_by_sec_graph[g][j] = 0x8000'0000 + i * n_postlist;
@@ -543,7 +544,9 @@ namespace final_ns {
         write((unsigned) eps_by_sec_graph_pst_linear.size());
         out.write((const char *) eps_by_sec_graph_pst_linear.data(),
                   sizeof(unsigned) * eps_by_sec_graph_pst_linear.size());
-        std::cout << "save index done" << std::endl;
+        out.flush();
+        out.seekp(0,out.end);
+        std::cout << "save index done, file size: " <<(double)(out.tellp()/1024)/1024/1024<<"GB"<< std::endl;
     }
 
 }

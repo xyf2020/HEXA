@@ -567,7 +567,9 @@ namespace fastKmeans_ns {
             if (threadIdx.x % 4 >= 2) {
                 assert(tmp.second != min2.second);
                 assert(tmp.second != sec2.second);
-                assert(min2.second != sec2.second); keepSmallestTwo(min2, sec2, tmp.first, tmp.second); }
+                assert(min2.second != sec2.second);
+                keepSmallestTwo(min2, sec2, tmp.first, tmp.second);
+            }
 //            tmp_val1 = __shfl_up_sync(0xffffffff, min_ele_val2, 2);
 //            tmp_id1 = __shfl_up_sync(0xffffffff, min_ele_id2, 2);
 //            min_ele_id2 = (min_ele_val2 < tmp_val1 ? min_ele_id2 : tmp_id1);
@@ -577,13 +579,17 @@ namespace fastKmeans_ns {
             if (threadIdx.x % 4 == 2) {
                 assert(tmp.second != min2.second);
                 assert(tmp.second != sec2.second);
-                assert(min2.second != sec2.second); keepSmallestTwo(min2, sec2, tmp.first, tmp.second); }
+                assert(min2.second != sec2.second);
+                keepSmallestTwo(min2, sec2, tmp.first, tmp.second);
+            }
             tmp.first = __shfl_down_sync(0xffff'ffff, sec2.first, 1);
             tmp.second = __shfl_down_sync(0xffff'ffff, sec2.second, 1);
             if (threadIdx.x % 4 == 2) {
                 assert(tmp.second != min2.second);
                 assert(tmp.second != sec2.second);
-                assert(min2.second != sec2.second);keepSmallestTwo(min2, sec2, tmp.first, tmp.second); }
+                assert(min2.second != sec2.second);
+                keepSmallestTwo(min2, sec2, tmp.first, tmp.second);
+            }
 //            tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val2, 1);
 //            tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id2, 1);
 //            min_ele_id2 = (min_ele_val2 < tmp_val1 ? min_ele_id2 : tmp_id1);
@@ -615,13 +621,11 @@ namespace fastKmeans_ns {
     }
 }
 
-FastKmeans::FastKmeans(unsigned int n, unsigned int dim, unsigned int K, const float *data, cudaStream_t stream) : n(n),
-                                                                                                                   dim(dim),
-                                                                                                                   K(K),
-                                                                                                                   data(data),
-                                                                                                                   stream(stream) {
-    int devId;
-    CHECK_CUDA_RETURN_CODE(cudaGetDevice(&devId));
+FastKmeans::FastKmeans(unsigned int n, unsigned int dim, unsigned int K, const float *data, cudaStream_t stream,
+                       unsigned devId) : n(n), dim(dim), K(K), data(data), stream(stream), devId(devId) {
+//    int devId;
+//    CHECK_CUDA_RETURN_CODE(cudaGetDevice(&devId));
+    CHECK_CUDA_RETURN_CODE(cudaSetDevice(devId));
     cudaDeviceProp prop;
     cudaGetDeviceProperties(&prop, devId);
     multiProcessorCount = prop.multiProcessorCount;

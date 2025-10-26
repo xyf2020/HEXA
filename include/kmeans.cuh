@@ -18,7 +18,8 @@ public:
     virtual void getCentroids(float *_centroids) = 0;
 
     virtual void getAssign(int *indices, float *distance, int *clsSize) = 0;
-    virtual void setCentroids(const float *_centroids)=0;
+
+    virtual void setCentroids(const float *_centroids) = 0;
 };
 
 class Kmeans : public KmeansInterface {
@@ -34,7 +35,7 @@ public:
 
     void getAssign(int *indices, float *distance, int *clsSize);
 
-    void setCentroids(const float *_centroids)override;
+    void setCentroids(const float *_centroids) override;
 
     static size_t estimateNSample(int dim, int k) {
         size_t freeMem, totalMem;
@@ -74,10 +75,18 @@ private:
     template<bool MULTI_THREADS>
     static void countClsSize(int n, int k, const int *indices, int *clsSize);
 };
-
+namespace gnn_descent {
+    class GNNDescent;
+}
 class FastKmeans : public KmeansInterface {
 public:
-    FastKmeans(unsigned n, unsigned dim, unsigned K, const float *data, cudaStream_t stream);
+    friend class gnn_descent::GNNDescent;
+
+    FastKmeans(const FastKmeans &) = delete;
+
+    FastKmeans &operator=(const FastKmeans &) = delete;
+
+    FastKmeans(unsigned n, unsigned dim, unsigned K, const float *data, cudaStream_t stream,unsigned devId=0);
 
     ~FastKmeans();
 
@@ -87,16 +96,17 @@ public:
 
     void getAssign(int *indices, float *distance, int *clsSize) override;
 
-    void setCentroids(const float *_centroids)override;
+    void setCentroids(const float *_centroids) override;
 
     // 每个点计算距离自己最近的两个聚类，indices的尺寸为（n,2）,distance同理
     void getAssignTwo(int *indices, float *distance);
 
-    void assignTwoForExternalData(unsigned n_ex, const float *exData, int *indices, float*distance);
+    void assignTwoForExternalData(unsigned n_ex, const float *exData, int *indices, float *distance);
 
 protected:
+    int devId;
     bool valid_data_flag;
-    float coe,rev_coe_squ;
+    float coe, rev_coe_squ;
     cudaStream_t stream;
     const float *const data;
     unsigned n, dim, K;
