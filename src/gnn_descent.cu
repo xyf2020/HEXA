@@ -1837,14 +1837,12 @@ The main steps are as follows:
         old_nei_num += new_nei_num;
         bitonic_sort(old_nei_num, tid, dist_shared, id_shared);
         // 下面把final结果装入id_shared2中
-        new_nei_num = min(min(4,old_nei_num),K);
-        if (tid <new_nei_num) {
-            id_shared_2[tid] = id_shared[tid];
-            assert(id_shared[tid] < gridDim.x);
-            dist_shared_2[tid] = dist_shared[tid];
-            if(tid==0){
-                skip_shared=false;
-            }
+        new_nei_num = 1;
+        if (tid == 0) {
+            id_shared_2[0] = id_shared[0];
+            assert(id_shared[0] < gridDim.x);
+            dist_shared_2[0] = dist_shared[0];
+            skip_shared = false;
         }
         __syncthreads();
         for (unsigned i = new_nei_num; i < old_nei_num && new_nei_num < K; ++i) {
@@ -2141,7 +2139,7 @@ The main steps are as follows:
             auto t = graph[shared_nb[i % n_nb] * out_degree + i / n_nb];
             t = (t != blockIdx.x) ? t : ~0u;
             shared_cdd[i] = t;
-            has_invalid = (t > gridDim.x && i<RESERVENUM) || has_invalid;
+            has_invalid = (t > gridDim.x && i < RESERVENUM) || has_invalid;
         }
         has_invalid = __any_sync(~0u, has_invalid);
         if (threadIdx.x == 0 && has_invalid) {
