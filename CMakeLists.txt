@@ -24,6 +24,12 @@ set(CUDA_NVCC_FLAGS "${CUDA_NVCC_FLAGS} -Xcompiler -mno-amx-tile -Xcompiler -mno
 
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3")
 set(CUDA_NVCC_FLAGS "${CUDA_NVCC_FLAGS} -O3")
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set(CMAKE_CUDA_SEPARABLE_COMPILATION ON)
+    # 编译时启用LTO
+    add_compile_options($<$<NOT:$<COMPILE_LANGUAGE:CUDA>>:-flto=8>)  # 排除CUDA文件
+    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -flto=8")
+endif()
 
 set(CMAKE_CUDA_FLAGS_DEBUG "${CMAKE_CUDA_FLAGS_DEBUG} --ptxas-options=-v")
 
