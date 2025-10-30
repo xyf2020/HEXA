@@ -20,7 +20,7 @@ namespace final_ns {
     class IndexBuilder {
     public:
         IndexBuilder(const string &dataFilename, unsigned nGraph, unsigned elePerPostList, unsigned out_degree,
-                     const vector<unsigned> &dev_list, float maxAlpha);
+                     const vector<unsigned> &dev_list, float maxAlpha,unsigned ext_degree);
 
         ~IndexBuilder() {
         }
@@ -40,6 +40,7 @@ namespace final_ns {
         unsigned dim;
         unsigned out_degree;
         unsigned n_total_postlist;
+        unsigned ext_degree;
 
         vector<float> topCentroids;
 //        注意node_of_graph和node_of_postlist里边每个graph的节点id顺序要保持一致，因为这关乎于邻接矩阵的含义
@@ -47,7 +48,7 @@ namespace final_ns {
         vector<unsigned> n_postlist_per_graph; // 每个graph中有多少个postlist。所有postlist centroids对应的node 就是node_of_graph中的前若干个。并不在意每个postlist包含多少个node
         vector<vector<unsigned>> adjValues;
         vector<vector<unsigned>> adjOffsets;
-//        vector<vector<unsigned>> adj_of_graph;
+        vector<vector<unsigned>> extAdj;
         vector<vector<unsigned>> eps_by_sec_graph; // 每个graph内，如果距离每个graph第二近，推荐的entrypoint。注意这里是graph内的local id
         vector<unsigned> eps_by_sec_graph_pst_linear;
     };
@@ -69,6 +70,10 @@ namespace final_ns {
                 free(graphCentroids);
                 graphCentroids = 0;
             }
+            if(data){
+                free(data);
+                data=nullptr;
+            }
         }
 
 //        void postlistSearch(const vec_t *query, unsigned int K, unsigned efSearch, unsigned pLook,
@@ -83,16 +88,18 @@ namespace final_ns {
     protected:
         string dataFilename;
         string indexFilename;
-        vector<vec_t> data;
+        vec_t *data;
         unsigned n;
         unsigned dim;
         unsigned nGraph;
         unsigned align16_nGraph;
         unsigned out_degree;
         unsigned n_total_postlist;
+        unsigned ext_degree;
         vector<unsigned> n_postlist_per_graph;
         vector<unsigned> graph_to_node_offset;
         vector<unsigned> nodes;
+        vector<unsigned> extAdj;
         float *graphCentroids;
         vector<float> graphCentroidsPower;
         vector<vector<unsigned >> adjValues;

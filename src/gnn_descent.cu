@@ -1858,8 +1858,11 @@ The main steps are as follows:
             for (unsigned j = threadIdx.y; j < new_nei_num && !skip_shared; j += blockDim.y) {
                 unsigned inserted = id_shared_2[j];
                 float d = to_ins_power + data_power[inserted] -
-                          2 * warp_ip_dist(threadIdx.x, dim, vec_shared, data + dim * inserted);
-                if (d < (dist_shared_2[j] + dist_shared[i]) / 2) {
+                          2.0f * warp_ip_dist(threadIdx.x, dim, vec_shared, data + dim * inserted);
+                if (d < (dist_shared_2[j] + dist_shared[i]) / 2.0f || d < (dist_shared_2[j] + dist_shared[i]) &&
+                                                                   (dist_shared_2[j] + dist_shared[i] - d) *
+                                                                   (dist_shared_2[j] + dist_shared[i] - d) >
+                                                                   3.0f * dist_shared_2[j] * dist_shared[i]) {
                     if (threadIdx.x == 0) {
                         skip_shared = true;
                     }
@@ -2186,6 +2189,72 @@ The main steps are as follows:
         for (unsigned i = tid; i < n_cdd; i += blockDim.x * blockDim.y) {
             candidates[blockIdx.x * RESERVENUM + i] = shared_cdd[i];
             candidates_dist[blockIdx.x * RESERVENUM + i] = shared_cdd_dist[i];
+        }
+    }
+    // gridDIm (n) blockDim (32,2)
+    //
+    __global__ void
+    make_ext_graph(unsigned out_degree, const unsigned *__restrict__ graph, unsigned *ext_graph, float *ext_distance) {
+        __shared__ unsigned sh_nb[MAX_K];
+        __shared__ unsigned sh_nb_ext[MAX_K];
+        __shared__ float sh_dist_ext[MAX_K];
+        __shared__ unsigned n_ext;
+        unsigned tid = threadIdx.x + threadIdx.y * blockDim.x;
+        for (unsigned i = tid; i < out_degree; i += blockDim.x * blockDim.y) {
+            auto t = graph[blockIdx.x * out_degree + i];
+            sh_nb[i] = (t < gridDim.x) ? t : (~0u);
+        }
+        if (tid == 0) { n_ext = 0; }
+        __syncthreads();
+        bitonic_sort(out_degree, tid, sh_nb);
+        __syncthreads();
+        for (unsigned i = tid; i < out_degree; i += blockDim.x * blockDim.y) {
+            unsigned v = ext_graph[blockIdx.x * out_degree + i];
+            bool keep = v < gridDim.x;
+            if (keep) {
+                unsigned tmp = out_degree, res_id = 0;
+                while (tmp > 1) {
+                    unsigned halfsize = tmp / 2;
+                    unsigned cand = sh_nb[res_id + halfsize];
+                    res_id += (cand <= v) ? halfsize : 0;
+                    tmp -= halfsize;
+                }
+                res_id += sh_nb[res_id] < v;
+                keep = !(res_id < out_degree && sh_nb[res_id] == v);
+            }
+            if (keep) {
+                unsigned pos = atomicAdd(&n_ext, 1);
+                sh_nb_ext[pos] = v;
+                sh_dist_ext[pos] = ext_distance[blockIdx.x * out_degree + i];
+            }
+        }
+        __syncthreads();
+        bitonic_sort(n_ext, tid, sh_dist_ext, sh_nb_ext);
+        auto t = n_ext;
+        for (unsigned i = tid; i < out_degree; i += blockDim.x * blockDim.y) {
+            if (i < t) {
+                ext_graph[blockIdx.x * out_degree + i] = sh_nb_ext[i];
+                ext_distance[blockIdx.x * out_degree + i] = sh_dist_ext[i];
+            } else {
+                ext_graph[blockIdx.x * out_degree + i] = ~0u;
+                ext_distance[blockIdx.x * out_degree + i] = FLT_MAX;
+            }
+        }
+    }
+
+    __global__ void
+    adjust_line_size(unsigned n, unsigned old_out_degree, unsigned new_out_degree, const unsigned *graph,
+                     unsigned *new_graph) {
+        unsigned tid = blockIdx.x * blockDim.x + threadIdx.x;
+        unsigned m = blockDim.x * gridDim.x;
+        if (tid >= m / new_out_degree * new_out_degree) {
+            return;
+        }
+        unsigned x = tid / new_out_degree;
+        unsigned y = tid % new_out_degree;
+        m /= new_out_degree;
+        for (unsigned i = x; i < n; i += m) {
+            new_graph[i * new_out_degree + y] = graph[i * old_out_degree + y];
         }
     }
 
@@ -2555,7 +2624,7 @@ The main steps are as follows:
         CHECK_CUDA_RETURN_CODE(cudaGetLastError());
     }
 
-    void GNNDescent::nsgPruning(const unsigned *eps, unsigned times, bool async) {
+    void GNNDescent::nsgPruning(const unsigned *eps, unsigned times, bool async, bool is_make_ext) {
         if (needSyncNsgPruning) {
             nsgPruningSync();
         }
@@ -2579,6 +2648,23 @@ The main steps are as follows:
         // reverse pruning
         sampleReverse<<<points_num, out_degree, 0, stream>>>(graph_dev, nei_distance_dev, reverse_num_dev,
                                                              reverse_id_dev, reverse_distance_dev);
+        unsigned *pin_graph = 0;
+        float *pin_distance = 0;
+        cudaStream_t stream1;
+        if (is_make_ext) {
+            CHECK_CUDA_RETURN_CODE(cudaMallocHost(&pin_graph, sizeof(unsigned) * out_degree * points_num));
+            CHECK_CUDA_RETURN_CODE(cudaMallocHost(&pin_distance, sizeof(float) * out_degree * points_num));
+            CHECK_CUDA_RETURN_CODE(cudaStreamCreate(&stream1));
+        }
+        if (is_make_ext) {
+            CHECK_CUDA_RETURN_CODE(cudaMemcpyAsync(pin_graph, graph_dev, sizeof(unsigned) * out_degree * points_num,
+                                                   cudaMemcpyDeviceToHost, stream1));
+            CHECK_CUDA_RETURN_CODE(
+                    cudaMemcpyAsync(pin_distance, nei_distance_dev, sizeof(float) * out_degree * points_num,
+                                    cudaMemcpyDeviceToHost, stream1));
+            CUDA_SYNC_STREAM(stream1);
+            CHECK_CUDA_RETURN_CODE(cudaStreamDestroy(stream1));
+        }
         if (alphas_dev) {
             rng_update<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
                                                                reverse_id_dev,
@@ -2634,27 +2720,38 @@ The main steps are as follows:
                                                                    data_dev, data_power_dev);
             }
         }
+        if (is_make_ext) {
+            CHECK_CUDA_RETURN_CODE(
+                    cudaMemcpyAsync(reverse_id_dev, pin_graph, sizeof(unsigned) * out_degree * points_num,
+                                    cudaMemcpyHostToDevice, stream));
+            CHECK_CUDA_RETURN_CODE(
+                    cudaMemcpyAsync(reverse_distance_dev, pin_distance, sizeof(float) * out_degree * points_num,
+                                    cudaMemcpyHostToDevice, stream));
+            make_ext_graph<<<points_num, (32, 2), 0, stream>>>(out_degree, graph_dev, reverse_id_dev,
+                                                               reverse_distance_dev);
+            CHECK_CUDA_RETURN_CODE(cudaDeviceSynchronize());
+            CHECK_CUDA_LAST_ERROR();
+            ext_graph_dev = reverse_id_dev;
+            reverse_id_dev = 0;
+        }
         // 下面要处理in-degree和out-degree，避免节点in-degree过小
-//        {
-////        count in-out degree, d_out,d_in
-//            countInOutDegree<<<NUM_ITER(points_num,32),32,0,stream>>>(points_num,out_degree,graph_dev,reverse_num_dev,eps_dev);
-//            CUDA_SYNC_STREAM(stream);
-//            thrust::device_ptr<const unsigned> d_in_ptr(eps_dev);
-//            unsigned n_low_in=thrust::reduce(d_in_ptr,d_in_ptr+points_num,0u,[]__host__ __device__(unsigned acc,unsigned x){
-//                return acc+(x<4);
-//            });
-//            std::cout<<n_low_in<<" nodes have in degree <4"<<std::endl;
-//        }
         if (!async) {
             CUDA_SYNC_STREAM(stream);
             CHECK_CUDA_RETURN_CODE(cudaGetLastError());
-            CUDA_FREE_ALL(path_id_dev, path_distance_dev, eps_dev, reverse_num_dev, reverse_id_dev,
-                          reverse_distance_dev);
+            if (is_make_ext) {
+                CUDA_FREE_ALL(path_id_dev, path_distance_dev, eps_dev, reverse_num_dev, reverse_distance_dev);
+            } else {
+                CUDA_FREE_ALL(path_id_dev, path_distance_dev, eps_dev, reverse_num_dev, reverse_id_dev,
+                              reverse_distance_dev);
+            }
             std::cout << "nsg pruning done" << std::endl;
         } else {
             nsgSyncFreePtrs.insert(nsgSyncFreePtrs.end(),
-                                   {path_id_dev, path_distance_dev, eps_dev, reverse_num_dev, reverse_id_dev,
-                                    reverse_distance_dev});
+                                   {path_id_dev, path_distance_dev, eps_dev, reverse_num_dev, reverse_distance_dev});
+            if (!is_make_ext) {
+                nsgSyncFreePtrs.emplace_back(reverse_id_dev);
+            }
+            nsgSyncFreeHostPtrs.insert(nsgSyncFreeHostPtrs.end(), {pin_graph, pin_distance});
             needSyncNsgPruning = true;
         }
     }
@@ -2668,6 +2765,9 @@ The main steps are as follows:
         CHECK_CUDA_RETURN_CODE(cudaGetLastError());
         for (auto ptr: nsgSyncFreePtrs) {
             CUDA_FREE_ALL(ptr);
+        }
+        for (auto ptr: nsgSyncFreeHostPtrs) {
+            CUDA_FREE_HOST_ALL(ptr);
         }
         nsgSyncFreePtrs.clear();
         needSyncNsgPruning = false;
@@ -2741,8 +2841,35 @@ The main steps are as follows:
                                 stream));
         reorderGraph<<<NUM_ITER(points_num, 32), 32, 0, stream>>>(points_num, out_degree, graph_dev, dev_new_graph,
                                                                   dev_old_to_new);
-        CUDA_SYNC_STREAM(stream);
-        CUDA_FREE_ALL(graph_dev, dev_old_to_new);
+        unsigned *tmp_dev = graph_dev;
         graph_dev = dev_new_graph;
+        if (ext_graph_dev) {
+            reorderGraph<<<NUM_ITER(points_num, 32), 32, 0, stream>>>(points_num, out_degree, ext_graph_dev, tmp_dev,
+                                                                      dev_old_to_new);
+            std::swap(ext_graph_dev, tmp_dev);
+        }
+        CUDA_SYNC_STREAM(stream);
+        CUDA_FREE_ALL(tmp_dev, dev_old_to_new);
+    }
+
+    bool GNNDescent::getExtGraph(unsigned int n_keep, unsigned int *extGraph) {
+        CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_id));
+        if (ext_graph_dev == nullptr || n_keep > out_degree || n_keep == 0) { return false; }
+        if (n_keep == out_degree) {
+            CHECK_CUDA_RETURN_CODE(cudaMemcpyAsync(extGraph, ext_graph_dev, sizeof(unsigned) * out_degree * points_num,
+                                                   cudaMemcpyDeviceToHost, stream));
+            CUDA_SYNC_STREAM(stream);
+        } else {
+            unsigned *new_ext_graph_dev;
+            CHECK_CUDA_RETURN_CODE(cudaMalloc(&new_ext_graph_dev, sizeof(unsigned) * n_keep * points_num));
+            cudaDeviceProp prop;
+            cudaGetDeviceProperties(&prop, dev_id);
+            adjust_line_size<<<prop.multiProcessorCount * 2, 1024, 0, stream>>>(points_num, out_degree, n_keep,
+                                                                                ext_graph_dev, new_ext_graph_dev);
+            CHECK_CUDA_RETURN_CODE(cudaMemcpyAsync(extGraph, new_ext_graph_dev, sizeof(unsigned) * n_keep * points_num,
+                                                   cudaMemcpyDeviceToHost, stream));
+            CUDA_SYNC_STREAM(stream);
+        }
+        return true;
     }
 }

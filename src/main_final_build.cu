@@ -11,6 +11,7 @@
 using std::string, std::vector;
 
 int main() {
+    omp_set_schedule(omp_sched_static, 0);
     vector<unsigned> dev_list = {0, 1, 2, 3};
     string dataFilename = "/data1/xuyifei/ann_data/sift100m/base.fbin";
     string indexFilename = "/data1/xuyifei/ann_data/bi_index_data/final_sift100m/index1.bin";
@@ -20,13 +21,13 @@ int main() {
     unsigned nGraph = 100;
     unsigned elePerPostList = 50000;
     unsigned outDegree = 64;
-    float maxAlpha = 1.0;
+    constexpr float maxAlpha = 1.0;
 //    unsigned pLook=50;
 //    unsigned K = 100;
     {
 //        Timer timer;
 //        timer.start();
-//        final_ns::IndexBuilder<float> indexBuilder(dataFilename, nGraph, elePerPostList, outDegree, dev_list, maxAlpha);
+//        final_ns::IndexBuilder<float> indexBuilder(dataFilename, nGraph, elePerPostList, outDegree, dev_list, maxAlpha,0);
 //        timer.stop();
 //        std::cout << "build index took: " << timer.formatted_time() << std::endl;
 //        indexBuilder.saveIndex(indexFilename);
@@ -68,8 +69,9 @@ int main() {
                               << std::endl;
                     Timer timer;
                     timer.start();
-#pragma omp parallel for
+#pragma omp parallel for schedule(dynamic,1)
                     for (int iq = 0; iq < nq; ++iq) {
+                        __builtin_prefetch(queryVecs.data() + iq * dim,0,3);
                         indexSearcher.graphSearch(queryVecs.data() + iq * dim, K, efSearch, glook, res_list[iq]);
                     }
                     timer.stop();

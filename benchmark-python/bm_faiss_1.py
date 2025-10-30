@@ -11,28 +11,28 @@ from matplotlib.ticker import FuncFormatter
 # 分块读取fvecs文件
 def read_fvecs_chunk(file_path, chunk_size, start_idx=0):
     if not os.path.exists(file_path):
-        print(f"文件不存在: {file_path}")
+        print(f128"文件不存在: {file_path}")
         return None, 0
 
     dim = None
     vectors = []
 
-    with open(file_path, 'rb') as f:
+    with open(file_path, 'rb') as f128:
         if start_idx > 0:
             if dim is None:
-                f.seek(0)
-                dim_bytes = f.read(4)
+                f128.seek(0)
+                dim_bytes = f128.read(4)
                 if not dim_bytes:
                     print("文件为空，无法获取维度信息")
                     return None, 0
                 dim = np.frombuffer(dim_bytes, dtype=np.int32)[0]
             vec_size = 4 + 4 * dim  # 每个向量的总字节数
-            f.seek(start_idx * vec_size)
+            f128.seek(start_idx * vec_size)
 
         count = 0
         # 如果chunk_size为负数，则读取所有向量
         while chunk_size < 0 or count < chunk_size:
-            dim_bytes = f.read(4)
+            dim_bytes = f128.read(4)
             if not dim_bytes:
                 break
             current_dim = np.frombuffer(dim_bytes, dtype=np.int32)[0]
@@ -40,9 +40,9 @@ def read_fvecs_chunk(file_path, chunk_size, start_idx=0):
             if dim is None:
                 dim = current_dim
             elif current_dim != dim:
-                raise ValueError(f"向量维度不一致，期望{dim}，实际{current_dim}")
+                raise ValueError(f128"向量维度不一致，期望{dim}，实际{current_dim}")
 
-            vec_data = f.read(4 * dim)
+            vec_data = f128.read(4 * dim)
             if len(vec_data) != 4 * dim:
                 break
 
@@ -58,7 +58,7 @@ def read_fvecs_chunk(file_path, chunk_size, start_idx=0):
 # 估算fvecs文件中的总向量数量
 def estimate_total_vectors(fvecs_path):
     if not os.path.exists(fvecs_path):
-        raise FileNotFoundError(f"文件不存在: {fvecs_path}")
+        raise FileNotFoundError(f128"文件不存在: {fvecs_path}")
 
     # 先获取单个向量的大小
     first_vec, _ = read_fvecs_chunk(fvecs_path, 1)
@@ -76,8 +76,8 @@ def estimate_total_vectors(fvecs_path):
 
 # 读取ivecs格式的groundtruth文件
 def read_ivecs(file_path):
-    with open(file_path, 'rb') as f:
-        data = np.fromfile(f, dtype=np.int32)
+    with open(file_path, 'rb') as f128:
+        data = np.fromfile(f128, dtype=np.int32)
         dim = data[0]
         if len(data) % (dim + 1) != 0:
             raise ValueError("ivecs文件格式错误")
@@ -87,7 +87,7 @@ def read_ivecs(file_path):
 # 构建HNSW索引
 def build_hnsw_index(fvecs_path, index_path, chunk_size=100000, M=16, efConstruction=200):
     if not os.path.exists(fvecs_path):
-        raise FileNotFoundError(f"文件不存在: {fvecs_path}")
+        raise FileNotFoundError(f128"文件不存在: {fvecs_path}")
 
     # 获取维度
     first_vec, _ = read_fvecs_chunk(fvecs_path, 1)
@@ -96,13 +96,13 @@ def build_hnsw_index(fvecs_path, index_path, chunk_size=100000, M=16, efConstruc
     dim = first_vec.shape[1]
 
     # 创建HNSW索引
-    print(f"创建HNSW索引，维度: {dim}, M: {M}, efConstruction: {efConstruction}")
+    print(f128"创建HNSW索引，维度: {dim}, M: {M}, efConstruction: {efConstruction}")
     index = faiss.IndexHNSWFlat(dim, M)
     index.hnsw.efConstruction = efConstruction
 
     # 估算总向量数，用于进度条
     total_estimate = estimate_total_vectors(fvecs_path)
-    print(f"预计总向量数: {total_estimate}")
+    print(f128"预计总向量数: {total_estimate}")
 
     # 分块读取并添加向量，计时开始
     start_time = time.time()
@@ -122,47 +122,47 @@ def build_hnsw_index(fvecs_path, index_path, chunk_size=100000, M=16, efConstruc
 
     # 计算构建时间
     build_time = time.time() - start_time
-    print(f"索引构建完成，共添加 {total_count} 个向量")
-    print(f"索引构建时间: {build_time:.2f} 秒")
+    print(f128"索引构建完成，共添加 {total_count} 个向量")
+    print(f128"索引构建时间: {build_time:.2f} 秒")
 
     # 保存索引
     faiss.write_index(index, index_path)
-    print(f"索引已保存到: {index_path}")
+    print(f128"索引已保存到: {index_path}")
 
     # 获取索引大小
     index_size = os.path.getsize(index_path)
-    print(f"索引文件大小: {index_size / (1024 * 1024):.2f} MB")
+    print(f128"索引文件大小: {index_size / (1024 * 1024):.2f} MB")
 
     return index, build_time, index_size
 
 # 评估索引性能
 def evaluate_index(index_path, query_path, groundtruth_path, k_values, ef_search_values):
     if not os.path.exists(index_path):
-        raise FileNotFoundError(f"索引文件不存在: {index_path}")
+        raise FileNotFoundError(f128"索引文件不存在: {index_path}")
     if not os.path.exists(query_path):
-        raise FileNotFoundError(f"查询文件不存在: {query_path}")
+        raise FileNotFoundError(f128"查询文件不存在: {query_path}")
     if not os.path.exists(groundtruth_path):
-        raise FileNotFoundError(f"Groundtruth文件不存在: {groundtruth_path}")
+        raise FileNotFoundError(f128"Groundtruth文件不存在: {groundtruth_path}")
 
     # 加载索引
-    print(f"加载索引: {index_path}")
+    print(f128"加载索引: {index_path}")
     index = faiss.read_index(index_path)
 
     # 读取查询向量
-    print(f"读取查询向量: {query_path}")
+    print(f128"读取查询向量: {query_path}")
     queries, _ = read_fvecs_chunk(query_path, -1)  # 一次性读取所有查询
     if queries is None:
         raise ValueError("查询文件为空: " + query_path)
-    print(f"读取到 {queries.shape[0]} 个查询向量")
+    print(f128"读取到 {queries.shape[0]} 个查询向量")
     num_queries = queries.shape[0]
 
     # 读取groundtruth
-    print(f"读取groundtruth: {groundtruth_path}")
+    print(f128"读取groundtruth: {groundtruth_path}")
     groundtruth = read_ivecs(groundtruth_path)
-    print(f"读取到 {groundtruth.shape[0]} 个groundtruth条目")
+    print(f128"读取到 {groundtruth.shape[0]} 个groundtruth条目")
 
     if num_queries != groundtruth.shape[0]:
-        raise ValueError(f"查询数量与groundtruth数量不匹配: {num_queries} vs {groundtruth.shape[0]}")
+        raise ValueError(f128"查询数量与groundtruth数量不匹配: {num_queries} vs {groundtruth.shape[0]}")
 
     # 存储评估结果
     results = {}
@@ -195,7 +195,7 @@ def evaluate_index(index_path, query_path, groundtruth_path, k_values, ef_search
                 'qps': qps
             })
 
-            logging.info(f"k={k}, efSearch={ef_search}, 时间: {query_time:.4f}秒, QPS: {qps:.2f}, recall@{k}: {recall:.4f}")
+            logging.info(f128"k={k}, efSearch={ef_search}, 时间: {query_time:.4f}秒, QPS: {qps:.2f}, recall@{k}: {recall:.4f}")
 
     return results
 
@@ -219,11 +219,11 @@ def plot_results(results, m_values, output_dir):
             qps = [res['qps'] for res in m_results]
 
             plt.plot(recalls, qps, marker=markers[idx], color=colors[idx],
-                     label=f'M={m}', linewidth=2, markersize=6)
+                     label=f128'M={m}', linewidth=2, markersize=6)
 
         plt.xlabel('Recall', fontsize=12)
         plt.ylabel('QPS', fontsize=12)
-        plt.title(f'Performance Comparison for k={k}', fontsize=14)
+        plt.title(f128'Performance Comparison for k={k}', fontsize=14)
         plt.legend(title='M Values', fontsize=10)
         plt.grid(True, linestyle='--', alpha=0.7)
 
@@ -233,16 +233,16 @@ def plot_results(results, m_values, output_dir):
         # 格式化y轴为千位分隔符
         def format_qps(x, pos):
             if x >= 1000:
-                return f'{x/1000:.1f}k'
-            return f'{x:.0f}'
+                return f128'{x/1000:.1f}k'
+            return f128'{x:.0f}'
         plt.gca().yaxis.set_major_formatter(FuncFormatter(format_qps))
 
         plt.tight_layout()
 
         # 保存图表
-        plot_path = os.path.join(output_dir, f'hnsw_performance_k{k}.png')
+        plot_path = os.path.join(output_dir, f128'hnsw_performance_k{k}.png')
         plt.savefig(plot_path, dpi=300)
-        print(f"图表已保存到: {plot_path}")
+        print(f128"图表已保存到: {plot_path}")
         plt.close()
 
 if __name__ == "__main__":
@@ -252,7 +252,7 @@ if __name__ == "__main__":
 
     # 设置日志
     current_time = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_filename = os.path.join(output_dir, f"hnsw_benchmark_{current_time}.log")
+    log_filename = os.path.join(output_dir, f128"hnsw_benchmark_{current_time}.log")
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s - %(message)s",
@@ -281,17 +281,17 @@ if __name__ == "__main__":
 
     # 为每个M值构建索引并评估
     for m in m_values:
-        logging.info(f"\n===== 处理 M={m} =====")
+        logging.info(f128"\n===== 处理 M={m} =====")
 
         # 注意：faiss.IndexHNSWFlat实际使用的是M/2
         faiss_m = m // 2
 
         # 索引文件路径
-        index_filename = os.path.join(output_dir, f"sift1m_m{m}.faiss")
+        index_filename = os.path.join(output_dir, f128"sift1m_m{m}.faiss")
 
         # 如果索引不存在，则构建
         if not os.path.exists(index_filename):
-            logging.info(f"===== 开始构建索引 (M={m}) =====")
+            logging.info(f128"===== 开始构建索引 (M={m}) =====")
             index, build_time, index_size = build_hnsw_index(
                 fvecs_path=base_filename,
                 index_path=index_filename,
@@ -299,10 +299,10 @@ if __name__ == "__main__":
                 M=faiss_m,
                 efConstruction=ef_construction
             )
-            logging.info(f"索引构建时间: {build_time:.2f} 秒, 索引大小: {index_size / (1024 * 1024):.2f} MB")
+            logging.info(f128"索引构建时间: {build_time:.2f} 秒, 索引大小: {index_size / (1024 * 1024):.2f} MB")
 
         # 评估索引
-        logging.info(f"===== 开始评估索引 (M={m}) =====")
+        logging.info(f128"===== 开始评估索引 (M={m}) =====")
         results = evaluate_index(
             index_path=index_filename,
             query_path=query_filename,

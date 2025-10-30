@@ -87,6 +87,9 @@ bool isPinned(void *ptr);
         ngpu=_ngpu; \
     }while(0)
 
+
+void CUDART_CB callback_cuda_free_host(cudaStream_t stream, cudaError_t status, void* userData);
+
 // 阻塞式
 // 行布局转列布局
 template<typename T>

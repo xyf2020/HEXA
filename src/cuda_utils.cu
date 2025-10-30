@@ -9,6 +9,15 @@
 #include <cassert>
 #include <cutensor.h>
 
+void CUDART_CB callback_cuda_free_host(cudaStream_t stream, cudaError_t status, void* userData) {
+    CHECK_CUDA_RETURN_CODE(status);
+    float* pinnedMem = static_cast<float*>(userData);
+    cudaError_t err = cudaFreeHost(pinnedMem);  // 检查释放是否成功
+    if (err != cudaSuccess) {
+        printf("cudaFreeHost failed: %s\n", cudaGetErrorString(err));
+    }
+}
+
 void forEachGpu(int nGpu, std::function<void(int)> func) {
     for (int i = 0; i < nGpu; ++i) {
         cudaSetDevice(i);

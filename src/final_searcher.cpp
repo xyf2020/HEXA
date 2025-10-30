@@ -1,6 +1,12 @@
 //
 // Created by xuyifei on 25-9-30.
 //
+#define  __IMM__
+
+#include "distance_utils.h"
+
+#undef __IMM__
+
 #include <omp.h>
 #include <fstream>
 #include <immintrin.h>
@@ -30,6 +36,7 @@ namespace final_ns {
             read(dim);
             read(out_degree);
             read(n_total_postlist);
+            read(ext_degree);
             graph_to_node_offset.resize(nGraph + 1);
             graph_to_node_offset[0] = 0;
             for (unsigned i = 0; i < nGraph; ++i) {
@@ -71,6 +78,13 @@ namespace final_ns {
             read(t);
             eps_by_sec_graph_pst_linear.resize(t);
             in.read((char *) eps_by_sec_graph_pst_linear.data(), sizeof(unsigned) * t);
+            if (ext_degree) {
+                extAdj.resize((size_t) n * ext_degree);
+                in.read((char *) extAdj.data(), sizeof(unsigned) * extAdj.size());
+                std::cout << "#extended edge: " << extAdj.size() - std::count(extAdj.begin(), extAdj.end(), ~0u)
+                          << std::endl;
+            }
+
             in.read((char *) &t, 1);
             if (!in.eof()) {
                 throw std::runtime_error("this should end here");
@@ -79,7 +93,7 @@ namespace final_ns {
         assert(graph_to_node_offset.back() == n);
         // load data
         {
-            data.resize((size_t) n * dim);
+            data = (vec_t*)aligned_alloc(32, sizeof(vec_t) * n * dim);
             std::ifstream in(dataFilename, std::ios::binary);
             vector<unsigned> tmp(n);
             for (unsigned i = 0; i < n; ++i) {
@@ -102,7 +116,7 @@ namespace final_ns {
                     unsigned s = std::min(n, i + bf);
 #pragma omp parallel for schedule(static, 256)
                     for (unsigned j = i; j < s; ++j) {
-                        memcpy(data.data() + (size_t) tmp[j] * dim, buffer.data() + (j - i) * dim, sizeof(vec_t) * dim);
+                        memcpy(data + (size_t) tmp[j] * dim, buffer.data() + (j - i) * dim, sizeof(vec_t) * dim);
                     }
                 }
             } else if (dataFilename.ends_with("vecs")) {
@@ -114,7 +128,7 @@ namespace final_ns {
                 in.seekg(0, in.beg);
                 for (size_t i = 0; i < n; ++i) {
                     in.seekg(4, in.cur);
-                    in.read((char *) (data.data() + (size_t) tmp[i] * dim), sizeof(vec_t) * dim);
+                    in.read((char *) (data + (size_t) tmp[i] * dim), sizeof(vec_t) * dim);
                 }
                 in.read((char *) &t, 1);
                 if (!in.eof()) {
@@ -139,10 +153,16 @@ namespace final_ns {
     IndexSearcher<vec_t, res_t, distanceType>::postlistGraphSearch(const vec_t *query, unsigned int K, unsigned gLook,
                                                                    unsigned pLook, unsigned efSearch,
                                                                    std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans) {
+        __builtin_prefetch(graphCentroids, 0, 3);
         float *fQuery = (float *) aligned_alloc(16, sizeof(float) * dim);
-        for (unsigned i = 0; i < dim; ++i) {
-            fQuery[i] = static_cast<float>(query[i]);
+        if constexpr (!std::is_same_v<res_t, float>) {
+            for (unsigned i = 0; i < dim; ++i) {
+                fQuery[i] = static_cast<float>(query[i]);
+            }
+        } else {
+            memcpy(fQuery, query, dim * sizeof(float));
         }
+        __builtin_prefetch(graphCentroidsPower.data(), 0, 3);
         auto &visitedTable = visitedTables[omp_get_thread_num()];
         vector<pair<float, unsigned >> topDist(nGraph);
         for (unsigned i = 0; i < nGraph; ++i) {
@@ -161,7 +181,38 @@ namespace final_ns {
             }
             topDist[i].second = i;
         }
-        std::sort(topDist.begin(), topDist.end());
+//        std::sort(topDist.begin(), topDist.end());
+        if (gLook < nGraph) {
+            std::nth_element(topDist.begin(), topDist.begin() + gLook - 1, topDist.end());
+            topDist.resize(gLook);
+        }
+        if (topDist.size() == 2) {
+            if (topDist[0].first > topDist[1].first) {
+                std::swap(topDist[0], topDist[1]);
+            }
+        } else {
+            unsigned fst = 0, scd = 1;
+            if (topDist[fst].first > topDist[scd].first) {
+                std::swap(fst, scd);
+            }
+            for (unsigned i = 2; i < topDist.size(); ++i) {
+                if (topDist[i].first < topDist[fst].first) {
+                    scd = fst;
+                    fst = i;
+                } else if (topDist[i].first < topDist[scd].first) {
+                    scd = i;
+                }
+            }
+            if (fst != 0) {
+                std::swap(topDist[fst], topDist[0]);
+            }
+            if (scd == 0) {
+                scd = fst;
+            }
+            if (scd != 1) {
+                std::swap(topDist[scd], topDist[1]);
+            }
+        }
         auto fstGraph = topDist.front().second;
         auto scdGraph = topDist[1].second;
         if (gLook < nGraph) { topDist.resize(gLook); }
@@ -175,9 +226,12 @@ namespace final_ns {
             auto &work = works[i];
             work.reserve(n_postlist_per_graph[g] + 200);
             for (unsigned j = 0; j < n_postlist_per_graph[g]; ++j) {
-                res_t dst = querier(data.data() + (size_t) (j + s) * dim);
+                res_t dst = querier(data + (size_t) (j + s) * dim);
                 work.emplace_back(dst, j);
                 visitedTable.set(s + j);
+            }
+            if (i + 1 < topDist.size()) {
+                __builtin_prefetch(data + (size_t) dim * graph_to_node_offset[topDist[i + 1].second], 0, 3);
             }
             std::sort(work.begin(), work.end());
             t += work.size();
@@ -216,11 +270,13 @@ namespace final_ns {
         // tuple<res_t, int,int>: distance, idx in topDist, idx in graph
         std::priority_queue<tuple<res_t, int, int>, vector<tuple<res_t, int, int>>, std::greater<tuple<res_t, int, int>>> glb_work; // 小顶堆
         PRIORITY_QUEUE_RESERVE(glb_work, efSearch);
+        vector<unsigned> tmp_vec2;
+        tmp_vec2.reserve(out_degree);
         vector<const vec_t *> gDatas;
         gDatas.reserve(topDist.size());
         for (unsigned i = 0; i < topDist.size(); ++i) {
             auto g = topDist[i].second;
-            auto gData = data.data() + (size_t) dim * graph_to_node_offset[g];
+            auto gData = data + (size_t) dim * graph_to_node_offset[g];
             gDatas.emplace_back(gData);
             auto &work = works[i];
             const auto adjVal = adjValues[g].data();
@@ -229,11 +285,11 @@ namespace final_ns {
             // 此时work按照距离升序排列
             {
                 unsigned ep;
-                if (i == 0) {
+                if (g == fstGraph) {
                     ep = eps_by_sec_graph[g * nGraph + scdGraph];
                 } else {
                     ep = eps_by_sec_graph[g * nGraph + fstGraph];
-                    if (ep == ~0u && i > 1) {
+                    if (ep == ~0u && g != scdGraph) {
                         ep = eps_by_sec_graph[g * nGraph + scdGraph];
                     }
                 }
@@ -271,11 +327,15 @@ namespace final_ns {
                         *it = work.back();
                     }
                 }
+                auto t0 = adjOff[e.second];
+                auto t1 = adjOff[e.second + 1];
+                __builtin_prefetch(gData + (size_t) dim * adjVal[t0 + 1]);
                 work.pop_back();
-//                auto pa = adj + e.second * out_degree;
-                for (unsigned j = adjOff[e.second]; j < adjOff[e.second + 1]; ++j) {
+                for (unsigned j = t0; j < t1; ++j) {
                     auto nb = adjVal[j];
-//                    if (nb < 0) { break; }
+                    if (j + 2 < t1) {
+                        __builtin_prefetch(gData + (size_t) dim * adjVal[j + 2]);
+                    }
                     if (!visitedTable.checkAndSet(nb + s)) {
                         res_t dst = querier(gData + (size_t) nb * dim);
                         work.emplace_back(dst, nb);
@@ -318,27 +378,51 @@ namespace final_ns {
             unsigned g = topDist[l].second;
             unsigned s = graph_to_node_offset[g];
             const auto adjVal = adjValues[g].data();
+            unsigned t0 = adjOffsets[g][std::get<2>(e)];
             unsigned t1 = adjOffsets[g][std::get<2>(e) + 1];
-            for (unsigned j = adjOffsets[g][std::get<2>(e)]; j < t1; ++j) {
+
+            tmp_vec2.clear();
+            __builtin_prefetch((const char *) tmp_vec2.data(), 1, 3);
+            for (unsigned j = t0; j < t1; ++j) {
                 auto nb = adjVal[j];
                 if (!visitedTable.checkAndSet(nb + s)) {
-                    res_t dst = querier(gDatas[l] + (size_t) nb * dim);
-                    if (dst < glb_cdd.top().first) {
-                        auto e1 = std::make_pair(dst, nb + s);
-                        PRIORITY_QUEUE_MAINTAIN_TOP_K(glb_cdd, e1, efSearch);
-                        glb_work.emplace(dst, l, nb);
+                    tmp_vec2.emplace_back(nb);
+                    if (tmp_vec2.size() <= 2) {
+                        __builtin_prefetch(gDatas[l] + (size_t) nb * dim, 0, 3);
                     }
                 }
             }
-        }
-        PRIORITY_QUEUE_TRAVERSE_AND_DELETE(glb_cdd, e, {
-            if (ans.size() < K) {
-                ans.emplace(e.first, nodes[e.second]);
-            } else if (ans.top().first > e.first) {
-                ans.pop();
-                ans.emplace(e.first, nodes[e.second]);
+            for (unsigned j = 0; j < tmp_vec2.size(); ++j) {
+                auto nb = tmp_vec2[j];
+                if (j + 2 < tmp_vec2.size()) {
+                    __builtin_prefetch(gDatas[j] + (size_t) dim * tmp_vec2[j + 2], 0, 3);
+                }
+                res_t dst = querier(gDatas[l] + (size_t) nb * dim);
+                if (dst < glb_cdd.top().first) {
+                    auto e1 = std::make_pair(dst, nb + s);
+                    PRIORITY_QUEUE_MAINTAIN_TOP_K(glb_cdd, e1, efSearch);
+                    glb_work.emplace(dst, l, nb);
+                }
             }
-        })
+        }
+        if (K > 1) {
+            PRIORITY_QUEUE_REVERSED_TRAVERSE_AND_DELETE(glb_cdd, e, {
+                if (ans.size() < K) {
+                    ans.emplace(e.first, nodes[e.second]);
+                } else if (ans.top().first > e.first) {
+                    ans.pop();
+                    ans.emplace(e.first, nodes[e.second]);
+                }
+            });
+        } else {
+            pair<res_t, unsigned> tar = {std::numeric_limits<res_t>::max(), ~0u};
+            PRIORITY_QUEUE_REVERSED_TRAVERSE_AND_DELETE(glb_cdd, e, {
+                if (e.first < tar.first) {
+                    tar = e;
+                }
+            });
+            ans.emplace(tar.first, nodes[tar.second]);
+        }
         free(fQuery);
         visitedTable.reset();
     }
@@ -348,10 +432,16 @@ namespace final_ns {
     IndexSearcher<vec_t, res_t, distanceType>::graphSearch(const vec_t *query, unsigned int K, unsigned int efSearch,
                                                            unsigned int gLook,
                                                            std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans) {
-        float *fQuery = (float *) aligned_alloc(16, sizeof(float) * dim);
-        for (unsigned i = 0; i < dim; ++i) {
-            fQuery[i] = static_cast<float>(query[i]);
+        __builtin_prefetch(graphCentroids, 0, 3);
+        float *fQuery = (float *) aligned_alloc(32, sizeof(float) * dim);
+        if constexpr (!std::is_same_v<res_t, float>) {
+            for (unsigned i = 0; i < dim; ++i) {
+                fQuery[i] = static_cast<float>(query[i]);
+            }
+        } else {
+            memcpy(fQuery, query, dim * sizeof(float));
         }
+        __builtin_prefetch(graphCentroidsPower.data(), 0, 3);
         distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier topQuerier(dim, fQuery);
         vector<pair<float, int>> topDist(nGraph);
         for (unsigned i = 0; i < nGraph; ++i) {
@@ -363,40 +453,75 @@ namespace final_ns {
             r = _mm_hadd_ps(r, r);
             float t;
             _mm_store_ss(&t, r);
-            if constexpr (distanceType == DistanceType::l2) {
-                topDist[i].first = graphCentroidsPower[i] - 2 * t;
-            } else {
-                topDist[i].first = t;
-            }
+            topDist[i].first = graphCentroidsPower[i] - 2 * t;
             topDist[i].second = i;
         }
-        std::sort(topDist.begin(), topDist.end());
+//        std::sort(topDist.begin(), topDist.end());
+//        if (gLook < nGraph) {
+//            topDist.resize(gLook);
+//        }
         if (gLook < nGraph) {
+            std::nth_element(topDist.begin(), topDist.begin() + gLook - 1, topDist.end());
             topDist.resize(gLook);
+        }
+        if (topDist.size() == 2) {
+            if (topDist[0].first > topDist[1].first) {
+                std::swap(topDist[0], topDist[1]);
+            }
+        } else {
+            unsigned fst = 0, scd = 1;
+            if (topDist[fst].first > topDist[scd].first) {
+                std::swap(fst, scd);
+            }
+            for (unsigned i = 2; i < topDist.size(); ++i) {
+                if (topDist[i].first < topDist[fst].first) {
+                    scd = fst;
+                    fst = i;
+                } else if (topDist[i].first < topDist[scd].first) {
+                    scd = i;
+                }
+            }
+            if (fst != 0) {
+                std::swap(topDist[fst], topDist[0]);
+            }
+            if (scd == 0) {
+                scd = fst;
+            }
+            if (scd != 1) {
+                std::swap(topDist[scd], topDist[1]);
+            }
         }
         auto fstGraph = topDist.front().second;
         auto scdGraph = topDist[1].second;
         auto &visitedTable = visitedTables[omp_get_thread_num()];
         vector<vector<pair<res_t, int>>> works(topDist.size());
-        std::priority_queue<pair<res_t, int>> glb_cdd; // 大顶堆
-        PRIORITY_QUEUE_RESERVE(glb_cdd, efSearch);
+        vector<unsigned> tmp_vec2;
+        tmp_vec2.reserve(out_degree);
+        vector<pair<res_t, int>> tmp_vec;
+        tmp_vec.reserve(efSearch + 1);
+        std::priority_queue<pair<res_t, int>> glb_cdd(std::less<pair<res_t, int>>(), std::move(tmp_vec),
+                                                      std::allocator<pair<res_t, int>>()); // 大顶堆
         // tuple<res_t, int,int>: distance, idx in topDist, idx in graph
-        std::priority_queue<tuple<res_t, int, int>, vector<tuple<res_t, int, int>>, std::greater<tuple<res_t, int, int>>> glb_work; // 小顶堆
-        PRIORITY_QUEUE_RESERVE(glb_work, efSearch);
+        vector<tuple<res_t, int, int>> tmp_vec_1;
+        tmp_vec_1.reserve(efSearch);
+        std::priority_queue<tuple<res_t, int, int>, vector<tuple<res_t, int, int>>, std::greater<tuple<res_t, int, int>>> glb_work(
+                std::greater<tuple<res_t, int, int>>(), std::move(tmp_vec_1),
+                std::allocator<tuple<res_t, int, int>>()); // 小顶堆
+        __builtin_prefetch(data + (size_t) dim * graph_to_node_offset[fstGraph], 0, 3);
         vector<const vec_t *> gDatas;
         gDatas.reserve(topDist.size());
         typename distance_utils::QueryDistanceComputer<vec_t, res_t, distanceType>::Querier querier(dim, query);
         for (unsigned i = 0; i < topDist.size(); ++i) {
             auto g = topDist[i].second;
-            auto gData = data.data() + (size_t) dim * graph_to_node_offset[g];
+            unsigned s = graph_to_node_offset[g];
+            auto gData = data + (size_t) dim * s;
             gDatas.emplace_back(gData);
             auto &work = works[i];
             work.reserve(n_postlist_per_graph[g] + 200);
             const auto adjVal = adjValues[g].data();
             const auto adjOff = adjOffsets[g].data();
-            unsigned s = graph_to_node_offset[g];
             for (unsigned j = 0; j < n_postlist_per_graph[g]; ++j) {
-                float dst = querier(data.data() + (size_t) dim * (s + j));
+                float dst = querier(gData + (size_t) dim * j);
                 work.emplace_back(dst, j);
                 visitedTable.set(s + j);
             }
@@ -406,6 +531,9 @@ namespace final_ns {
                     ep = eps_by_sec_graph[g * nGraph + scdGraph];
                 } else {
                     ep = eps_by_sec_graph[g * nGraph + fstGraph];
+                    if (ep == ~0u && i > 1) {
+                        ep = eps_by_sec_graph[g * nGraph + scdGraph];
+                    }
                 }
                 if (ep >= 0x8000'0000 && ep != ~0u) {
                     ep = eps_by_sec_graph_pst_linear[ep + work[0].second - 0x8000'0000];
@@ -416,26 +544,38 @@ namespace final_ns {
                 }
             }
             res_t bestDist = std::numeric_limits<res_t>::max();
+            unsigned best_local_id = ~0u;
             unsigned reachBest = 0;
-//            int cnt=0;
             while (!work.empty() && reachBest < 3) {
-//                ++cnt;
                 auto it = std::min_element(work.begin(), work.end());
                 auto e = *it;
                 if (std::distance(work.begin(), it) != work.size() - 1) {
                     *it = work.back();
                 }
                 work.pop_back();
+
+                tmp_vec2.clear();
+                __builtin_prefetch((const char *) tmp_vec2.data(), 1, 3);
                 for (unsigned j = adjOff[e.second]; j < adjOff[e.second + 1]; ++j) {
                     auto nb = adjVal[j];
-//                    if (nb < 0) { break; }
                     if (!visitedTable.checkAndSet(nb + s)) {
-                        res_t dst = querier(gData + (size_t) nb * dim);
-                        work.emplace_back(dst, nb);
-                        if (dst < bestDist) {
-                            bestDist = dst;
-                            reachBest = 0;
+                        tmp_vec2.emplace_back(nb);
+                        if (tmp_vec2.size() <= 2) {
+                            __builtin_prefetch((const char *) (gData + (size_t) nb * dim), 0, 3);
                         }
+                    }
+                }
+                for (auto j = 0; j < tmp_vec2.size(); ++j) {
+                    const auto nb = tmp_vec2[j];
+                    if (j + 2 < tmp_vec2.size()) {
+                        __builtin_prefetch((const char *) (gData + (size_t) tmp_vec2[j + 2] * dim), 0, 3);
+                    }
+                    res_t dst = querier(gData + (size_t) nb * dim);
+                    work.emplace_back(dst, nb);
+                    if (dst < bestDist) {
+                        bestDist = dst;
+                        best_local_id = nb;
+                        reachBest = 0;
                     }
                 }
                 ++reachBest;
@@ -470,30 +610,51 @@ namespace final_ns {
             unsigned l = std::get<1>(e);
             unsigned g = topDist[l].second;
             unsigned s = graph_to_node_offset[g];
-//            auto pa = adjs[g].data() + out_degree * std::get<2>(e);
             const auto adjVal = adjValues[g].data();
             unsigned t1 = adjOffsets[g][std::get<2>(e) + 1];
+
+            tmp_vec2.clear();
+            __builtin_prefetch(tmp_vec2.data(), 1, 3);
             for (unsigned j = adjOffsets[g][std::get<2>(e)]; j < t1; ++j) {
                 auto nb = adjVal[j];
-//                if (nb < 0) { break; }
                 if (!visitedTable.checkAndSet(nb + s)) {
-                    res_t dst = querier(gDatas[l] + (size_t) nb * dim);
-                    if (dst < glb_cdd.top().first) {
-                        auto e1 = std::make_pair(dst, nb + s);
-                        PRIORITY_QUEUE_MAINTAIN_TOP_K(glb_cdd, e1, efSearch);
-                        glb_work.emplace(dst, l, nb);
+                    tmp_vec2.emplace_back(nb);
+                    if (tmp_vec2.size() <= 2) {
+                        __builtin_prefetch(gDatas[l] + (size_t) nb * dim, 0, 3);
                     }
                 }
             }
-        }
-        PRIORITY_QUEUE_TRAVERSE_AND_DELETE(glb_cdd, e, {
-            if (ans.size() < K) {
-                ans.emplace(e.first, nodes[e.second]);
-            } else if (ans.top().first > e.first) {
-                ans.pop();
-                ans.emplace(e.first, nodes[e.second]);
+            for (unsigned j = 0; j < tmp_vec2.size(); ++j) {
+                const auto nb = tmp_vec2[j];
+                if (j + 2 < tmp_vec2.size()) {
+                    __builtin_prefetch(gDatas[l] + (size_t) tmp_vec2[j + 2] * dim, 0, 3);
+                }
+                res_t dst = querier(gDatas[l] + (size_t) nb * dim);
+                if (dst < glb_cdd.top().first) {
+                    auto e1 = std::make_pair(dst, nb + s);
+                    PRIORITY_QUEUE_MAINTAIN_TOP_K(glb_cdd, e1, efSearch);
+                    glb_work.emplace(dst, l, nb);
+                }
             }
-        })
+        }
+        if (K > 1) {
+            PRIORITY_QUEUE_REVERSED_TRAVERSE_AND_DELETE(glb_cdd, e, {
+                if (ans.size() < K) {
+                    ans.emplace(e.first, nodes[e.second]);
+                } else if (ans.top().first > e.first) {
+                    ans.pop();
+                    ans.emplace(e.first, nodes[e.second]);
+                }
+            });
+        } else {
+            pair<res_t, unsigned> tar = {std::numeric_limits<res_t>::max(), ~0u};
+            PRIORITY_QUEUE_REVERSED_TRAVERSE_AND_DELETE(glb_cdd, e, {
+                if (e.first < tar.first) {
+                    tar = e;
+                }
+            });
+            ans.emplace(tar.first, nodes[tar.second]);
+        }
         free(fQuery);
         visitedTable.reset();
     }

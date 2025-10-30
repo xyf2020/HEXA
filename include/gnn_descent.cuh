@@ -27,14 +27,14 @@ public:
 
     ~GNNDescent() {
         cudaStreamDestroy(stream);
-        CUDA_FREE_ALL(data_dev, data_power_dev, graph_dev, nei_distance_dev, nei_visit_dev,alphas_dev);
+        CUDA_FREE_ALL(data_dev, data_power_dev, graph_dev, nei_distance_dev, nei_visit_dev,alphas_dev,ext_graph_dev);
     }
 
     void buildGraph(unsigned iter);
 
     void getGraph(unsigned *graph);
 
-    void nsgPruning(const unsigned *eps, unsigned times = 1, bool async = false);
+    void nsgPruning(const unsigned *eps, unsigned times = 1, bool async = false,bool is_make_ext=false);
 
     void nsgPruningSync();
 
@@ -46,9 +46,12 @@ public:
 
     void reorder(const unsigned *old_to_new);
 
+    bool getExtGraph(unsigned n_keep, unsigned *extGraph);
+
 protected:
     bool needSyncNsgPruning = false;
     std::vector<void *> nsgSyncFreePtrs;
+        std::vector<void *> nsgSyncFreeHostPtrs;
     unsigned dim;
     unsigned points_num;
     unsigned dev_id;
@@ -60,6 +63,7 @@ protected:
     float *nei_distance_dev;
     bool *nei_visit_dev;
     float *alphas_dev = nullptr;
+    unsigned *ext_graph_dev=nullptr;
 
     const float *data;
 };

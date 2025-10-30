@@ -19,9 +19,10 @@
 namespace final_ns {
     template<typename vec_t>
     IndexBuilder<vec_t>::IndexBuilder(const string &dataFilename, unsigned nGraph, unsigned elePerPostList,
-                                      unsigned out_degree, const vector<unsigned> &dev_list,float maxAlpha)
-            : dataFilename(dataFilename), nGraph(nGraph), elePerPostList(elePerPostList), dev_list(dev_list),
-              out_degree(out_degree) {
+                                      unsigned out_degree, const vector<unsigned> &dev_list, float maxAlpha,
+                                      unsigned ext_degree): dataFilename(dataFilename), nGraph(nGraph),
+                                                            elePerPostList(elePerPostList), dev_list(dev_list),
+                                                            out_degree(out_degree), ext_degree(ext_degree) {
         FileVectorReader<vec_t> reader(dataFilename);
         dim = reader.getDim();
         n = reader.getN();
@@ -90,7 +91,7 @@ namespace final_ns {
             }
             Timer timer;
             timer.start();
-            FastKmeans kmeans(kData.size() / dim, dim, nGraph, kData.data(), 0,0);
+            FastKmeans kmeans(kData.size() / dim, dim, nGraph, kData.data(), 0, 0);
             kmeans.iterate(25);
             topCentroids.resize(nGraph * dim);
             kmeans.getCentroids(topCentroids.data());
@@ -175,6 +176,9 @@ namespace final_ns {
         timer.start();
         adjValues.resize(nGraph);
         adjOffsets.resize(nGraph);
+        if (ext_degree) {
+            extAdj.resize(nGraph);
+        }
         eps_by_sec_graph.resize(nGraph);
         n_postlist_per_graph.resize(nGraph);
 #pragma omp parallel for
@@ -231,14 +235,14 @@ namespace final_ns {
             } // 加载向量到gData
             CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[omp_get_thread_num()]));
             unsigned n_postlist = nodes.size() / elePerPostList;
-            n_postlist = std::min(std::max((int)dim-(int)nGraph+2, (int)n_postlist), (int)(n_postlist*1.5));
+            n_postlist = std::min(std::max((int) dim - (int) nGraph + 2, (int) n_postlist), (int) (n_postlist * 1.5));
             n_postlist_per_graph[g] = n_postlist;
             vector<unsigned> node_to_post(nodes.size()); // graph 内node到最近的postlist的映射，元素是postlist id
             vector<float> node_to_post_dist(nodes.size()); // graph 内node到postlist距离
             vector<unsigned> post_sizes(n_postlist);
             vector<vector<std::pair<float, unsigned>>> node_dist_of_post(n_postlist);
             {
-                FastKmeans kmeans(nodes.size(), dim, n_postlist, gData.data(), streams[outer_tid],dev_list[outer_tid]);
+                FastKmeans kmeans(nodes.size(), dim, n_postlist, gData.data(), streams[outer_tid], dev_list[outer_tid]);
                 kmeans.iterate(20);
                 kmeans.getAssign((int *) node_to_post.data(), node_to_post_dist.data(), (int *) post_sizes.data());
                 for (unsigned i = 0; i < n_postlist; ++i) {
@@ -290,14 +294,17 @@ namespace final_ns {
             }
             {
                 gnn_descent::GNNDescent gnnDescent(out_degree, nodes.size(), dim, dev_list[omp_get_thread_num()],
-                                                   gData_reordered.data(), ((maxAlpha>=1.1f && maxAlpha<5.0f)? topCentroids.data() : nullptr),nGraph,g,maxAlpha,nInnerThread);
+                                                   gData_reordered.data(),
+                                                   ((maxAlpha >= 1.1f && maxAlpha < 5.0f) ? topCentroids.data()
+                                                                                          : nullptr), nGraph, g,
+                                                   maxAlpha, nInnerThread);
                 gnnDescent.buildGraph(10);
                 vector<unsigned> eps(n_postlist);
                 std::iota(eps.data(), eps.data() + n_postlist, 0);
                 for (unsigned i = 0; i < n_postlist; ++i) {
                     eps.resize(new_postlist_to_local_node_offset[i + 1], i);
                 }
-                gnnDescent.nsgPruning(eps.data(), 2, true);
+                gnnDescent.nsgPruning(eps.data(), 2, true, ext_degree > 0 && ext_degree < out_degree / 2);
                 {
                     // 之前计算得到的secNearGraph数组按照原始顺序，下面将其中的元素提取出来，按照当前graph的local顺序排列，得到当前local中的secNearGraph
                     vector<vector<unsigned>> sec_near_of_graph_local(nGraph);
@@ -318,7 +325,7 @@ namespace final_ns {
                         } else if (sec_near_of_graph_local[i].size() <= 2) {
                             eps_by_sec_graph[g][i] = sec_near_of_graph_local[i].front();
                         } else if (sec_near_of_graph_local[i].size() <=
-                                   std::max((unsigned )nodes.size()/n_postlist, (unsigned) (nodes.size() / nGraph))) {
+                                   std::max((unsigned) nodes.size() / n_postlist, (unsigned) (nodes.size() / nGraph))) {
                             vector<float> ctr(dim, 0.0f);
                             for (auto j: sec_near_of_graph_local[i]) {
                                 for (unsigned d = 0; d < dim; ++d) {
@@ -396,6 +403,10 @@ namespace final_ns {
                 adjOffsets[g].resize(nodes.size() + 1);
                 gnnDescent.nsgPruningSync();
                 gnnDescent.getOffsetIndexedGraph(adjValues[g], adjOffsets[g].data(), n_postlist);
+                if (ext_degree) {
+                    extAdj[g].resize(ext_degree * nodes.size());
+                    gnnDescent.getExtGraph(ext_degree, extAdj[g].data());
+                }
                 vector<unsigned> new_to_old(nodes.size(), ~0u), old_to_new(nodes.size(), ~0u);
                 unsigned p1 = 0, p2 = n_postlist;
                 std::iota(new_to_old.data(), new_to_old.data() + n_postlist, 0);
@@ -471,7 +482,7 @@ namespace final_ns {
                                                eps_by_sec_graph_pst[g].end());
         }
         std::cout << *std::max_element((int *) eps_by_sec_graph_pst_linear.data(),
-                                      (int *) eps_by_sec_graph_pst_linear.data() + eps_by_sec_graph_pst_linear.size())
+                                       (int *) eps_by_sec_graph_pst_linear.data() + eps_by_sec_graph_pst_linear.size())
                   << std::endl;
         std::cout << "#eps by graph & pst: " << eps_by_sec_graph_pst_linear.size() << std::endl;
         timer.stop();
@@ -498,6 +509,7 @@ namespace final_ns {
         write(dim);
         write(out_degree);
         write(n_total_postlist);
+        write(ext_degree);
         auto p1 = out.tellp();
         // 下面写入nGraph个数字，表示每个图有多少个node
         for (unsigned i = 0; i < nGraph; ++i) {
@@ -544,9 +556,14 @@ namespace final_ns {
         write((unsigned) eps_by_sec_graph_pst_linear.size());
         out.write((const char *) eps_by_sec_graph_pst_linear.data(),
                   sizeof(unsigned) * eps_by_sec_graph_pst_linear.size());
+        if (ext_degree) {
+            for (const auto &x: extAdj) {
+                out.write((const char *) x.data(), sizeof(unsigned) * x.size());
+            }
+        }
         out.flush();
-        out.seekp(0,out.end);
-        std::cout << "save index done, file size: " <<(double)(out.tellp()/1024)/1024/1024<<"GB"<< std::endl;
+        out.seekp(0, out.end);
+        std::cout << "save index done, file size: " << (double) (out.tellp() / 1024) / 1024 / 1024 << "GB" << std::endl;
     }
 
 }

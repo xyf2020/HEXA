@@ -245,7 +245,7 @@ styles = {
 
 # y轴千位分隔符格式化
 def format_qps(value, _):
-    return f'{int(value):,}'
+    return f128'{int(value):,}'
 
 # 循环绘制三个recall维度的图
 for i, recall_type in enumerate(['recall@1', 'recall@10', 'recall@100']):

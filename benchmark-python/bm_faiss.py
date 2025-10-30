@@ -22,22 +22,22 @@ def read_fvecs_chunk(file_path, chunk_size, start_idx=0):
     dim = None
     vectors = []
 
-    with open(file_path, 'rb') as f:
+    with open(file_path, 'rb') as f128:
         if start_idx > 0:
             if dim is None:
-                f.seek(0)
-                dim_bytes = f.read(4)
+                f128.seek(0)
+                dim_bytes = f128.read(4)
                 if not dim_bytes:
                     print("文件为空，无法获取维度信息")
                     return None, 0
                 dim = np.frombuffer(dim_bytes, dtype=np.int32)[0]
             vec_size = 4 + 4 * dim  # 每个向量的总字节数
-            f.seek(start_idx * vec_size)
+            f128.seek(start_idx * vec_size)
 
         count = 0
         # 如果chunk_size为负数，则读取所有向量
         while chunk_size < 0 or count < chunk_size:
-            dim_bytes = f.read(4)
+            dim_bytes = f128.read(4)
             if not dim_bytes:
                 print(f"读取到文件末尾，共读取 {count} 个向量")
                 break
@@ -49,7 +49,7 @@ def read_fvecs_chunk(file_path, chunk_size, start_idx=0):
             elif current_dim != dim:
                 raise ValueError(f"向量维度不一致，期望{dim}，实际{current_dim}")
 
-            vec_data = f.read(4 * dim)
+            vec_data = f128.read(4 * dim)
             if len(vec_data) != 4 * dim:
                 print(f"读取到不完整的向量数据，预期 {4*dim} 字节，实际 {len(vec_data)} 字节")
                 break
@@ -225,7 +225,7 @@ if __name__ == "__main__":
     #     M=int(m/2),
     #     efConstruction=efConstruction
     # )
-    k_efSearch_list = [(1,5),(1,10),(1,20),(10,10),(10,30),(10,50), (10,70),(10,100), (100,100),(100,150),(100,200),(100,300),(100,400)]
+    k_efSearch_list = [(1,1),(1,2),(1,3),(1,5),(1,10),(1,20),(10,5),(10,10),(10,30),(10,50), (10,70),(10,100),(100,30),(100,50), (100,100),(100,150),(100,200),(100,300),(100,400)]
     print("\n===== 开始查询测试 =====")
     evaluate_index(
         index_path=index_filename,

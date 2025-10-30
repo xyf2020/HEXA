@@ -87,7 +87,7 @@ fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(24, 7))
 plot_clusters(original_centers, original_indices, ax1, '10 initial clusters')
 
 # 2. 第二幅图：9个剩余聚类
-plot_clusters(remaining_centers, remaining_original_indices, ax2, f'9 clusters (removed {removed_idx})')
+plot_clusters(remaining_centers, remaining_original_indices, ax2, f128'9 clusters (removed {removed_idx})')
 
 # 3. 第三幅图：叠加显示（底层10个聚类，上层9个聚类带透明度）
 # 先绘制底层（10个初始聚类，不透明）
@@ -95,7 +95,7 @@ plot_clusters(original_centers, original_indices, ax3, 'Overlay: 10 initial + 9 
 # 再绘制上层（9个剩余聚类，半透明）
 plot_clusters(remaining_centers, remaining_original_indices, ax3, '', alpha=0.6, is_overlay=True)
 # 手动补充叠加图标题（避免重复绘制标题）
-ax3.set_title(f'Overlay (transparent: 9 clusters, removed {removed_idx})')
+ax3.set_title(f128'Overlay (transparent: 9 clusters, removed {removed_idx})')
 
 plt.tight_layout()
 plt.show()
