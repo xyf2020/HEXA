@@ -568,5 +568,6 @@ namespace final_ns {
 
 }
 
-template
-class final_ns::IndexBuilder<float>;
+template class final_ns::IndexBuilder<float>;
+template class final_ns::IndexBuilder<uint8_t>;
+template class final_ns::IndexBuilder<int8_t>;

@@ -1,6 +1,7 @@
 //
 // Created by xuyifei on 25-9-24.
 //
+#include <boost/program_options.hpp>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -8,123 +9,387 @@
 #include "final.h"
 #include "evaluator.h"
 
+namespace po = boost::program_options;
 using std::string, std::vector;
 
-int main() {
-    omp_set_schedule(omp_sched_static, 0);
-    vector<unsigned> dev_list = {0, 1, 2, 3};
-    string dataFilename = "/data1/xuyifei/ann_data/sift100m/base.fbin";
-    string indexFilename = "/data1/xuyifei/ann_data/bi_index_data/final_sift100m/index1.bin";
-    string queryFilename = "/data1/xuyifei/ann_data/sift100m/query.fbin";
-    string gtFilename = "/data1/xuyifei/ann_data/sift100m/groundtruth.ibin";
-    string vecTypeName = "float";
-    unsigned nGraph = 100;
-    unsigned elePerPostList = 50000;
-    unsigned outDegree = 64;
-    constexpr float maxAlpha = 1.0;
-//    unsigned pLook=50;
-//    unsigned K = 100;
+vector<unsigned> parse_dev_list(const string &s) {
+    vector<unsigned> devs;
+    std::stringstream ss(s);
+    string token;
+    while (std::getline(ss, token, ',')) {
+        if (token.empty()) continue; // 跳过空字符串（如连续逗号的情况）
+        try {
+            unsigned dev = std::stoul(token); // 转换为无符号整数
+            devs.push_back(dev);
+        } catch (...) {
+            throw std::invalid_argument("Invalid device index: " + token + " (must be non-negative integer)");
+        }
+    }
+    if (devs.empty()) {
+        throw std::invalid_argument("Device list cannot be empty");
+    }
+    return devs;
+}
+
+bool parse_triple(const string &s, unsigned &K, unsigned &efSearch, unsigned &glook) {
+    size_t pos1 = s.find(',');
+    size_t pos2 = s.find(',', pos1 + 1);
+    if (pos1 == string::npos || pos2 == string::npos) return false;
+    try {
+        K = std::stoul(s.substr(0, pos1));
+        efSearch = std::stoul(s.substr(pos1 + 1, pos2 - pos1 - 1));
+        glook = std::stoul(s.substr(pos2 + 1));
+    } catch (...) {
+        return false;
+    }
+    return true;
+}
+
+template<typename vec_t, typename res_t, DistanceType distType>
+void
+search(const string &dataFilename, const string &indexFilename, const string &queryFilename, const string &gtFilename,
+       const vector<std::tuple<unsigned, unsigned, unsigned>> &triples) {
+    unsigned nq, dim;
+    vec_t *queryVecs;
     {
+        std::ifstream queryIn(queryFilename, std::ios::binary);
+        queryIn.read((char *) &nq, 4);
+        queryIn.read((char *) &dim, 4);
+        if (dim % 4 != 0) {
+            std::cerr << "dim%4!=0" << std::endl;
+            return;
+        }
+        if (dim % 8 == 0) {
+            queryVecs = (vec_t *) aligned_alloc(sizeof(vec_t) * 8, sizeof(vec_t) * nq * dim);
+        } else {
+            queryVecs = (vec_t *) aligned_alloc(sizeof(vec_t) * 4, sizeof(vec_t) * nq * dim);
+        }
+        if(!queryVecs){
+            std::cerr<<"bad alloc"<<std::endl;
+            return ;
+        }
+        queryIn.read((char *) queryVecs, (size_t) nq * dim * sizeof(vec_t));
+        std::cout<<"nq: "<<nq<<", dim: "<<dim<<std::endl;
+    }
+    final_ns::IndexSearcher<vec_t, res_t, distType> indexSearcher(dataFilename, indexFilename);
+    RecallEvaluator evaluator(gtFilename);
+    for (const auto &t: triples) {
+        unsigned K = std::get<0>(t);
+        unsigned efSearch = std::get<1>(t);
+        unsigned glook = std::get<2>(t);
+        {
+            vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
+                    nq);
+            for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
+            Timer timer;
+
+            timer.start();
+#pragma omp parallel for
+            for (int iq = 0; iq < nq; ++iq) {
+                indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq]);
+            }
+            timer.stop();
+
+            vector<vector<int>> ans(nq);
+#pragma omp parallel for
+            for (int iq = 0; iq < nq; ++iq) {
+                ans[iq].reserve(K);
+                PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res_list[iq], e, {
+                    ans[iq].emplace_back(e.second);
+                });
+            }
+            std::cout << "Graph search. efSearch: " << efSearch << ", glook: " << glook << ", time: "
+                      << timer.formatted_time()
+                      << ", QPS: " << (double) nq / timer.elapsed_seconds() << ", ";
+            evaluator.evaluate(K, ans, omp_get_max_threads(), nullptr, false);
+            std::cout<<std::endl;
+        }
+        {
+            vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
+                    nq);
+            for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
+            auto plook=glook*6;
+            Timer timer;
+            timer.start();
+#pragma omp parallel for
+            for (int iq = 0; iq < nq; ++iq) {
+                indexSearcher.postlistGraphSearch(queryVecs + iq * dim, K, glook, plook, efSearch, res_list[iq]);
+            }
+            timer.stop();
+
+            vector<vector<int>> ans(nq);
+#pragma omp parallel for
+            for (int iq = 0; iq < nq; ++iq) {
+                ans[iq].reserve(K);
+                PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res_list[iq], e, {
+                    ans[iq].emplace_back(e.second);
+                });
+            }
+            std::cout << "Postlist_graph search. efSearch: " << efSearch << ", glook: " << glook << ", time: "
+                      << timer.formatted_time()
+                      << ", QPS: " << (double) nq / timer.elapsed_seconds() << ", ";
+            evaluator.evaluate(K, ans, omp_get_max_threads(), nullptr, false);
+            std::cout<<std::endl;
+        }
+    }
+    free(queryVecs);
+}
+
+int main(int argc, char *argv[]) {
+    omp_set_schedule(omp_sched_static, 0);
+    po::options_description desc("Allowed optiona");
+    desc.add_options()
+            ("help,h", "produce help message");
+    po::options_description build_desc("Build options");
+    build_desc.add_options()
+            ("data", po::value<string>()->required(), "Path to data file")
+            ("index", po::value<string>()->required(), "Path to save index file")
+            ("vec-type", po::value<string>()->required(), "Vector type (only 'float' and 'uint8_t' supported)")
+            ("dist-type", po::value<string>()->required(), "distance type: ('l2' and 'cosine')")
+            ("n-graph", po::value<unsigned>()->required(), "Number of graphs (positive integer)")
+            ("ele-per-postlist", po::value<unsigned>()->required(), "Elements per post list (positive integer)")
+            ("out-degree", po::value<unsigned>()->required(), "Out degree (positive integer)")
+            ("dev-list", po::value<string>()->default_value("0,1,2,3"),
+             "Comma-separated list of device indices (e.g., 0,1,2; default: 0,1,2,3)");
+    po::options_description search_desc("Search options");
+    search_desc.add_options()
+            ("data", po::value<string>()->required(), "Path to data file")
+            ("index", po::value<string>()->required(), "Path to index file")
+            ("query", po::value<string>()->required(), "Path to query file")
+            ("gt", po::value<string>()->required(), "Path to groundtruth file")
+            ("vec-type", po::value<string>()->required(), "Vector type (only 'float' supported)")
+            ("dist-type", po::value<string>()->required(), "distance type: ('l2' and 'cosine')")
+            ("triple", po::value<vector<string>>()->required(),
+             "Search triple (K,efSearch,glook), can specify multiple times");
+
+    // 全局帮助
+    if (argc == 1 || (argc == 2 && (string(argv[1]) == "--help" || string(argv[1]) == "-h"))) {
+        std::cout << "Usage:\n";
+        std::cout << "  " << argv[0] << " build [options]\n";
+        std::cout << build_desc << "\n";
+        std::cout << "  " << argv[0] << " search [options]\n";
+        std::cout << search_desc << "\n";
+        return 0;
+    }
+
+    // 手工读取子命令并解析后续参数
+    string subcommand = argv[1];
+    vector<string> subargs;
+    for (int i = 2; i < argc; ++i) subargs.emplace_back(argv[i]);
+
+    po::variables_map vm;
+    if (subcommand == "build") {
+        po::store(po::command_line_parser(subargs).options(build_desc).run(), vm);
+        po::notify(vm);  // 必填校验
+        string dataFilename = vm["data"].as<string>();
+        string indexFilename = vm["index"].as<string>();
+        unsigned n_graph = vm["n-graph"].as<unsigned>();
+        unsigned ele_per_postlist = vm["ele-per-postlist"].as<unsigned>();
+        unsigned out_degree = vm["out-degree"].as<unsigned>();
+        string vec_type = vm["vec-type"].as<string>();
+        DistanceType distType;
+        if (vm["dist-type"].as<string>() == "l2") {
+            distType = DistanceType::l2;
+        } else if (vm["dist-type"].as<string>() == "cosine") {
+            distType = DistanceType::cosine;
+        } else {
+            std::cerr << "wrong distance type" << std::endl;
+            return 1;
+        }
+        string dev_list_str = vm["dev-list"].as<string>();
+        vector<unsigned> dev_list;
+        try {
+            dev_list = parse_dev_list(dev_list_str);
+        } catch (const std::invalid_argument &e) {
+            std::cerr << "Error parsing device list: " << e.what() << "\n";
+            return 1;
+        }
+        std::cout << "Building index..." << std::endl << "Parameters: data=" << dataFilename
+                  << ", index=" << indexFilename
+                  << ", nGraph=" << n_graph
+                  << ", elePerPostlist=" << ele_per_postlist
+                  << ", outDegree=" << out_degree << std::endl;
+        constexpr float maxAlpha = 1.0;
+
+#define VECTOR_TYPE_RES_TYPE_FUNC(name, vec_t, res_t) \
+        if(vec_type==name){                           \
+            Timer timer;                              \
+            timer.start();\
+            final_ns::IndexBuilder<vec_t> indexBuilder(dataFilename, n_graph, ele_per_postlist, out_degree, dev_list, maxAlpha,0);\
+            timer.stop();                             \
+            std::cout << "build index took: " << timer.formatted_time() << std::endl;                                             \
+            timer.start();                                          \
+            indexBuilder.saveIndex(indexFilename);    \
+            timer.stop();                                          \
+            std::cout<<"save index done! "<<timer.formatted_time()<<std::endl;\
+        }else
+
+#include "definition_list.h"
+
+#undef  VECTOR_TYPE_RES_TYPE_FUNC
+        {
+            std::cerr << "Error! wrong parameter base_vector_type" << std::endl;
+            return 1;
+        }
+
+    } else if (subcommand == "search") {
+        po::store(po::command_line_parser(subargs).options(search_desc).run(), vm);
+        po::notify(vm);  // 必填校验
+        string vec_type = vm["vec-type"].as<string>();
+        // 规范化 vec_type，移除可能的不可见字符（空格/制表符/回车）
+        vec_type.erase(std::remove(vec_type.begin(), vec_type.end(), '\r'), vec_type.end());
+        // 去除前后空白
+        while (!vec_type.empty() && std::isspace(static_cast<unsigned char>(vec_type.front()))) vec_type.erase(vec_type.begin());
+        while (!vec_type.empty() && std::isspace(static_cast<unsigned char>(vec_type.back()))) vec_type.pop_back();
+        // 小写化
+        biindex::stringToLower(vec_type);
+
+        string dataFilename = vm["data"].as<string>();
+        string indexFilename = vm["index"].as<string>();
+        string queryFilename = vm["query"].as<string>();
+        string gtFilename = vm["gt"].as<string>();
+        vector<string> triple_strs = vm["triple"].as<vector<string>>();
+        vector<std::tuple<unsigned, unsigned, unsigned>> triples;
+        for (const auto &s: triple_strs) {
+            unsigned K, efSearch, glook;
+            if (!parse_triple(s, K, efSearch, glook)) {
+                std::cerr << "Error: Invalid triple format: " << s << " (should be K,efSearch,glook)\n";
+                return 1;
+            }
+            triples.emplace_back(K, efSearch, glook);
+        }
+        // 使用统一解析，避免手写字符串比较失误
+        DistanceType distType = getDistanceType(vm["dist-type"].as<string>());
+
+#define VECTOR_TYPE_RES_TYPE_DIST_TYPE_FUNC(name, vec_t, res_t, _distType) \
+        if((vec_type==(name)) && (distType==(_distType))){ \
+               search<vec_t,res_t,_distType>(dataFilename, indexFilename,queryFilename,gtFilename,triples); \
+        } else
+
+#include "definition_list.h"
+
+#undef VECTOR_TYPE_RES_TYPE_DIST_TYPE_FUNC
+        {
+            std::cerr << "Error! wrong parameter base_vector_type" << std::endl;
+            return 1;
+        }
+
+
+    } else {
+        std::cerr << "Error: Unknown subcommand: " << subcommand << "\n";
+        std::cerr << "Use 'build' or 'search'\n";
+        return 1;
+    }
+
+//    vector<unsigned> dev_list = {0, 1, 2, 3};
+//    string dataFilename = "/data1/xuyifei/ann_data/sift100m/base.fbin";
+//    string indexFilename = "/data1/xuyifei/ann_data/bi_index_data/final_sift100m/index1.bin";
+//    string queryFilename = "/data1/xuyifei/ann_data/sift100m/query.fbin";
+//    string gtFilename = "/data1/xuyifei/ann_data/sift100m/groundtruth.ibin";
+//    string vecTypeName = "float";
+//    unsigned nGraph = 100;
+//    unsigned elePerPostList = 50000;
+//    unsigned outDegree = 64;
+//    constexpr float maxAlpha = 1.0;
+//    {
 //        Timer timer;
 //        timer.start();
 //        final_ns::IndexBuilder<float> indexBuilder(dataFilename, nGraph, elePerPostList, outDegree, dev_list, maxAlpha,0);
 //        timer.stop();
 //        std::cout << "build index took: " << timer.formatted_time() << std::endl;
 //        indexBuilder.saveIndex(indexFilename);
-    }
-    final_ns::IndexSearcher<float, float, DistanceType::l2> indexSearcher(dataFilename, indexFilename);
-    vector<float> query;
-    unsigned dim;
-    unsigned nq;
-    vector<float> queryVecs;
-    {
-        std::ifstream queryIn(queryFilename, std::ios::binary);
-        queryIn.read((char *) &nq, 4);
-        queryIn.read((char *) &dim, 4);
-        queryVecs.resize(nq * dim);
-        queryIn.read((char *) queryVecs.data(), (size_t) nq * dim * sizeof(float));
-    }
-    for (unsigned K: {1, 10, 100}) {
-        vector<unsigned> efSearchList;
-        if (K == 1) {
-            efSearchList.insert(efSearchList.end(), {10, 20, 40, 60, 80, 100, 120});
-        } else if (K == 10) {
-            efSearchList.insert(efSearchList.end(), {25, 50, 100, 200, 300, 500, 750});
-        } else if (K == 100) {
-            efSearchList.insert(efSearchList.end(), {100, 200, 400, 700, 1000, 1250, 1500});
-        }
-        for (unsigned efSearch: efSearchList) {
-            for (unsigned glook: {5, 10, 20, 30}) {
-                {
-                    vector<vector<int>> ans(nq);
-                    for (auto &x: ans) {
-                        x.reserve(K);
-                    }
-                    vector<std::priority_queue<std::pair<float, unsigned>, std::vector<std::pair<float, unsigned>>, std::less<std::pair<float, unsigned>>>> res_list(
-                            nq);
-                    for (auto &x: res_list) {
-                        PRIORITY_QUEUE_RESERVE(x, K + 1);
-                    }
-                    std::cout << "graph search, efSearch: " << efSearch << ", graph: " << glook << ", start querying"
-                              << std::endl;
-                    Timer timer;
-                    timer.start();
-#pragma omp parallel for schedule(dynamic,1)
-                    for (int iq = 0; iq < nq; ++iq) {
-                        __builtin_prefetch(queryVecs.data() + iq * dim,0,3);
-                        indexSearcher.graphSearch(queryVecs.data() + iq * dim, K, efSearch, glook, res_list[iq]);
-                    }
-                    timer.stop();
-#pragma omp parallel for
-                    for (int iq = 0; iq < nq; ++iq) {
-                        PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res_list[iq], e, {
-                            ans[iq].emplace_back(e.second);
-                        });
-                    }
-                    std::cout << "time: " << timer.formatted_time() << ", QPS: "
-                              << (double) nq * 1.0 / timer.elapsed_seconds() << std::endl;
-//                std::cout << "recall@" << K << ":" << std::endl;
-                    RecallEvaluator evaluator(gtFilename);
-                    evaluator.evaluate(K, ans, omp_get_max_threads(), nullptr, false);
-                    std::cout << std::endl;
-                }
-                {
-                    vector<vector<int>> ans(nq);
-                    for (auto &x: ans) {
-                        x.reserve(100);
-                    }
-                    vector<std::priority_queue<std::pair<float, unsigned>, std::vector<std::pair<float, unsigned>>, std::less<std::pair<float, unsigned>>>> res_list(
-                            nq);
-                    for (auto &x: res_list) {
-                        PRIORITY_QUEUE_RESERVE(x, K + 1);
-                    }
-                    auto pLook = glook * 6;
-                    std::cout << "postlist_graph search, efSearch: " << efSearch << ", glook: " << glook << ", pLook: "
-                              << pLook
-                              << ", start querying"
-                              << std::endl;
-                    Timer timer;
-                    timer.start();
-#pragma omp parallel for
-                    for (int iq = 0; iq < nq; ++iq) {
-                        indexSearcher.postlistGraphSearch(queryVecs.data() + iq * dim, K, glook, pLook, efSearch, res_list[iq]);
-                    }
-                    timer.stop();
-                    for (int iq = 0; iq < nq; ++iq) {
-                        PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res_list[iq], e, {
-                            ans[iq].emplace_back(e.second);
-                        });
-                    }
-                    std::cout << "time: " << timer.formatted_time() << ", QPS: "
-                              << (double) nq * 1.0 / timer.elapsed_seconds() << std::endl;
-//                std::cout << "recall@" << K << ":" << std::endl;
-                    RecallEvaluator evaluator(gtFilename);
-                    evaluator.evaluate(K, ans, omp_get_max_threads(), nullptr, false);
-                    std::cout << std::endl;
-                }
-            }
-        }
-    }
+//    }
+//    final_ns::IndexSearcher<float, float, DistanceType::l2> indexSearcher(dataFilename, indexFilename);
+//    unsigned dim;
+//    unsigned nq;
+//    vector<float> queryVecs;
+//    {
+//        std::ifstream queryIn(queryFilename, std::ios::binary);
+//        queryIn.read((char *) &nq, 4);
+//        queryIn.read((char *) &dim, 4);
+//        queryVecs.resize(nq * dim);
+//        queryIn.read((char *) queryVecs.data(), (size_t) nq * dim * sizeof(float));
+//    }
+//    for (unsigned K: {1, 10, 100}) {
+//        vector<unsigned> efSearchList;
+//        if (K == 1) {
+//            efSearchList.insert(efSearchList.end(), {10, 20, 40, 60, 80, 100, 120});
+//        } else if (K == 10) {
+//            efSearchList.insert(efSearchList.end(), {25, 50, 100, 200, 300, 500, 750});
+//        } else if (K == 100) {
+//            efSearchList.insert(efSearchList.end(), {100, 200, 400, 700, 1000, 1250, 1500});
+//        }
+//        for (unsigned efSearch: efSearchList) {
+//            for (unsigned glook: {5, 10, 20, 30}) {
+//                {
+//                    vector<vector<int>> ans(nq);
+//                    for (auto &x: ans) {
+//                        x.reserve(K);
+//                    }
+//                    vector<std::priority_queue<std::pair<float, unsigned>, std::vector<std::pair<float, unsigned>>, std::less<std::pair<float, unsigned>>>> res_list(
+//                            nq);
+//                    for (auto &x: res_list) {
+//                        PRIORITY_QUEUE_RESERVE(x, K + 1);
+//                    }
+//                    std::cout << "graph search, efSearch: " << efSearch << ", graph: " << glook << ", start querying"
+//                              << std::endl;
+//                    Timer timer;
+//                    timer.start();
+//#pragma omp parallel for schedule(dynamic, 1)
+//                    for (int iq = 0; iq < nq; ++iq) {
+//                        __builtin_prefetch(queryVecs.data() + iq * dim, 0, 3);
+//                        indexSearcher.graphSearch(queryVecs.data() + iq * dim, K, efSearch, glook, res_list[iq]);
+//                    }
+//                    timer.stop();
+//#pragma omp parallel for
+//                    for (int iq = 0; iq < nq; ++iq) {
+//                        PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res_list[iq], e, {
+//                            ans[iq].emplace_back(e.second);
+//                        });
+//                    }
+//                    std::cout << "time: " << timer.formatted_time() << ", QPS: "
+//                              << (double) nq * 1.0 / timer.elapsed_seconds() << std::endl;
+//                    RecallEvaluator evaluator(gtFilename);
+//                    evaluator.evaluate(K, ans, omp_get_max_threads(), nullptr, false);
+//                    std::cout << std::endl;
+//                }
+//                {
+//                    vector<vector<int>> ans(nq);
+//                    for (auto &x: ans) {
+//                        x.reserve(100);
+//                    }
+//                    vector<std::priority_queue<std::pair<float, unsigned>, std::vector<std::pair<float, unsigned>>, std::less<std::pair<float, unsigned>>>> res_list(
+//                            nq);
+//                    for (auto &x: res_list) {
+//                        PRIORITY_QUEUE_RESERVE(x, K + 1);
+//                    }
+//                    auto pLook = glook * 6;
+//                    std::cout << "postlist_graph search, efSearch: " << efSearch << ", glook: " << glook << ", pLook: "
+//                              << pLook
+//                              << ", start querying"
+//                              << std::endl;
+//                    Timer timer;
+//                    timer.start();
+//#pragma omp parallel for
+//                    for (int iq = 0; iq < nq; ++iq) {
+//                        indexSearcher.postlistGraphSearch(queryVecs.data() + iq * dim, K, glook, pLook, efSearch,
+//                                                          res_list[iq]);
+//                    }
+//                    timer.stop();
+//                    for (int iq = 0; iq < nq; ++iq) {
+//                        PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res_list[iq], e, {
+//                            ans[iq].emplace_back(e.second);
+//                        });
+//                    }
+//                    std::cout << "time: " << timer.formatted_time() << ", QPS: "
+//                              << (double) nq * 1.0 / timer.elapsed_seconds() << std::endl;
+//                    RecallEvaluator evaluator(gtFilename);
+//                    evaluator.evaluate(K, ans, omp_get_max_threads(), nullptr, false);
+//                    std::cout << std::endl;
+//                }
+//            }
+//        }
+//    }
 
     return 0;
 }

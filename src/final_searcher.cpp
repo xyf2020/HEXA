@@ -93,7 +93,7 @@ namespace final_ns {
         assert(graph_to_node_offset.back() == n);
         // load data
         {
-            data = (vec_t*)aligned_alloc(32, sizeof(vec_t) * n * dim);
+            data = (vec_t *) aligned_alloc(32, sizeof(vec_t) * n * dim);
             std::ifstream in(dataFilename, std::ios::binary);
             vector<unsigned> tmp(n);
             for (unsigned i = 0; i < n; ++i) {
@@ -658,7 +658,8 @@ namespace final_ns {
         free(fQuery);
         visitedTable.reset();
     }
-
-    template
-    class IndexSearcher<float, float, DistanceType::l2>;
+#define VECTOR_TYPE_RES_TYPE_DIST_TYPE_FUNC(name,vec_t,res_t,distType) template class IndexSearcher<vec_t,res_t,distType>;
+#include "definition_list.h"
+#undef VECTOR_TYPE_RES_TYPE_DIST_TYPE_FUNC
+//    template class IndexSearcher<float, float, DistanceType::l2>;
 }

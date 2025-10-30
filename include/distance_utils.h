@@ -56,11 +56,16 @@ namespace distance_utils {
                     f256 = reinterpret_cast<uintptr_t>(query) % 32 == 0 && dim % 8 == 0;
 #endif
                 } else if constexpr (std::is_same_v<vec_t, uint8_t> && std::is_same_v<res_t, int>) {
-                    f128 = reinterpret_cast<uintptr_t>(query) % 16 == 0;
+                    f128 = reinterpret_cast<uintptr_t>(query) % 4 == 0;
 #ifdef __IMM__
                     f256 = reinterpret_cast<uintptr_t>(query) % 8 == 0 && dim % 8 == 0;
 #endif
-                } else {
+                } else if constexpr (std::is_same_v<vec_t, int8_t> && std::is_same_v<res_t, int>){
+                    f128 = reinterpret_cast<uintptr_t>(query) % 4 == 0;
+#ifdef __IMM__
+                    f256 = reinterpret_cast<uintptr_t>(query) % 8 == 0 && dim % 8 == 0;
+#endif
+                }else {
                     f128 = false;
 #ifdef __IMM__
                     f256=false;
@@ -131,10 +136,9 @@ namespace distance_utils {
                     if(f256){
                         __m256i res256 = _mm256_setzero_si256();
                         for (unsigned d; d + 8 <= dim; d += 8) {
-                            // 加载query的8个int32_t（256位），不对齐安全加载
-                            __m256i mq = _mm256_cvtepu8_epi32(_mm_loadl_epi64(query + d));
+                            __m256i mq = _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i*)(query + d)));
                             // 加载px的8个uint8_t，扩展为8个int32_t（256位）
-                            __m256i mx = _mm256_cvtepu8_epi32(_mm_loadl_epi64(px + d));
+                            __m256i mx = _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i*)(px + d)));
 
                             if constexpr (distType == DistanceType::l2) {
                                 mx = _mm256_sub_epi32(mq, mx);  // 差
@@ -154,9 +158,59 @@ namespace distance_utils {
                     if (f128) {
                         __m128i res128 = _mm_setzero_si128();
                         for (int d = 0; d < dim; d += 4) {
-                            __m128i mq = _mm_load_si128(query + d);
-                            __m128i mx = _mm_loadu_si32(px + d);
-                            mx = _mm_cvtepu8_epi32(mx);
+                            __m128i mq = _mm_cvtepu8_epi32(_mm_loadu_si32(query + d));
+                            __m128i mx  = _mm_cvtepu8_epi32(_mm_loadu_si32(px + d));
+                            if constexpr (distType == DistanceType::l2) {
+                                mx = _mm_sub_epi32(mq, mx);
+                                mx = _mm_mullo_epi32(mx, mx);
+                            } else if constexpr (distType == DistanceType::cosine) {
+                                mx = _mm_mullo_epi32(mq, mx);
+                            }
+                            res128 = _mm_add_epi32(res128, mx);
+                        }
+                        res128 = _mm_hadd_epi32(res128, res128);
+                        res128 = _mm_hadd_epi32(res128, res128);
+                        _mm_storeu_si32(&res, res128);
+                    } else {
+                        res = 0;
+                        for (int i = 0; i < dim; ++i) {
+                            if constexpr (distType == DistanceType::l2) {
+                                res_t t = static_cast<res_t>(px[i]) - query[i];
+                                res += t * t;
+                            } else if constexpr (distType == DistanceType::cosine) {
+                                res += static_cast<res_t>(px[i]) * query[i];
+                            }
+                        }
+                    }
+                }else if constexpr (std::is_same_v<res_t, int> && std::is_same_v<vec_t, int8_t>) {
+#ifdef __IMM__
+                    if(f256){
+                        __m256i res256 = _mm256_setzero_si256();
+                        for (unsigned d; d + 8 <= dim; d += 8) {
+                            __m256i mq = _mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i*)(query + d)));
+                            // 加载px的8个int8_t，扩展为8个int32_t（256位）
+                            __m256i mx = _mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i*)(px + d)));
+
+                            if constexpr (distType == DistanceType::l2) {
+                                mx = _mm256_sub_epi32(mq, mx);  // 差
+                                mx = _mm256_mullo_epi32(mx, mx);  // 平方
+                            } else if constexpr (distType == DistanceType::cosine) {
+                                mx = _mm256_mullo_epi32(mq, mx);  // 点积
+                            }
+                            res256 = _mm256_add_epi32(res256, mx);  // 累加
+                        }
+                        __m128i res128 = _mm_add_epi32(_mm256_extracti128_si256(res256,0),_mm256_extracti128_si256(res256,1));
+                        res128 = _mm_hadd_epi32(res128, res128);
+                        res128 = _mm_hadd_epi32(res128, res128);
+                        _mm_storeu_si32(&res, res128);
+
+                    }else
+#endif
+                    if (f128) {
+                        __m128i res128 = _mm_setzero_si128();
+                        for (int d = 0; d < dim; d += 4) {
+                            __m128i mq = _mm_cvtepi8_epi32(_mm_loadu_si32(query + d));
+                            __m128i mx  = _mm_cvtepi8_epi32(_mm_loadu_si32(px + d));
                             if constexpr (distType == DistanceType::l2) {
                                 mx = _mm_sub_epi32(mq, mx);
                                 mx = _mm_mullo_epi32(mx, mx);

@@ -763,7 +763,7 @@ void FastKmeans::updateEmptyCentroids() {
             auto eptIndex = clsSizePairs[i].second;
             auto lgIndex = clsSizePairs[K - i - 1].second;
             auto pe = centroids + (size_t) eptIndex * dim;
-            auto pl = centroids + (size_t) lgIndex * dim;
+//            auto pl = centroids + (size_t) lgIndex * dim;
             assert(!clsToData[clsSizePairs[K - i - 1].second].empty());
             int j = RandomUtils::nextInt(0, (int) clsToData[clsSizePairs[K - i - 1].second].size() - 1);
             j = clsToData[clsSizePairs[K - i - 1].second][j];
