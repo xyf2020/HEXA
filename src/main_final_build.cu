@@ -83,6 +83,16 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
             vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
                     nq);
             for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
+#pragma omp parallel for
+            for (int iq = 0; iq < nq; ++iq) {
+                __builtin_prefetch(queryVecs + iq * dim, 0, 3);
+                indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq]);
+            }
+        }
+        {
+            vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
+                    nq);
+            for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
             Timer timer;
             timer.start();
 #pragma omp parallel for
@@ -110,7 +120,7 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
             vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
                     nq);
             for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
-            auto plook = glook * 6;
+            auto plook = glook * 5;
             Timer timer;
             timer.start();
 #pragma omp parallel for

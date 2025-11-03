@@ -504,7 +504,7 @@ New_num_global/old_num_global records the number of new and old neighbor samples
     __global__ void
     nn_descent_opt_sample(const unsigned *__restrict__ graph, unsigned *reverse_graph, bool *nei_visit,
                           unsigned *reverse_num,
-                          unsigned *reverse_num_old, unsigned *new_num_global, unsigned *old_num_global,
+                          unsigned *reverse_num_old, uint16_t *new_num_global, uint16_t *old_num_global,
                           unsigned *hybrid_list, unsigned K) {
         unsigned bid = blockIdx.x, laneid = threadIdx.x, tid = threadIdx.x + threadIdx.y * blockDim.x;
         __shared__ unsigned new_nn[SAMPLE], old_nn[SAMPLE];
@@ -561,11 +561,8 @@ New_num_global/old_num_global records the number of new and old neighbor samples
             hybrid_list[bid * (SAMPLE * 4) + 2 * SAMPLE + i] = old_nn[i];
         }
         if (tid == 0) {
-            // old_list[bid][0] = old_nn_count;
-            // new_list[bid][0] = new_nn_count;
             new_num_global[bid] = new_nn_count;
             old_num_global[bid] = old_nn_count;
-            // if(bid == 0) printf("%d %d | ", old_nn_count, new_nn_count);
         }
     }
 
@@ -575,12 +572,14 @@ Sub-stage in Phase 1. For the new and old neighbors sampled in the previous step
 General process:
 1.Create a backup of new_nn/old_nn first, and then search and deduplicate the corresponding reverse_graph entries.
 2.Write it back to new_num_global/old_num_global for subsequent kernel functions.
+     hybridlist已经存放了正向采样结果，reverse_graph中存放的是逆向采样结果。这个函数的功能是把他们整理好并去重，都写入hybridlist中。reverse数据在函数执行完毕后，如果没有插入hybird，就设置为~0u
 */
     __global__ void nn_descent_opt_reverse_sample(unsigned *reverse_graph, unsigned *reverse_num,
-                                                  unsigned *reverse_num_old, unsigned *new_num_global,
-                                                  unsigned *old_num_global, unsigned *hybrid_list, unsigned K) {
+                                                  unsigned *reverse_num_old, uint16_t *new_num_global,
+                                                  uint16_t *old_num_global, unsigned *hybrid_list, unsigned K) {
         unsigned bid = blockIdx.x, laneid = threadIdx.x, tid = threadIdx.x + threadIdx.y * blockDim.x;
         __shared__ unsigned new_nn[SAMPLE], old_nn[SAMPLE];
+        __shared__ unsigned new_num_shared, old_num_shared;
 
         unsigned new_num = new_num_global[bid];
         for (unsigned i = tid; i < new_num; i += blockDim.x * blockDim.y) {
@@ -595,7 +594,10 @@ General process:
             old_nn[i] = hybrid_list[bid * (SAMPLE * 4) + 2 * SAMPLE + i];
         }
         unsigned old_reverse_num = min(reverse_num_old[bid], SAMPLE);
-
+        if (tid == 0) {
+            new_num_shared = new_num;
+            old_num_shared = old_num;
+        }
         __syncthreads();
 
         for (unsigned i = tid; i < new_reverse_num; i += blockDim.x * blockDim.y) {
@@ -614,15 +616,9 @@ General process:
                 reverse_graph[bid * K + i] = 0xFFFFFFFF;
                 // hybrid_list[bid][2 * SAMPLE + i] = 0xFFFFFFFF;
             } else {
-                // unsigned id_tmp = atomicAdd(&new_list[bid][0], 1);
-                unsigned id_tmp = atomicAdd(&new_num_global[bid], 1);
-                // if(bid == 0) printf("%d %d %d\n", id_tmp, tid, val);
-                // new_list[bid][1 + id_tmp] = val;
+                unsigned id_tmp = atomicAdd(&new_num_shared, 1);
+//                unsigned id_tmp = atomicAdd(&new_num_global[bid], 1);
                 hybrid_list[bid * (SAMPLE * 4) + id_tmp] = val;
-                // reverse_graph[bid * RESERVENUM + 1 + id_tmp] = val;
-                // if(val == 0xFFFFFFFF){
-                //     printf("A\n");
-                // }
             }
         }
         for (unsigned i = tid; i < old_reverse_num; i += blockDim.x * blockDim.y) {
@@ -641,11 +637,15 @@ General process:
                 // reverse_graph_old[bid][i] = 0xFFFFFFFF;
                 reverse_graph[bid * K + SAMPLE + i] = 0xFFFFFFFF;
             } else {
-                // unsigned id_tmp = atomicAdd(&old_list[bid][0], 1);
-                unsigned id_tmp = atomicAdd(&old_num_global[bid], 1);
-                // old_list[bid][1 + id_tmp] = val;
+                unsigned id_tmp = atomicAdd(&old_num_shared, 1);
+//                unsigned id_tmp = atomicAdd(&old_num_global[bid], 1);
                 hybrid_list[bid * (SAMPLE * 4) + 2 * SAMPLE + id_tmp] = val;
             }
+        }
+        __syncthreads();
+        if (tid == 0) {
+            new_num_global[bid] = new_num_shared;
+            old_num_global[bid] = old_num_shared;
         }
     }
 
@@ -661,8 +661,8 @@ General process:
     requires AllowedGNNDescentType<vec_t, res_t>
     __global__ void
     nn_descent_opt_cal(unsigned *reverse_graph, const vec_t *__restrict__ data, const res_t *__restrict__ data_power,
-                       res_t *reverse_distance, unsigned *reverse_num, unsigned *new_num_global,
-                       unsigned *old_num_global, const unsigned *__restrict__ hybrid_list, unsigned dim) {
+                       res_t *reverse_distance, unsigned *reverse_num, uint16_t *new_num_global,
+                       uint16_t *old_num_global, const unsigned *__restrict__ hybrid_list, unsigned dim) {
         unsigned bid = blockIdx.x, laneid = threadIdx.x, tid = threadIdx.x + threadIdx.y * blockDim.x, warp_id_x =
                 threadIdx.y / 4, warp_id_y = threadIdx.y % 4;
         __shared__ unsigned new_nn[SAMPLE * 2], old_nn[2 * SAMPLE];
@@ -1860,9 +1860,9 @@ The main steps are as follows:
                 float d = to_ins_power + data_power[inserted] -
                           2.0f * warp_ip_dist(threadIdx.x, dim, vec_shared, data + dim * inserted);
                 if (d < (dist_shared_2[j] + dist_shared[i]) / 2.0f || d < (dist_shared_2[j] + dist_shared[i]) &&
-                                                                   (dist_shared_2[j] + dist_shared[i] - d) *
-                                                                   (dist_shared_2[j] + dist_shared[i] - d) >
-                                                                   3.0f * dist_shared_2[j] * dist_shared[i]) {
+                                                                      (dist_shared_2[j] + dist_shared[i] - d) *
+                                                                      (dist_shared_2[j] + dist_shared[i] - d) >
+                                                                      3.0f * dist_shared_2[j] * dist_shared[i]) {
                     if (threadIdx.x == 0) {
                         skip_shared = true;
                     }
@@ -2311,12 +2311,12 @@ The main steps are as follows:
         unsigned *reverse_num_old;
         cudaMalloc((void **) &reverse_num_old, points_num * sizeof(unsigned));
         cudaMemsetAsync(reverse_num_old, 0, points_num * sizeof(unsigned), stream);
-        unsigned *new_num_global;
-        cudaMalloc((void **) &new_num_global, points_num * sizeof(unsigned));
-        cudaMemsetAsync(new_num_global, 0, points_num * sizeof(unsigned), stream);
-        unsigned *old_num_global;
-        cudaMalloc((void **) &old_num_global, points_num * sizeof(unsigned));
-        cudaMemsetAsync(old_num_global, 0, points_num * sizeof(unsigned), stream);
+        uint16_t *new_num_global;
+        cudaMalloc((void **) &new_num_global, points_num * sizeof(uint16_t));
+        cudaMemsetAsync(new_num_global, 0, points_num * sizeof(uint16_t), stream);
+        uint16_t *old_num_global;
+        cudaMalloc((void **) &old_num_global, points_num * sizeof(uint16_t));
+        cudaMemsetAsync(old_num_global, 0, points_num * sizeof(uint16_t), stream);
         unsigned *hybrid_list;
         cudaMalloc((void **) &hybrid_list, points_num * SAMPLE * 4 * sizeof(unsigned));
         float *data_power_dev;
@@ -2548,12 +2548,12 @@ The main steps are as follows:
         unsigned *reverse_num_old;
         CHECK_CUDA_RETURN_CODE(cudaMalloc((void **) &reverse_num_old, points_num * sizeof(unsigned)));
         CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(reverse_num_old, 0, points_num * sizeof(unsigned), stream));
-        unsigned *new_num_global;
-        CHECK_CUDA_RETURN_CODE(cudaMalloc((void **) &new_num_global, points_num * sizeof(unsigned)));
-        CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(new_num_global, 0, points_num * sizeof(unsigned), stream));
-        unsigned *old_num_global;
-        CHECK_CUDA_RETURN_CODE(cudaMalloc((void **) &old_num_global, points_num * sizeof(unsigned)));
-        CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(old_num_global, 0, points_num * sizeof(unsigned), stream));
+        uint16_t *new_num_global;
+        CHECK_CUDA_RETURN_CODE(cudaMalloc((void **) &new_num_global, points_num * sizeof(uint16_t)));
+        CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(new_num_global, 0, points_num * sizeof(uint16_t), stream));
+        uint16_t *old_num_global;
+        CHECK_CUDA_RETURN_CODE(cudaMalloc((void **) &old_num_global, points_num * sizeof(uint16_t)));
+        CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(old_num_global, 0, points_num * sizeof(uint16_t), stream));
         unsigned *hybrid_list;
         CHECK_CUDA_RETURN_CODE(cudaMalloc((void **) &hybrid_list, points_num * SAMPLE * 4 * sizeof(unsigned)));
         dim3 grid(points_num, 1, 1);
