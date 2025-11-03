@@ -186,7 +186,7 @@ void testSearch(int K, const string &queryFilename, const string &gtFilename, co
         std::cout << "query code sort done: [" << start << ", " << end << "]" << std::endl;
         pqScanner.search(true, alignedK, devSortedQueryCode, devAnsIndices + (size_t) start * alignedK,
                          devAnsDist + (size_t) start * alignedK);
-        std::cout << "query search done: [" << start << ", " << end << "]" << std::endl;
+        std::cout << "query do_search done: [" << start << ", " << end << "]" << std::endl;
     }
     vector<int> ansIndices(nq * alignedK);
     CHECK_CUDA_RETURN_CODE(

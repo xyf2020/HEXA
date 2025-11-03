@@ -212,19 +212,25 @@ if __name__ == "__main__":
     # index_filename=f"/home/xuyifei/projects/bi_index/test_data/benchmark_faiss/sift1m_m{m}.faiss"
     # query_filename="/home/xuyifei/ann_data/sift1m/sift1m_query.fvecs"
     # gt_filename="/home/xuyifei/ann_data/sift1m/sift1m_groundtruth.ivecs"
-    base_filename = "/home/xuyifei/ann_data/sift100m/base.fvecs"
-    index_filename = f"/home/xuyifei/projects/bi_index/test_data/benchmark_faiss/sift100m_m{m}.faiss"
-    query_filename = "/home/xuyifei/ann_data/sift100m/query.fvecs"
-    gt_filename = "/home/xuyifei/ann_data/sift100m/groundtruth.ivecs"
 
-    # print("===== 开始构建索引 (测量峰值内存) =====")
-    # index, build_time, index_size = build_hnsw_index(
-    #     fvecs_path=base_filename,
-    #     index_path=index_filename,
-    #     chunk_size=10000,
-    #     M=int(m/2),
-    #     efConstruction=efConstruction
-    # )
+    # base_filename = "/home/xuyifei/ann_data/sift100m/base.fvecs"
+    # index_filename = f"/home/xuyifei/projects/bi_index/test_data/benchmark_faiss/sift100m_m{m}.faiss"
+    # query_filename = "/home/xuyifei/ann_data/sift100m/query.fvecs"
+    # gt_filename = "/home/xuyifei/ann_data/sift100m/groundtruth.ivecs"
+
+    base_filename="/data1/xuyifei/ann_data/spacev1b/spacev1b_base.i8bin"
+    query_filename="/data1/xuyifei/ann_data/spacev1b/query.i8bin"
+    gt_filename="/data1/xuyifei/ann_data/spacev1b/query.i8bin"
+    index_filename = f"/home/xuyifei/projects/bi_index/test_data/benchmark_faiss/spacev1b_m{m}.faiss"
+
+    print("===== 开始构建索引 (测量峰值内存) =====")
+    index, build_time, index_size = build_hnsw_index(
+        fvecs_path=base_filename,
+        index_path=index_filename,
+        chunk_size=10000,
+        M=int(m/2),
+        efConstruction=efConstruction
+    )
     k_efSearch_list = [(1,1),(1,2),(1,3),(1,5),(1,10),(1,20),(10,5),(10,10),(10,30),(10,50), (10,70),(10,100),(100,30),(100,50), (100,100),(100,150),(100,200),(100,300),(100,400)]
     print("\n===== 开始查询测试 =====")
     evaluate_index(

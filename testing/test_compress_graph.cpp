@@ -37,7 +37,7 @@ void test(int efSearch, int lookCls, int lookVec, int K, const string &baseFilen
         vector<vector<int>> result(nq);
         {
             Timer t1;
-            Timer::ScopedTimer t2("in memory ivf graph search", t1);
+            Timer::ScopedTimer t2("in memory ivf graph do_search", t1);
             searcher.cpuSearch(K, lookCls, lookVec, nq, efSearch, queryVecs.data(), result);
         }
         RecallEvaluator evaluator(gtFilename);

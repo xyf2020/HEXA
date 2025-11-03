@@ -47,8 +47,9 @@ bool parse_triple(const string &s, unsigned &K, unsigned &efSearch, unsigned &gl
 
 template<typename vec_t, typename res_t, DistanceType distType>
 void
-search(const string &dataFilename, const string &indexFilename, const string &queryFilename, const string &gtFilename,
-       const vector<std::tuple<unsigned, unsigned, unsigned>> &triples) {
+do_search(const string &dataFilename, const string &indexFilename, const string &queryFilename,
+          const string &gtFilename,
+          const vector<std::tuple<unsigned, unsigned, unsigned>> &triples) {
     unsigned nq, dim;
     vec_t *queryVecs;
     {
@@ -64,12 +65,13 @@ search(const string &dataFilename, const string &indexFilename, const string &qu
         } else {
             queryVecs = (vec_t *) aligned_alloc(sizeof(vec_t) * 4, sizeof(vec_t) * nq * dim);
         }
-        if(!queryVecs){
-            std::cerr<<"bad alloc"<<std::endl;
-            return ;
+        if (!queryVecs) {
+            std::cerr << "bad alloc" << std::endl;
+            return;
         }
         queryIn.read((char *) queryVecs, (size_t) nq * dim * sizeof(vec_t));
-        std::cout<<"nq: "<<nq<<", dim: "<<dim<<std::endl;
+        std::cout << "load query file done: " << queryFilename << ", gtFilename: " << gtFilename << ", nq: " << nq
+                  << ", dim: " << dim << std::endl;
     }
     final_ns::IndexSearcher<vec_t, res_t, distType> indexSearcher(dataFilename, indexFilename);
     RecallEvaluator evaluator(gtFilename);
@@ -82,10 +84,10 @@ search(const string &dataFilename, const string &indexFilename, const string &qu
                     nq);
             for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
             Timer timer;
-
             timer.start();
 #pragma omp parallel for
             for (int iq = 0; iq < nq; ++iq) {
+                __builtin_prefetch(queryVecs + iq * dim, 0, 3);
                 indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq]);
             }
             timer.stop();
@@ -102,17 +104,18 @@ search(const string &dataFilename, const string &indexFilename, const string &qu
                       << timer.formatted_time()
                       << ", QPS: " << (double) nq / timer.elapsed_seconds() << ", ";
             evaluator.evaluate(K, ans, omp_get_max_threads(), nullptr, false);
-            std::cout<<std::endl;
+            std::cout << std::endl;
         }
         {
             vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
                     nq);
             for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
-            auto plook=glook*6;
+            auto plook = glook * 6;
             Timer timer;
             timer.start();
 #pragma omp parallel for
             for (int iq = 0; iq < nq; ++iq) {
+                __builtin_prefetch(queryVecs + iq * dim, 0, 3);
                 indexSearcher.postlistGraphSearch(queryVecs + iq * dim, K, glook, plook, efSearch, res_list[iq]);
             }
             timer.stop();
@@ -129,7 +132,7 @@ search(const string &dataFilename, const string &indexFilename, const string &qu
                       << timer.formatted_time()
                       << ", QPS: " << (double) nq / timer.elapsed_seconds() << ", ";
             evaluator.evaluate(K, ans, omp_get_max_threads(), nullptr, false);
-            std::cout<<std::endl;
+            std::cout << std::endl;
         }
     }
     free(queryVecs);
@@ -239,7 +242,8 @@ int main(int argc, char *argv[]) {
         // 规范化 vec_type，移除可能的不可见字符（空格/制表符/回车）
         vec_type.erase(std::remove(vec_type.begin(), vec_type.end(), '\r'), vec_type.end());
         // 去除前后空白
-        while (!vec_type.empty() && std::isspace(static_cast<unsigned char>(vec_type.front()))) vec_type.erase(vec_type.begin());
+        while (!vec_type.empty() && std::isspace(static_cast<unsigned char>(vec_type.front())))
+            vec_type.erase(vec_type.begin());
         while (!vec_type.empty() && std::isspace(static_cast<unsigned char>(vec_type.back()))) vec_type.pop_back();
         // 小写化
         biindex::stringToLower(vec_type);
@@ -260,10 +264,10 @@ int main(int argc, char *argv[]) {
         }
         // 使用统一解析，避免手写字符串比较失误
         DistanceType distType = getDistanceType(vm["dist-type"].as<string>());
-
+        std::cout << (int) distType << " " << vec_type << std::endl;
 #define VECTOR_TYPE_RES_TYPE_DIST_TYPE_FUNC(name, vec_t, res_t, _distType) \
         if((vec_type==(name)) && (distType==(_distType))){ \
-               search<vec_t,res_t,_distType>(dataFilename, indexFilename,queryFilename,gtFilename,triples); \
+               do_search<vec_t,res_t,_distType>(dataFilename, indexFilename,queryFilename,gtFilename,triples); \
         } else
 
 #include "definition_list.h"

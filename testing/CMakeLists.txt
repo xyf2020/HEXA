@@ -289,3 +289,5 @@ add_executable(verify_adaq verify_adaQ.cpp ${SOURCE_FILES})
 
 add_executable(test_graph_search_path test_graph_search_path.cu ${SOURCE_FILES})
 add_test(NAME test_graph_search_path COMMAND test_graph_search_path)
+
+add_executable(test_large_kmeans test_large_kmeans.cu ${SOURCE_FILES})

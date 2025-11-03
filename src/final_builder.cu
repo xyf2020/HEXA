@@ -29,76 +29,17 @@ namespace final_ns {
         vector<unsigned> secNearGraph(n);
         // 使用kmeans为graph分组，下面首先采样
         {
-            vector<float> kData;
-            if (n <= 1'000'000) {
-                kData.resize(n * dim);
-                std::ifstream in(dataFilename, std::ios::binary);
-                in.seekg(8, std::ifstream::beg);
-                vector<vec_t> tmp;
-                tmp.resize(n * dim);
-                in.read((char *) tmp.data(), sizeof(vec_t) * n * dim);
-#pragma omp parallel for
-                for (unsigned i = 0; i < n; ++i) {
-                    const vec_t *p1 = tmp.data() + i * dim;
-                    float *p2 = kData.data() + i * dim;
-                    for (unsigned d = 0; d < dim; ++d) {
-                        p2[d] = static_cast<float>(p1[d]);
-                    }
-                }
-            } else {
-                constexpr unsigned m = 1'000'000;
-                vector<unsigned> index(m);
-                RandomUtils::sampleInteger(index, n, m);
-                std::sort(index.begin(), index.end());
-                assert(index.size() == m);
-                kData.resize(m * dim);
-                std::cout << "start to load vec" << std::endl;
-                Timer timer;
-                timer.start();
-                reader.batchRegister(omp_get_max_threads());
-#pragma omp parallel
-                {
-                    vector<unsigned> thrIndices;
-                    thrIndices.reserve(32);
-                    vector<vec_t> tmp;
-                    vector<unsigned> tmp2;
-                    tmp.resize(32 * dim);
-                    for (unsigned i = omp_get_thread_num(); i < m; i += omp_get_num_threads()) {
-                        thrIndices.push_back(index[i]);
-                        tmp2.push_back(i);
-                        if (thrIndices.size() == 32 || i + omp_get_num_threads() >= m) {
-                            reader.readVectors(omp_get_thread_num(), thrIndices, tmp.data());
-                            for (unsigned j = 0; j < thrIndices.size(); ++j) {
-                                const vec_t *p1 = tmp.data() + j * dim;
-                                float *p2 = kData.data() + tmp2[j] * dim;
-                                if constexpr (std::is_same_v<vec_t, float>) {
-                                    memcpy(p2, p1, sizeof(float) * dim);
-                                } else {
-                                    for (unsigned d = 0; d < dim; ++d) {
-                                        p2[d] = static_cast<float>(p1[d]);
-                                    }
-                                }
-                            }
-                            thrIndices.clear();
-                            tmp2.clear();
-                        }
-                    }
-                }
-                reader.batchDeregister();
-                timer.stop();
-                std::cout << "random sample " << m << " points, done. timer cost: " << timer.formatted_time()
-                          << std::endl;
-            }
             Timer timer;
             timer.start();
-            FastKmeans kmeans(kData.size() / dim, dim, nGraph, kData.data(), 0, 0);
-            kmeans.iterate(25);
+            // todo fill topCentroids
+            LargeKmeans<vec_t> largeKmeans(nGraph, reader, dev_list);
+            largeKmeans.iterate(16);
+            this->nGraph = nGraph = largeKmeans.getActualK();
+            std::cout << "actual nGraph: " << nGraph << std::endl;
             topCentroids.resize(nGraph * dim);
-            kmeans.getCentroids(topCentroids.data());
+            largeKmeans.getCentroids(topCentroids.data());
             vector<unsigned> node_to_graph(n);
-            if (n == kData.size() / dim) {
-                kmeans.getAssign((int *) node_to_graph.data(), nullptr, nullptr);
-            } else {
+            {
                 unsigned perThreadSize = NUM_ITER(n, dev_list.size());
 #pragma omp parallel num_threads(dev_list.size())
                 {
@@ -162,13 +103,21 @@ namespace final_ns {
                 node_of_graph[node_to_graph[i]].push_back(i);
             }
             std::cout << "size of each sub graph: ";
+            unsigned maxSize = 0, minSize = ~0u;
             for (unsigned i = 0; i < nGraph; ++i) {
                 assert(node_of_graph[i].size() <= 4'000'000);
                 assert(node_of_graph[i].size() >= 100'000);
                 std::cout << node_of_graph[i].size() << " ";
+                if (node_of_graph[i].size() >= (1 << 25)) {
+                    std::cerr << "too large graph" << std::endl;
+                    throw "too large graph";
+                }
+                maxSize = std::max((unsigned) node_of_graph[i].size(), maxSize);
+                minSize = std::min((unsigned) node_of_graph[i].size(), minSize);
             }
             std::cout << std::endl;
             timer.stop();
+            std::cout << "size range: " << minSize << " ~ " << maxSize << std::endl;
             std::cout << "assign nodes for sub-graph done, time cost: " << timer.formatted_time() << std::endl;
         }
         // 下面对每个graph的节点聚类并构建graph
@@ -298,7 +247,7 @@ namespace final_ns {
                                                    ((maxAlpha >= 1.1f && maxAlpha < 5.0f) ? topCentroids.data()
                                                                                           : nullptr), nGraph, g,
                                                    maxAlpha, nInnerThread);
-                gnnDescent.buildGraph(10);
+                gnnDescent.buildGraph(12);
                 vector<unsigned> eps(n_postlist);
                 std::iota(eps.data(), eps.data() + n_postlist, 0);
                 for (unsigned i = 0; i < n_postlist; ++i) {
@@ -568,6 +517,11 @@ namespace final_ns {
 
 }
 
-template class final_ns::IndexBuilder<float>;
-template class final_ns::IndexBuilder<uint8_t>;
-template class final_ns::IndexBuilder<int8_t>;
+template
+class final_ns::IndexBuilder<float>;
+
+template
+class final_ns::IndexBuilder<uint8_t>;
+
+template
+class final_ns::IndexBuilder<int8_t>;

@@ -4,11 +4,13 @@
 #include <thrust/device_vector.h>
 #include <thrust/reduce.h>
 #include <thrust/pair.h>
+#include <thrust/scan.h>
 #include <cuda_fp16.h>
 #include <mma.h>
 #include <vector>
 #include <omp.h>
 #include <cublas_v2.h>
+#include <atomic>
 #include "kmeans.cuh"
 #include "kernels.cuh"
 #include "cuda_utils.cuh"
@@ -378,7 +380,9 @@ namespace fastKmeans_ns {
                 assert(bestId >= 0);
                 assert(bestId < nBase);
                 ansId[i] = bestId;
-                ansDist[i] = bestDist * rev_coe_squ;
+                if (ansDist) {
+                    ansDist[i] = bestDist * rev_coe_squ;
+                }
             }
         }
     }
@@ -888,3 +892,527 @@ void FastKmeans::assignTwoForExternalData(unsigned int n_ex, const float *exData
     CUDA_SYNC_STREAM(stream);
     CUDA_FREE_ALL(devExDataPower, devExData, devExDataHalf, devIndices, devDistance);
 }
+
+namespace large_kmeans_kernel_ns {
+//   gridDim(x), blockDim(32,y)
+    template<typename vec_t>
+    __global__ void
+    transfer_and_power(const vec_t *__restrict__ data_in, half *__restrict__ data_out, float *power, unsigned dim,
+                       unsigned n, float coe) {
+        for (unsigned i = blockIdx.x * blockDim.y + threadIdx.y; i < n; i += gridDim.x * blockDim.y) {
+            float pw = 0.0f;
+            for (unsigned j = threadIdx.x; j < dim; j += 32) {
+                vec_t v = data_in[i * dim + j];
+                float fv = static_cast<float>(v) * coe;
+                pw += fv * fv;
+                data_out[i * dim + j] = __float2half(fv);
+            }
+#pragma unroll
+            for (unsigned lane_mask = 16; lane_mask; lane_mask >>= 1) {
+                pw += __shfl_down_sync(~0u, pw, lane_mask, 32);
+            }
+            if (threadIdx.x == 0) {
+                power[i] = pw;
+            }
+        }
+    }
+
+
+    // dim<=512!!
+    // data 行优先布局 (n,dim)row, (dim,n)col
+    // centroids 行优先布局 (k,dim)row, (dim,k)col
+    // gridDim (k), blockDim (32,x), shared_mem dim*sizeof(double) + x*32*sizeof(bool)
+    template<typename vec_t>
+    __global__ void
+    makeCentroids(int dim, int n, const unsigned *__restrict__ indices, const vec_t *__restrict__ data,
+                  float *__restrict__ centroids, unsigned *__restrict__ clusterSize) {
+        __shared__ unsigned total_count;
+        extern __shared__ double sum_shared[]; // dim
+        bool *const cluster_mask = ((bool *) (sum_shared + dim)) + threadIdx.y * blockDim.x;
+        unsigned tid = threadIdx.x + threadIdx.y * blockDim.x;
+        float local_sum[16] = {0.0};
+        int cnt_reg = 0;
+        for (unsigned i = threadIdx.y * 32; i < n; i += blockDim.y * 32) {
+            bool b = (i + threadIdx.x < n) && (indices[i + threadIdx.x] == blockIdx.x);
+            if (__any_sync(0xffff'ffff, b)) {
+                cluster_mask[threadIdx.x] = b;
+                for (unsigned j = 0; j < blockDim.x; ++j) {
+                    if (cluster_mask[j]) {
+                        ++cnt_reg;
+                        for (unsigned k = threadIdx.x; k < dim; k += blockDim.x) {
+                            local_sum[k / 32] += static_cast<float>(data[(i + j) * dim + k]);
+                        }
+                    }
+                }
+            }
+        }
+        if (threadIdx.y == 0) {
+            if (tid == 0) {
+                total_count = cnt_reg;
+            }
+            for (unsigned i = threadIdx.x; i < dim; i += blockDim.x) {
+                sum_shared[i] = (double) (local_sum[i / 32]);
+            }
+        }
+        __syncthreads();
+        if (threadIdx.y && cnt_reg) {
+            if (threadIdx.x == 0) {
+                atomicAdd(&total_count, cnt_reg);
+            }
+            for (unsigned i = threadIdx.x; i < dim; i += blockDim.x) {
+                atomicAdd(sum_shared + i, (double) (local_sum[i / 32]));
+            }
+        }
+        __syncthreads();
+        if (tid == 0) {
+            clusterSize[blockIdx.x] = (int) total_count;
+        }
+        if (total_count) {
+            for (unsigned i = tid; i < dim; i += blockDim.x * blockDim.y) {
+                centroids[blockIdx.x * dim + i] = (float) (sum_shared[i] / total_count);
+            }
+        }
+    }
+    // griDDim (x), blockDim(1024)
+    // shared mem: 4*K
+    __global__ void countClsSize(unsigned K, unsigned n, const unsigned *__restrict__ assign, unsigned *clsSize) {
+        extern __shared__ unsigned sh_cnt[];
+        unsigned tid = blockIdx.x * blockDim.x + threadIdx.x;
+        for (unsigned i = threadIdx.x; i < K; i += blockDim.x) {
+            sh_cnt[i] = 0;
+        }
+        __syncthreads();
+        for (unsigned i = tid; i < n; i += gridDim.x * blockDim.x) {
+            unsigned a = assign[i];
+            if (a >= K) { printf("ERR! %d\n", a); }
+            atomicAdd(sh_cnt + a, 1);
+        }
+        __syncthreads();
+        for (unsigned i = threadIdx.x; i < K; i += blockDim.x) {
+            if (sh_cnt[i]) {
+                atomicAdd(clsSize + i, sh_cnt[i]);
+            }
+        }
+    }
+
+    // 全局作用域新增/扩展核与主机封装
+// ... existing code ...
+
+// 标记阶段：生成 flags[i] = (masks[i] == mask_val)
+    __global__ void sampleData_make_flags_kernel(unsigned n,
+                                                 const unsigned *__restrict__ masks,
+                                                 unsigned mask_val,
+                                                 unsigned *__restrict__ flags) {
+        for (unsigned i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += gridDim.x * blockDim.x) {
+            flags[i] = (masks[i] == mask_val) ? 1u : 0u;
+        }
+    }
+
+
+// 复制阶段（扩展版）：按 prefix[i] 稳定紧凑写入 data 行，同时移动两个标量数组
+// gridDim (*), blockDim(32, y)；dim <= 512 且 dim % 4 == 0
+    template<typename vec_t>
+    __global__ void sampleData_copy_compact(unsigned dim, unsigned n,
+                                            const vec_t *__restrict__ full_data,
+                                            vec_t *__restrict__ out_data,
+                                            const unsigned *__restrict__ flags,
+                                            const unsigned *__restrict__ prefix) {
+        unsigned lane_x = threadIdx.x;   // 维度方向 0..31
+        unsigned thr_y = threadIdx.y;   // 行方向并发
+        unsigned blk_y = blockDim.y;
+        unsigned grid_y = gridDim.x * blk_y;
+
+        for (unsigned i = blockIdx.x * blk_y + thr_y; i < n; i += grid_y) {
+            if (flags[i]) {
+                unsigned out_row = prefix[i];
+                const vec_t *src = full_data + (size_t) i * dim;
+                vec_t *dst = out_data + (size_t) out_row * dim;
+
+                // 行向量拷贝：跨步，dim<=512 且 dim%4==0
+                for (unsigned d = lane_x; d < dim; d += 32) {
+                    dst[d] = src[d];
+                }
+            }
+        }
+    }
+
+
+    // 复制阶段（扩展版）：按 prefix[i] 稳定紧凑写入 data 行，同时移动两个标量数组
+// gridDim (*), blockDim(32, y)；dim <= 512 且 dim % 4 == 0
+    template<typename vec_t, typename T1>
+    __global__ void sampleData_copy_compact(unsigned dim, unsigned n,
+                                            const vec_t *__restrict__ full_data,
+                                            vec_t *__restrict__ out_data,
+                                            const unsigned *__restrict__ flags,
+                                            const unsigned *__restrict__ prefix,
+                                            const T1 *__restrict__ d_arr1,
+                                            T1 *__restrict__ out_arr1) {
+        unsigned lane_x = threadIdx.x;   // 维度方向 0..31
+        unsigned thr_y = threadIdx.y;   // 行方向并发
+        unsigned blk_y = blockDim.y;
+        unsigned grid_y = gridDim.x * blk_y;
+
+        for (unsigned i = blockIdx.x * blk_y + thr_y; i < n; i += grid_y) {
+            if (flags[i]) {
+                unsigned out_row = prefix[i];
+                const vec_t *src = full_data + (size_t) i * dim;
+                vec_t *dst = out_data + (size_t) out_row * dim;
+
+                // 行向量拷贝：跨步，dim<=512 且 dim%4==0
+                for (unsigned d = lane_x; d < dim; d += 32) {
+                    dst[d] = src[d];
+                }
+
+                // 标量拷贝：仅 lane_x==0 执行一次，避免重复
+                if (lane_x == 0) {
+                    out_arr1[out_row] = d_arr1[i];
+                }
+            }
+        }
+    }
+
+    template<typename vec_t, typename T1>
+    void sampleData_compact(unsigned dim, unsigned n,
+                            const vec_t *d_full_data,
+                            vec_t *d_out_data,
+                            const half *d_full_data_half,
+                            half *d_out_data_half,
+                            const unsigned *d_masks,
+                            unsigned mask_val,
+                            const T1 *d_arr1,
+                            T1 *d_out_arr1,
+                            cudaStream_t stream = 0) {
+        // 设备侧临时缓冲
+        thrust::device_vector<unsigned> d_flags(n);
+        thrust::device_vector<unsigned> d_prefix(n);
+        unsigned *flags_ptr = thrust::raw_pointer_cast(d_flags.data());
+        unsigned *prefix_ptr = thrust::raw_pointer_cast(d_prefix.data());
+
+        // 标记
+        dim3 b1(1024, 1);
+        dim3 g1(NUM_ITER(n, b1.x), 1);
+        sampleData_make_flags_kernel<<<g1, b1, 0, stream>>>(n, d_masks, mask_val, flags_ptr);
+
+        // 稳定前缀和：prefix[i] = 之前命中数量
+        thrust::exclusive_scan(thrust::cuda::par.on(stream),
+                               d_flags.begin(), d_flags.end(), d_prefix.begin(), 0u);
+
+        // 复制：data 行 + 两个标量数组
+        dim3 b2(32, 16);                 // 每个 block 16 行并发、32 线程维度拷贝
+        dim3 g2(NUM_ITER(n, b2.y), 1);
+        sampleData_copy_compact<vec_t, T1><<<g2, b2, 0, stream>>>(
+                dim, n,
+                d_full_data, d_out_data,
+                flags_ptr, prefix_ptr,
+                d_arr1, d_out_arr1
+        );
+        sampleData_copy_compact<half><<<g2, b2, 0, stream>>>(
+                dim, n,
+                d_full_data_half, d_out_data_half,
+                flags_ptr, prefix_ptr
+        );
+
+        CUDA_SYNC_STREAM(stream);
+    }
+
+    // gridDim(nCtr) blockDim (32)
+    template<typename vec_t>
+    __global__ void init_ctr(unsigned dim, const unsigned *__restrict__ ctr_indices, const vec_t *__restrict__ data,
+                             float *__restrict__ ctr, half *__restrict__ ctr_half, float *ctr_power, float coe) {
+        unsigned from = ctr_indices[blockIdx.x];
+        float pw = 0.0f;
+        for (unsigned d = threadIdx.x; d < dim; d += 32) {
+            float f = static_cast<float>(data[from * dim + d]);
+            ctr[blockIdx.x * dim + d] = f;
+            f *= coe;
+            pw += f * f;
+            ctr_half[blockIdx.x * dim + d] = __float2half(f);
+        }
+#pragma unroll
+        for (unsigned lane_mask = 16; lane_mask; lane_mask >>= 1) {
+            pw += __shfl_down_sync(~0u, pw, lane_mask, 32);
+        }
+        if (threadIdx.x == 0) {
+            ctr_power[blockIdx.x] = pw;
+        }
+    }
+}
+
+template<typename vec_t>
+double LargeKmeans<vec_t>::iterate(int it) {
+    const double board_ratio = 1.9; // board_ratio>=1.5
+    const unsigned round = 8;
+    reader.batchRegister(omp_get_max_threads());
+    vector<unsigned> indices(n);
+    std::iota(indices.begin(), indices.end(), 0);
+    RandomUtils::shuffle(indices.data(), n);
+    unsigned n_sample = std::min((size_t) n, maxVecPerGpu * dev_list.size());
+    unsigned expSize = n_sample / K;
+    std::cout << "expect size after sampling: " << expSize << std::endl;
+    unsigned lowerBound = expSize / board_ratio;
+    unsigned upperBound = expSize * board_ratio;
+    unsigned m = NUM_ITER(n_sample, dev_list.size()); // 理论上每个gpu需要处理的数据，但是最后一个GPU需要考虑边界
+    indices.resize(std::min((unsigned) indices.size(), n_sample));
+    std::sort(indices.begin(), indices.end());
+    unsigned curK = K - K / 10;
+    vector<vec_t> data((size_t) n_sample * dim);
+#pragma omp parallel
+    {
+        for (unsigned i = omp_get_thread_num() * 32; i < n_sample; i += omp_get_num_threads() * 32) {
+            unsigned len = std::min(32u, n - i);
+            reader.readVectors(omp_get_thread_num(), len, indices.data() + i, data.data() + (size_t) dim * i);
+        }
+    };
+    std::cout << "sample done" << std::endl;
+    reader.batchDeregister();
+    double avg = 0.0;
+    unsigned n_avg = 0;
+#pragma omp parallel reduction(+:avg, n_avg)
+    {
+        unsigned gap = std::min((size_t) n, data.size()) / omp_get_num_threads();
+        double avg_t = 0;
+        unsigned n_avg_t = 0;
+        for (unsigned i = omp_get_thread_num() * gap; i < n && i < (omp_get_thread_num() + 1) * gap; ++i) {
+            if (data[i]) {
+                if constexpr (std::is_same_v<vec_t, uint8_t>) {
+                    avg_t += data[i];
+                } else {
+                    avg_t += std::abs(data[i]);
+                }
+                n_avg_t++;
+            }
+        }
+        avg += avg_t;
+        n_avg += n_avg_t;
+    };
+    avg /= n_avg;
+    coe = 1.0;
+    while (avg >= 2.0) {
+        coe /= 2.0;
+        avg /= 2.0;
+    }
+    while (avg <= 0.5) {
+        coe *= 2.0;
+        avg *= 2.0;
+    }
+    float rev_coe_squ = 1.0 / ((double) coe * coe);
+    vector<vec_t *> devDataRaw_list(dev_list.size());
+    vector<half *> devDataHalf_list(dev_list.size());
+    vector<float *> devDataPower_list(dev_list.size());
+    vector<float *> devCtr_list(dev_list.size());
+    vector<float *> devCtrPower_list(dev_list.size());
+    vector<half *> devCtrHalf_list(dev_list.size());
+    vector<unsigned *> devAssign_list(dev_list.size());
+    vector<float *> devDist_list(dev_list.size());
+    vector<unsigned *> devClsSize_list(dev_list.size());
+    vector<unsigned *> hstClsSize_list(dev_list.size());
+    vector<cudaDeviceProp> prop_list(dev_list.size());
+    vector<float *> hstCtr_list(dev_list.size());
+    omp_set_nested(1);
+#pragma omp parallel sections
+    {
+#pragma omp section
+        {
+            for (unsigned i = 0; i < curK; ++i) {
+                for (unsigned d = 0; d < dim; ++d) {
+                    float f = static_cast<float>(data[i * dim + d]);
+                    centroids[i * dim + d] = f;
+                }
+            }
+        }
+#pragma omp section
+        {
+#pragma omp parallel num_threads(dev_list.size())
+            {
+                unsigned tid = dev_list[omp_get_thread_num()];
+                CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[tid]));
+                cudaGetDeviceProperties(&prop_list[tid], dev_list[tid]);
+                unsigned start = m * tid, end = std::min(n_sample, m * (tid + 1));
+                CHECK_CUDA_RETURN_CODE(cudaMalloc(&(devCtrHalf_list[tid]), sizeof(half) * K * dim));
+                CHECK_CUDA_RETURN_CODE(cudaMalloc(&(devCtrPower_list[tid]), sizeof(float) * K));
+                CHECK_CUDA_RETURN_CODE(cudaMalloc(&(devCtr_list[tid]), sizeof(float) * K * dim));
+                CHECK_CUDA_RETURN_CODE(cudaMalloc(&devDataRaw_list[tid], sizeof(vec_t) * m * dim));
+                CHECK_CUDA_RETURN_CODE(cudaMalloc(&devDataHalf_list[tid], sizeof(half) * m * dim));
+                CHECK_CUDA_RETURN_CODE(cudaMalloc(&devDataPower_list[tid], sizeof(float) * m));
+                CHECK_CUDA_RETURN_CODE(cudaMalloc(&devAssign_list[tid], sizeof(unsigned) * m));
+                CHECK_CUDA_RETURN_CODE(cudaMalloc(&devDist_list[tid], sizeof(float) * m));
+                CHECK_CUDA_RETURN_CODE(cudaMalloc(&devClsSize_list[tid], sizeof(unsigned) * K));
+                CHECK_CUDA_RETURN_CODE(cudaMallocHost(&hstClsSize_list[tid], sizeof(unsigned) * K));
+                CHECK_CUDA_RETURN_CODE(cudaMallocHost(&hstCtr_list[tid], sizeof(float) * dim * K));
+                CHECK_CUDA_RETURN_CODE(
+                        cudaMemcpy(devDataRaw_list[tid], data.data() + (size_t) start * dim,
+                                   sizeof(vec_t) * (end - start) * dim,
+                                   cudaMemcpyHostToDevice));
+                large_kmeans_kernel_ns::transfer_and_power<<<prop_list[tid].multiProcessorCount * 2, dim3(32,
+                                                                                                          32), 0, 0>>>(devDataRaw_list[tid], devDataHalf_list[tid], devDataPower_list[tid], dim,
+                        end - start, coe);
+                CUDA_SYNC_STREAM(0);
+            }
+        }
+    }
+    // 下面执行kmeans聚类
+    {
+        CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[0]));
+        CHECK_CUDA_RETURN_CODE(
+                cudaMemcpy(devCtr_list[0], centroids, sizeof(float) * curK * dim, cudaMemcpyHostToDevice));
+        fastKmeans_ns::makePowerAndHalf<<<NUM_ITER(curK, 8), dim3(8,
+                                                                  8), 0, 0>>>(devCtr_list[0], devCtrHalf_list[0], devCtrPower_list[0], dim, curK, coe);
+        for (unsigned _it = 0; _it < it; ++_it) {
+            fastKmeans_ns::getNearest<<<NUM_ITER(m,
+                                                 16), 32, 0, 0>>>(m, curK, dim, devCtrHalf_list[0], devDataHalf_list[0], devCtrPower_list[0], devDataPower_list[0], (int *) devAssign_list[0], devDist_list[0], rev_coe_squ);
+            large_kmeans_kernel_ns::makeCentroids<<<curK, dim3(32, 32), dim * sizeof(double) + 32 *
+                                                                                               32, 0>>>(dim, m, devAssign_list[0], devDataRaw_list[0], devCtr_list[0], devClsSize_list[0]);
+            fastKmeans_ns::makePowerAndHalf<<<NUM_ITER(curK, 8), dim3(8,
+                                                                      8), 0, 0>>>(devCtr_list[0], devCtrHalf_list[0], devCtrPower_list[0], dim, curK, coe);
+        }
+        CHECK_CUDA_RETURN_CODE(
+                cudaMemcpy(centroids, devCtr_list[0], sizeof(float) * curK * dim, cudaMemcpyDeviceToHost));
+        CHECK_CUDA_RETURN_CODE(
+                cudaMemcpy(hstClsSize_list[0], devClsSize_list[0], curK * sizeof(unsigned), cudaMemcpyDeviceToHost));
+    }
+    for (unsigned rd = 0; curK < K && rd < round; ++rd) {
+        // 计算size
+#pragma omp parallel num_threads(dev_list.size())
+        {
+            unsigned tid = dev_list[omp_get_thread_num()];
+            unsigned start = m * tid, end = std::min(n_sample, m * (tid + 1));
+            CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[tid]));
+            CHECK_CUDA_RETURN_CODE(
+                    cudaMemcpy(devCtr_list[tid], centroids, sizeof(float) * curK * dim, cudaMemcpyHostToDevice));
+            fastKmeans_ns::makePowerAndHalf<<<NUM_ITER(curK, 8), dim3(8,
+                                                                      8), 0, 0>>>(devCtr_list[tid], devCtrHalf_list[tid], devCtrPower_list[tid], dim, curK, coe);
+            fastKmeans_ns::getNearest<<<NUM_ITER(end - start,
+                                                 16), 32, 0, 0>>>(m, curK, dim, devCtrHalf_list[tid], devDataHalf_list[tid], devCtrPower_list[tid], devDataPower_list[tid], (int *) devAssign_list[tid], devDist_list[tid], rev_coe_squ);
+            CHECK_CUDA_RETURN_CODE(cudaMemset(devClsSize_list[tid], 0, sizeof(unsigned) * curK));
+            large_kmeans_kernel_ns::countClsSize<<<prop_list[tid].multiProcessorCount, 1024, 4 * curK, 0>>>(curK, end -
+                                                                                                                  start, devAssign_list[tid], devClsSize_list[tid]);
+            CHECK_CUDA_RETURN_CODE(cudaMemcpy(hstClsSize_list[tid], devClsSize_list[tid], sizeof(unsigned) * curK,
+                                              cudaMemcpyDeviceToHost));
+        }
+        vector<std::pair<unsigned, unsigned >> tmp; // (cls size, cls index)
+        vector<unsigned> decisions(curK, 1); // 每个cls需要分裂成多少个。如果是0就丢弃，1就不动，大于1分裂
+        tmp.reserve(curK);
+        for (unsigned i = 0; i < curK; ++i) {
+            unsigned s = 0;
+            for (unsigned j = 0; j < dev_list.size(); ++j) {
+                s += hstClsSize_list[j][i];
+            }
+            tmp.emplace_back(s, i);
+        }
+        std::sort(tmp.begin(), tmp.end());
+        std::cout << "round: " << rd << ", curK: " << curK << "/" << K << ", minClsSize: " << tmp.front().first
+                  << ", maxClsSize: " << tmp.back().first << std::endl;
+        unsigned toSplit = K - curK;
+        for (unsigned i = 0; i < curK; ++i) {
+            if (tmp[i].first < lowerBound) {
+                decisions[tmp[i].second] = 0;
+                ++toSplit;
+            } else {
+                break;
+            }
+        }
+        if (rd < round / 2) {
+            toSplit /= 2;
+        }
+        for (int i = curK - 1; i >= 0; --i) {
+            if (tmp[i].first > upperBound) {
+                unsigned t = std::round((double) tmp[i].first / expSize);
+                t = std::min(t, toSplit);
+                if (t <= 1) { continue; }
+                decisions[tmp[i].second] = t;
+                toSplit -= t - 1;
+                if (toSplit == 0) {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        std::cout << "toSplit remaining: " << toSplit << std::endl;
+        vector<float> newCentroids(K * dim);
+        std::atomic<unsigned> ctrTop(0);
+        vector<unsigned> toSplitCls;
+        for (unsigned i = 0; i < decisions.size(); ++i) {
+            if (decisions[i] == 1) {
+                memcpy(newCentroids.data() + ctrTop * dim, centroids + i * dim, sizeof(float) * dim);
+                ctrTop++;
+            } else if (decisions[i] > 1) {
+                toSplitCls.emplace_back(i);
+            }
+        }
+        if (ctrTop.load() == curK) {
+            std::cout << "early stop" << std::endl;
+            break;
+        }
+#pragma omp parallel for num_threads(dev_list.size())
+        for (unsigned i = 0; i < toSplitCls.size(); ++i) {
+            unsigned tid = omp_get_thread_num();
+            unsigned start = m * tid, end = std::min(n_sample, m * (tid + 1));
+            auto c = toSplitCls[i];
+            unsigned s = hstClsSize_list[tid][c];
+            CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[tid]));
+            vec_t *dev_partial_data;
+            half *dev_partial_data_half;
+            float *dev_partial_data_power;
+            unsigned *dev_partial_assign;
+            CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_partial_data, sizeof(vec_t) * dim * s));
+            CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_partial_data_half, sizeof(half) * dim * s));
+            CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_partial_data_power, sizeof(float) * s));
+            CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_partial_assign, sizeof(unsigned) * s));
+            large_kmeans_kernel_ns::sampleData_compact(dim, end - start, devDataRaw_list[tid], dev_partial_data,
+                                                       devDataHalf_list[tid], dev_partial_data_half,
+                                                       devAssign_list[tid], c, devDataPower_list[tid],
+                                                       dev_partial_data_power, 0);
+            unsigned localK = decisions[c];
+            vector<unsigned> rad(localK);
+            RandomUtils::sampleInteger(rad, s, localK);
+            unsigned *dev_ctr_init_index;
+            CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_ctr_init_index, localK * sizeof(unsigned)));
+            CHECK_CUDA_RETURN_CODE(cudaMemcpy(dev_ctr_init_index, rad.data(), 4 * localK, cudaMemcpyHostToDevice));
+            large_kmeans_kernel_ns::init_ctr<<<localK, 32, 0, 0>>>(dim, dev_ctr_init_index, dev_partial_data, devCtr_list[tid], devCtrHalf_list[tid], devCtrPower_list[tid], coe);
+            CUDA_SYNC_STREAM(0);
+            CUDA_FREE_ALL(dev_ctr_init_index);
+            for (unsigned _it = 0; _it < it; ++_it) {
+                fastKmeans_ns::getNearest<<<NUM_ITER(s,
+                                                     16), 32, 0, 0>>>(s, localK, dim, devCtrHalf_list[tid], dev_partial_data_half, devCtrPower_list[tid], dev_partial_data_power, (int *) devAssign_list[tid], nullptr, rev_coe_squ);
+                large_kmeans_kernel_ns::makeCentroids<<<localK, dim3(32, 32), dim * sizeof(double) + 32 *
+                                                                                                     32.0>>>(dim, s, devAssign_list[tid], dev_partial_data, devCtr_list[tid], devClsSize_list[tid]);
+                fastKmeans_ns::makePowerAndHalf<<<NUM_ITER(localK, 8), dim3(8,
+                                                                            8), 0, 0>>>(devCtr_list[tid], devCtrHalf_list[tid], devCtrPower_list[tid], dim, localK, coe);
+            }
+            CHECK_CUDA_RETURN_CODE(cudaMemcpy(hstCtr_list[tid], devCtr_list[tid], sizeof(float) * localK * dim,
+                                              cudaMemcpyDeviceToHost));
+            CUDA_FREE_ALL(dev_partial_data, dev_partial_data_half, dev_partial_data_power, dev_partial_assign);
+            unsigned pos = ctrTop.fetch_add(localK);
+            memcpy(newCentroids.data() + pos * dim, hstCtr_list[tid], localK * dim * sizeof(float));
+        }
+        curK = ctrTop.load();
+        memcpy(centroids, newCentroids.data(), curK * dim * sizeof(float));
+    }
+    actualK = curK;
+    for(unsigned i=0;i<dev_list.size();++i){
+        CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[i]));
+        CUDA_FREE_ALL(
+                devCtrHalf_list[i],
+                devCtrPower_list[i],
+                devCtr_list[i],
+                devDataRaw_list[i],
+                devDataHalf_list[i],
+                devDataPower_list[i],
+                devAssign_list[i],
+                devDist_list[i],
+                devClsSize_list[i]
+        );
+        CUDA_FREE_HOST_ALL(
+                hstClsSize_list[i],
+                hstCtr_list[i]
+        );
+    }
+    return 0;
+}
+
+#define VECTOR_TYPE_FUNC(name, type) template class LargeKmeans<type>;
+
+#include "definition_list.h"
+
+#undef VECTOR_TYPE_FUNC

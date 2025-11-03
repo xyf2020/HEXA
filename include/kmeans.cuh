@@ -6,9 +6,12 @@
 #define BI_INDEX_KMEANS_CUH
 
 #include <cublasLt.h>
+#include <cuda.h>
 #include <cublas_v2.h>
 #include <cuda_runtime.h>
+#include <vector>
 #include <omp.h>
+#include "file_vector_reader.h"
 #include "cuda_utils.cuh"
 
 class KmeansInterface {
@@ -86,7 +89,7 @@ public:
 
     FastKmeans &operator=(const FastKmeans &) = delete;
 
-    FastKmeans(unsigned n, unsigned dim, unsigned K, const float *data, cudaStream_t stream,unsigned devId=0);
+    FastKmeans(unsigned n, unsigned dim, unsigned K, const float *data, cudaStream_t stream, unsigned devId = 0);
 
     ~FastKmeans();
 
@@ -153,6 +156,58 @@ protected:
         }
     }
 
+};
+
+template<typename vec_t>
+class LargeKmeans : KmeansInterface {
+public:
+    LargeKmeans(unsigned K, FileVectorReader<vec_t> &reader, const vector<unsigned> &dev_list) : K(K), reader(reader),
+                                                                                                 n(reader.getN()),
+                                                                                                 dim(reader.getDim()),
+                                                                                                 dev_list(dev_list) {
+        size_t gpuMem = ~0u;
+        cudaDeviceProp prop;
+        for (auto d: dev_list) {
+            CHECK_CUDA_RETURN_CODE(cudaGetDeviceProperties(&prop, d));
+            gpuMem = std::min(gpuMem, prop.totalGlobalMem);
+        }
+        maxVecPerGpu = (gpuMem-1024ll*1024*1024*2)/((sizeof(vec_t)+2ll)*dim);
+        maxVecPerGpu = std::min(maxVecPerGpu, NUM_ITER(n,4));
+        CHECK_CUDA_RETURN_CODE(cudaMallocHost(&centroids, sizeof(float) * K * dim));
+    }
+
+    ~LargeKmeans() {
+        CUDA_FREE_HOST_ALL(centroids);
+    }
+
+    void setCentroids(const float *_centroids) override {
+        throw "not support yet";
+    }
+
+    double iterate(int it = 10) override;
+
+    void getCentroids(float *_centroids) override {
+        memcpy(_centroids, centroids, sizeof(float) * dim * actualK);
+    }
+
+    void getAssign(int *indices, float *distance, int *clsSize) override {
+        throw "not support yet";
+    }
+
+    unsigned getActualK() const {
+        return actualK;
+    }
+
+protected:
+    float coe = 1.0f;
+    vector<unsigned> dev_list;
+    unsigned maxVecPerGpu = 10'000'000;
+    unsigned dim;
+    unsigned n;
+    unsigned K;
+    unsigned actualK = 0;
+    FileVectorReader<vec_t> &reader;
+    float *centroids; // 没有乘coe
 };
 
 #endif //BI_INDEX_KMEANS_CUH

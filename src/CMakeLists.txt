@@ -51,11 +51,11 @@ foreach(param_set ${PARAM_SETS})
         message(STATUS "创建目录: ${LOG_DIR}")
     endif()
     # 配置生成脚本
-    configure_file(
-            ${PROJECT_SOURCE_DIR}/inis/launch_template.sh.in
-            ${PROJECT_SOURCE_DIR}/launches/launch_${param_set_name}.sh
-            @ONLY
-    )
+#    configure_file(
+#            ${PROJECT_SOURCE_DIR}/inis/launch_template.sh.in
+#            ${PROJECT_SOURCE_DIR}/launches/launch_${param_set_name}.sh
+#            @ONLY
+#    )
 endforeach()
 
 

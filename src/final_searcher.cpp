@@ -55,14 +55,15 @@ namespace final_ns {
 //            adjs.resize(nGraph);
             adjValues.resize(nGraph);
             adjOffsets.resize(nGraph);
+            size_t tmp_c = 0;
             for (unsigned i = 0; i < nGraph; ++i) {
                 adjOffsets[i].resize(graph_to_node_offset[i + 1] - graph_to_node_offset[i] + 1);
                 in.read((char *) adjOffsets[i].data(), sizeof(unsigned) * adjOffsets[i].size());
                 adjValues[i].resize(adjOffsets[i].back());
                 in.read((char *) adjValues[i].data(), adjValues[i].size() * sizeof(unsigned));
-//                adjs[i].resize(out_degree * (graph_to_node_offset[i + 1] - graph_to_node_offset[i]));
-//                in.read((char *) adjs[i].data(), sizeof(int) * adjs[i].size());
+                tmp_c += adjOffsets[i].back();
             }
+            std::cout << "average out degree: " << tmp_c / n << std::endl;
             graphCentroidsPower.resize(nGraph);
 #pragma omp parallel for
             for (unsigned i = 0; i < nGraph; ++i) {
@@ -154,13 +155,18 @@ namespace final_ns {
                                                                    unsigned pLook, unsigned efSearch,
                                                                    std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans) {
         __builtin_prefetch(graphCentroids, 0, 3);
-        float *fQuery = (float *) aligned_alloc(16, sizeof(float) * dim);
-        if constexpr (!std::is_same_v<res_t, float>) {
+        float *fQuery;
+        if constexpr (!std::is_same_v<vec_t, float>) {
+            if (dim % 8 == 0) {
+                fQuery = (float *) aligned_alloc(32, sizeof(float) * dim);
+            } else {
+                fQuery = (float *) aligned_alloc(16, sizeof(float) * dim);
+            }
             for (unsigned i = 0; i < dim; ++i) {
                 fQuery[i] = static_cast<float>(query[i]);
             }
         } else {
-            memcpy(fQuery, query, dim * sizeof(float));
+            fQuery = const_cast<float *>(query);
         }
         __builtin_prefetch(graphCentroidsPower.data(), 0, 3);
         auto &visitedTable = visitedTables[omp_get_thread_num()];
@@ -423,7 +429,9 @@ namespace final_ns {
             });
             ans.emplace(tar.first, nodes[tar.second]);
         }
-        free(fQuery);
+        if constexpr (!std::is_same_v<vec_t, float>) {
+            free(fQuery);
+        }
         visitedTable.reset();
     }
 
@@ -433,13 +441,18 @@ namespace final_ns {
                                                            unsigned int gLook,
                                                            std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans) {
         __builtin_prefetch(graphCentroids, 0, 3);
-        float *fQuery = (float *) aligned_alloc(32, sizeof(float) * dim);
-        if constexpr (!std::is_same_v<res_t, float>) {
+        float *fQuery;
+        if constexpr (!std::is_same_v<vec_t, float>) {
+            if (dim % 8 == 0) {
+                fQuery = (float *) aligned_alloc(32, sizeof(float) * dim);
+            } else {
+                fQuery = (float *) aligned_alloc(16, sizeof(float) * dim);
+            }
             for (unsigned i = 0; i < dim; ++i) {
                 fQuery[i] = static_cast<float>(query[i]);
             }
         } else {
-            memcpy(fQuery, query, dim * sizeof(float));
+            fQuery = const_cast<float *>(query);
         }
         __builtin_prefetch(graphCentroidsPower.data(), 0, 3);
         distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier topQuerier(dim, fQuery);
@@ -456,10 +469,6 @@ namespace final_ns {
             topDist[i].first = graphCentroidsPower[i] - 2 * t;
             topDist[i].second = i;
         }
-//        std::sort(topDist.begin(), topDist.end());
-//        if (gLook < nGraph) {
-//            topDist.resize(gLook);
-//        }
         if (gLook < nGraph) {
             std::nth_element(topDist.begin(), topDist.begin() + gLook - 1, topDist.end());
             topDist.resize(gLook);
@@ -655,11 +664,16 @@ namespace final_ns {
             });
             ans.emplace(tar.first, nodes[tar.second]);
         }
-        free(fQuery);
+        if constexpr (!std::is_same_v<vec_t, float>) {
+            free(fQuery);
+        }
         visitedTable.reset();
     }
-#define VECTOR_TYPE_RES_TYPE_DIST_TYPE_FUNC(name,vec_t,res_t,distType) template class IndexSearcher<vec_t,res_t,distType>;
+
+#define VECTOR_TYPE_RES_TYPE_DIST_TYPE_FUNC(name, vec_t, res_t, distType) template class IndexSearcher<vec_t,res_t,distType>;
+
 #include "definition_list.h"
+
 #undef VECTOR_TYPE_RES_TYPE_DIST_TYPE_FUNC
 //    template class IndexSearcher<float, float, DistanceType::l2>;
 }

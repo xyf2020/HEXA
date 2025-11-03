@@ -68,14 +68,14 @@ void run() {
         }
     }
     size_t m2 = getProcessPeakRSS();
-    std::cout << "total search time: " << totalTime << "ms, peak memory: " << m2 - m1 << "mb, QPS: "<<nq*1000/totalTime << std::endl;
+    std::cout << "total do_search time: " << totalTime << "ms, peak memory: " << m2 - m1 << "mb, QPS: "<<nq*1000/totalTime << std::endl;
     if (m1 == m2) {
         std::cout << m1 << " " << m2 << std::endl;
     }
     RecallEvaluator evaluator(config.basic.groundTruthFilename);
     evaluator.evaluate(config.query.K, res);
 
-    std::cout << "search done" << std::endl;
+    std::cout << "do_search done" << std::endl;
 }
 
 int main(int argc, char *argv[]) {

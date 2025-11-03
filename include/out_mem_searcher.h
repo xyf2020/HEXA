@@ -247,7 +247,7 @@ public:
         );
         ReusableThreadPool::syncAll();
 #ifdef OUT_MEM_SEARCH_H_DEBUG
-        std::cout << "#cls search task being submitted: "
+        std::cout << "#cls do_search task being submitted: "
                   << std::accumulate(clsTasks.begin(), clsTasks.end(), 0, [](int acc, auto &x) -> int {
                       return x.size() + acc;
                   }) << std::endl;
@@ -552,7 +552,7 @@ protected:
             bool r = obj.workerThreadParams[i].graphSearchMessages.push(std::move(PostListTask::getEndSignal()));
             assert(r);
         }
-        std::cout << "control thread func end! total " << nSearchTaskDone << "cls use graph search" << std::endl;
+        std::cout << "control thread func end! total " << nSearchTaskDone << "cls use graph do_search" << std::endl;
     }
 
     WorkerThreadParam *workerThreadParams = nullptr;
@@ -883,8 +883,8 @@ protected:
                           << nt
                           << ", time: " << timer.elapsed_milliseconds() << "ms, #graphEdge: "
                           << std::round(((double) (CompressedClsGraphReader::getLoadSize(c) / 1024)) / 1024) << "M"
-                          << ", search/time(ms)/thread: "
-                          << (double) nQuery / timer.elapsed_microseconds() * 1000 / nt << ", search/time(ms): "
+                          << ", do_search/time(ms)/thread: "
+                          << (double) nQuery / timer.elapsed_microseconds() * 1000 / nt << ", do_search/time(ms): "
                           << (double) nQuery / timer.elapsed_microseconds() * 1000 << std::endl;
 #endif
                 searchPerThreadPerTime[g].emplace_back((float) nQuery / timer.elapsed_microseconds() * 1000 / nt);
@@ -896,7 +896,7 @@ protected:
         visitedTablePool.forceResetAll();
 #ifdef OUT_MEM_SEARCH_H_DEBUG
         std::cout
-                << "---------------------------------graph search time summary: -------------------------------------------"
+                << "---------------------------------graph do_search time summary: -------------------------------------------"
                 << std::endl;
 #endif
         for (int nt = 1, i = 0; nt <= omp_get_max_threads() && nt <= nQuery; nt += nt, ++i) {
@@ -911,7 +911,7 @@ protected:
              * 这里x是graph size，单位kb，也就是所有边存储的空间，searchPTPT是search time单位/ms/thread
              * */
             auto [a, b] = regression_ns::linearFit(graphSize, searchPTPT);
-            std::cout << "graph search " << nt << "threads parallel, " << "linear fit: t=ax+b, a: " << a << ", b: " << b
+            std::cout << "graph do_search " << nt << "threads parallel, " << "linear fit: t=ax+b, a: " << a << ", b: " << b
                       << std::endl;
             for (int c = 0; c < nCls; ++c) {
                 assert(a * CompressedClsGraphReader::getLoadSize(c) / 1024 + b > 0);
@@ -926,13 +926,13 @@ protected:
 #endif
         assert(speed.graphCoes.size() == 32 - __builtin_clz(omp_get_max_threads()));
         // 测试graph search时间估计功能
-        std::cout << "=====test graph search time estimate=====" << std::endl;
+        std::cout << "=====test graph do_search time estimate=====" << std::endl;
         for (int t = 1; t <= omp_get_max_threads(); ++t) {
             int c = RandomUtils::nextInt(0, nCls - 1);
             std::cout << "thread parallel: " << t << ", cls: " << c << ", clsSize: "
                       << CompressedClsGraphReader::getLoadSize(c) / 1024 << "KB, time: "
                       << speed.getBSPerMSPerThread(t, CompressedClsGraphReader::getLoadSize(c) / 1024)
-                      << "ms/search/thread" << std::endl;
+                      << "ms/do_search/thread" << std::endl;
         }
 
         for (int i = 0; i < nGraph; ++i) {
