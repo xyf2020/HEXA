@@ -508,7 +508,6 @@ New_num_global/old_num_global records the number of new and old neighbor samples
                           unsigned *hybrid_list, unsigned K) {
         unsigned bid = blockIdx.x, laneid = threadIdx.x, tid = threadIdx.x + threadIdx.y * blockDim.x;
         __shared__ unsigned new_nn[SAMPLE], old_nn[SAMPLE];
-
         __shared__ unsigned new_nn_count, old_nn_count;
         if (tid == 0) {
             new_nn_count = 0;
@@ -542,7 +541,6 @@ New_num_global/old_num_global records the number of new and old neighbor samples
             }
         }
         __syncthreads();
-
         for (unsigned i = tid; i < new_nn_count; i += blockDim.x * blockDim.y) {
             unsigned id_tmp = atomicAdd(&reverse_num[new_nn[i]], 1);
             if (id_tmp < SAMPLE) {
@@ -1172,6 +1170,7 @@ The main processes are as follows:
 3. For nodes requiring distance calculation, compute the distance between two points as needed.
 4. After updating the distances, merge them into the current neighbor list through binary insertion and other methods, and make corresponding updates in the reverse_graph.
 5. Finally, obtain the updated neighbor graph.
+     blockDim(32, MAX_P / 32, 1)  512/32=16
 */
     __global__ void
     sample_kernel6(unsigned *graph, unsigned *reverse_graph, const half *__restrict__ values, float *nei_distance,
@@ -1186,16 +1185,51 @@ The main processes are as follows:
         __shared__ half4 tmp_val_sha[MAX_DIM / 4];
         if (tid == 0) lock = 1;
         __syncthreads();
-        // sample new candidates
-        if (threadIdx.y % 4 == 0 && laneid == 0) {
-            while (atomicExch(&lock, 0) == 0);
-            while (nei_visit[bid * K + tmp_it] && tmp_it < K) {
-                tmp_it++;
+        // sample new candidates  获取前4个false
+//        if (threadIdx.y % 4 == 0 && laneid == 0) {
+//            while (atomicExch(&lock, 0) == 0);
+//            while (nei_visit[bid * K + tmp_it] && tmp_it < K) {
+//                tmp_it++;
+//            }
+//            nei_visit[bid * K + tmp_it] = true;
+//            lock = 1;
+//            fetch_ids[threadIdx.y / 4] = tmp_it % K;
+//        }
+
+        if (threadIdx.y == 0) {
+            unsigned j = 0;
+            if (threadIdx.x < 4) { fetch_ids[threadIdx.x] = ~0u; }
+            for (unsigned i = 0; i < K; i += 32) {
+                bool flag = (i + threadIdx.x < K) ? !nei_visit[bid * K + i + threadIdx.x] : false;
+                bool mask = __ballot_sync(~0u, flag);
+                while (mask && j < 4) {
+                    unsigned t = __ffs(mask) - 1;
+                    mask -= (1 << t);
+                    if (threadIdx.x == 0) {
+                        fetch_ids[j] = i + t;
+                        nei_visit[bid * K + i + t] = true;
+                    }
+                    ++j;
+                }
             }
-            nei_visit[bid * K + tmp_it] = true;
-            lock = 1;
-            fetch_ids[threadIdx.y / 4] = tmp_it % K;
+            if (j < 4 && threadIdx.x < 4) {
+                if(!__any_sync(0b1111,fetch_ids[threadIdx.x]==0)){
+                    if(threadIdx.x==0){
+                        fetch_ids[j]=0;
+                    }
+                    ++j;
+                }
+                if(j<4){
+                    for (unsigned t = (fetch_ids[0]+1)%K; j<4; t=(t+1)%K) {
+                        if (__all_sync(0b1111, fetch_ids[threadIdx.x] != t)) {
+                            if (threadIdx.x == 0) { fetch_ids[j] = t; }
+                            ++j;
+                        }
+                    }
+                }
+            }
         }
+
         __syncthreads();
         tmp_it = fetch_ids[threadIdx.y / 4];
 
