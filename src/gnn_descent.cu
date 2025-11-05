@@ -1186,16 +1186,6 @@ The main processes are as follows:
         if (tid == 0) lock = 1;
         __syncthreads();
         // sample new candidates  获取前4个false
-//        if (threadIdx.y % 4 == 0 && laneid == 0) {
-//            while (atomicExch(&lock, 0) == 0);
-//            while (nei_visit[bid * K + tmp_it] && tmp_it < K) {
-//                tmp_it++;
-//            }
-//            nei_visit[bid * K + tmp_it] = true;
-//            lock = 1;
-//            fetch_ids[threadIdx.y / 4] = tmp_it % K;
-//        }
-
         if (threadIdx.y == 0) {
             unsigned j = 0;
             if (threadIdx.x < 4) { fetch_ids[threadIdx.x] = ~0u; }
@@ -1234,7 +1224,7 @@ The main processes are as follows:
         tmp_it = fetch_ids[threadIdx.y / 4];
 
         unsigned samp_id = graph[bid * K + tmp_it];
-        if (threadIdx.y % 4 < 2) {
+        if (threadIdx.y % 4 < 2) { //0 1 4 5 7 8 12 13
             new_list_shared[tid] = graph[samp_id * K + laneid + (threadIdx.y % 4) * 32];
             // if(new_list_shared[tid] == 0xFFFFFFFF) printf("A");
         } else {
