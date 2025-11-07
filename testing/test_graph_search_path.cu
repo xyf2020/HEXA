@@ -47,7 +47,7 @@ void build(const string &nnFilename, int dim, int n, const float *data) {
     gnnDescent.buildGraph(10);
     vector<unsigned> eps(n);
     std::fill(eps.begin(), eps.end(), 123742);
-    gnnDescent.nsgPruning(eps.data(), 2,false,true);
+    gnnDescent.nsgPruning(eps.data(), 1,false,false);
     gnnDescent.getOffsetIndexedGraph(flattenedGraph, offset.data(), 0);
     timer.stop();
     std::cout << "build graph done, time: " << timer.formatted_time() << std::endl;

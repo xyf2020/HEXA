@@ -291,3 +291,15 @@ add_executable(test_graph_search_path test_graph_search_path.cu ${SOURCE_FILES})
 add_test(NAME test_graph_search_path COMMAND test_graph_search_path)
 
 add_executable(test_large_kmeans test_large_kmeans.cu ${SOURCE_FILES})
+
+
+add_test(NAME test_final_build COMMAND /home/xuyifei/projects/bi_index/cmake-build-release/src/final_build build
+    --data /data1/xuyifei/ann_data/sift100m/base.fbin
+    --index /data1/xuyifei/ann_data/bi_index_data/final_sift100m/index1.bin
+    --vec-type float
+    --dist-type l2
+    --n-graph 80
+    --ele-per-postlist 50000
+    --out-degree 64
+    --dev-list 0,1,2,3
+)

@@ -1159,7 +1159,7 @@ double LargeKmeans<vec_t>::iterate(int it) {
 #pragma omp parallel
     {
         for (unsigned i = omp_get_thread_num() * 32; i < n_sample; i += omp_get_num_threads() * 32) {
-            unsigned len = std::min(32u, n - i);
+            unsigned len = std::min(32u, n_sample - i);
             reader.readVectors(omp_get_thread_num(), len, indices.data() + i, data.data() + (size_t) dim * i);
         }
     };
@@ -1390,6 +1390,7 @@ double LargeKmeans<vec_t>::iterate(int it) {
         memcpy(centroids, newCentroids.data(), curK * dim * sizeof(float));
     }
     actualK = curK;
+    std::cout<<"large kmeans start free cuda"<<std::endl;
     for(unsigned i=0;i<dev_list.size();++i){
         CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[i]));
         CUDA_FREE_ALL(
@@ -1408,6 +1409,7 @@ double LargeKmeans<vec_t>::iterate(int it) {
                 hstCtr_list[i]
         );
     }
+    std::cout<<"large kmeans done!"<<std::endl;
     return 0;
 }
 

@@ -371,14 +371,38 @@ namespace gnn_descent {
 // Initialize the graph index using the GPU
     __global__ void
     initialize_graph(unsigned *__restrict__ graph, unsigned node_num, float *__restrict__ nei_distance,
-                     bool *__restrict__ nei_visit, unsigned K) {
+                     bool *__restrict__ nei_visit, unsigned K, const half *__restrict__ data,
+                     const float *__restrict__ data_power, unsigned dim) {
+        __shared__ half shared_vec[MAX_DIM];
+        __shared__ unsigned shared_nei[MAX_K];
         unsigned bid = blockIdx.x, laneid = threadIdx.x, tid = threadIdx.x + threadIdx.y * blockDim.x;
+        for (unsigned i = tid; i < dim; i += blockDim.x * blockDim.y) {
+            shared_vec[i] = data[bid * dim + i];
+        }
+        float pw = data_power[bid];
         for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
-            graph[bid * K + i] = cinn_nvgpu_uniform_random(clock() * (unsigned long long) bid,
-                                                           node_num); // (K = 32 * n, is this assumption correct?)
-
-            nei_distance[bid * K + i] = INF_DIS;
+            unsigned nb = cinn_nvgpu_uniform_random(clock() * (unsigned long long) bid,
+                                                    node_num); // (K = 32 * n, is this assumption correct?)
+            graph[bid * K + i] = nb;
+            shared_nei[i] = nb;
             nei_visit[bid * K + i] = false;
+        }
+        __syncthreads();
+        for (unsigned i = threadIdx.y; i < K; i += blockDim.y) {
+            unsigned tar = shared_nei[i];
+            half res_h{};
+            for (unsigned j = threadIdx.x; j < dim; j += 32) {
+                res_h = __hfma(shared_vec[j], data[tar * dim + j], res_h);
+            }
+            float res_f = __half2float(res_h);
+#pragma unroll
+            for (unsigned lane_mask = 16; lane_mask; lane_mask >>= 1) {
+                res_f += __shfl_down_sync(~0u, res_f, lane_mask, 32);
+            }
+            if (threadIdx.x == 0) {
+                res_f = pw + data_power[tar] - 2 * res_f;
+                nei_distance[bid * K + i] = res_f;
+            }
         }
     }
 
@@ -1280,11 +1304,13 @@ The main processes are as follows:
 5. Finally, obtain the updated neighbor graph.
      blockDim(32, MAX_P / 32, 1)  512/32=16
 */
+    template<bool REVERSE_ORDER = false>
     __global__ void
     sample_kernel6(unsigned *graph, unsigned *reverse_graph, const half *__restrict__ values, float *nei_distance,
                    float *reverse_distance, bool *nei_visit, unsigned *reverse_num, unsigned DIM, unsigned K) {
         unsigned tmp_it = threadIdx.y / 4;
-        unsigned bid = blockIdx.x, laneid = threadIdx.x, tid = threadIdx.x + threadIdx.y * blockDim.x;
+        unsigned bid = (REVERSE_ORDER ? (gridDim.x - blockIdx.x - 1) : blockIdx.x), laneid = threadIdx.x, tid =
+                threadIdx.x + threadIdx.y * blockDim.x;
         __shared__ unsigned fetch_ids[4];
         __shared__ int lock;
         __shared__ unsigned new_list_shared[MAX_P], nei_list_shared[MAX_K], new_list2[MAX_P];
@@ -2515,7 +2541,8 @@ The main steps are as follows:
 
         unsigned all_it = iter / 2, all_it2 = iter / 2;
         auto start = std::chrono::high_resolution_clock::now();
-        initialize_graph<<<points_num, 32, 0, stream>>>(graph_dev, points_num, nei_distance, nei_visit, out_degree);
+        initialize_graph<<<points_num, 32, 0, stream>>>(graph_dev, points_num, nei_distance, nei_visit, out_degree,
+                                                        data_dev, data_power_dev, dim);
         cal_power<<<points_num, 32, 0, stream>>>(data_dev, data_power_dev, dim);
 
         // Phase 1
@@ -2693,7 +2720,7 @@ The main steps are as follows:
         cudaMalloc((void **) &nei_distance_dev, points_num * out_degree * sizeof(float));
         cudaMalloc((void **) &nei_visit_dev, points_num * out_degree * sizeof(bool));
         initialize_graph<<<points_num, 32, 0, stream>>>(graph_dev, points_num, nei_distance_dev, nei_visit_dev,
-                                                        out_degree);
+                                                        out_degree, data_dev, data_power_dev, dim);
         CUDA_SYNC_STREAM(stream);
     }
 
@@ -2758,17 +2785,23 @@ The main steps are as follows:
 
         // Phase 2
         for (unsigned it = 0; it < all_it2; it++) {
-            sample_kernel6<<<grid, block, 0, stream>>>(graph_dev, reverse_graph_dev, data_dev, nei_distance_dev,
-                                                       reverse_distance,
-                                                       nei_visit_dev, reverse_num, dim, out_degree);
+            if (it % 2) {
+                sample_kernel6<true><<<grid, block, 0, stream>>>(graph_dev, reverse_graph_dev, data_dev,
+                                                                 nei_distance_dev,
+                                                                 reverse_distance, nei_visit_dev, reverse_num, dim,
+                                                                 out_degree);
+            } else {
+                sample_kernel6<false><<<grid, block, 0, stream>>>(graph_dev, reverse_graph_dev, data_dev,
+                                                                  nei_distance_dev,
+                                                                  reverse_distance, nei_visit_dev, reverse_num, dim,
+                                                                  out_degree);
+            }
             if (it < all_it2 - 1 && it % 2) {
                 CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(reverse_num, 0, sizeof(unsigned) * points_num, stream));
             }
         }
         merge_reverse_plus<<<grid, block3, 0, stream>>>(graph_dev, reverse_graph_dev, nei_distance_dev,
-                                                        reverse_distance,
-                                                        reverse_num,
-                                                        out_degree);
+                                                        reverse_distance, reverse_num, out_degree);
         CUDA_SYNC_STREAM(stream);
         CHECK_CUDA_RETURN_CODE(cudaGetLastError());
         CUDA_FREE_ALL(reverse_num, reverse_graph_dev, reverse_distance, reverse_num_old, new_num_global, old_num_global,
