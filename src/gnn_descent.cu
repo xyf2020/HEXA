@@ -668,6 +668,7 @@ General process:
 
         // unsigned new_num = new_list[bid][0];
         unsigned new_num = new_num_global[bid];
+        if (new_num == 0) { return; }
         for (unsigned i = tid; i < SAMPLE * 2; i += blockDim.x * blockDim.y) {
             // if(i < new_num) new_nn[i] = new_list[bid][1 + i];
             if (i < new_num) new_nn[i] = hybrid_list[bid * (SAMPLE * 4) + i];
@@ -676,11 +677,13 @@ General process:
         // unsigned old_num = old_list[bid][0];
         unsigned old_num = old_num_global[bid];
         for (unsigned i = tid; i < SAMPLE * 2; i += blockDim.x * blockDim.y) {
-            // if(i < old_num) old_nn[i] = old_list[bid][1 + i];
             if (i < old_num) old_nn[i] = hybrid_list[bid * (SAMPLE * 4) + 2 * SAMPLE + i];
             else old_nn[i] = 0;
         }
         __syncthreads();
+//        if(tid==0 && (new_num && old_num && new_num*old_num<128 || new_num && new_num*new_num<128)){
+//            printf("(%d,%d,%d)",bid,new_num,old_num);
+//        }
 
         // calculate distance using Tensor cores
         wmma::fragment<wmma::matrix_a, BLK_H, BLK_H, BLK_W, vec_t, wmma::row_major> a_frag;
@@ -690,255 +693,345 @@ General process:
         __syncthreads();
         if (old_num > 0) {
             for (unsigned k = 0; k < (dim + SS - 1) / (SS); k++) {
-                for (unsigned j = threadIdx.y; j < SAMPLE * 2; j += blockDim.y) {
-                    if (j < new_num) {
-                        for (unsigned i = 0; i < (SS) / 32; i++) {
-                            new_data[j * SS + laneid + i * 32] = ((laneid + i * 32 + k * SS) < dim ? data[
-                                    new_nn[j] * dim + laneid + i * 32 + k * SS] : (vec_t{}));
-                        }
+                for (unsigned j = threadIdx.y; j < new_num; j += blockDim.y) {
+                    for (unsigned i = 0; i < (SS) / 32; i++) {
+                        new_data[j * SS + laneid + i * 32] = ((laneid + i * 32 + k * SS) < dim ? data[
+                                new_nn[j] * dim + laneid + i * 32 + k * SS] : (vec_t{}));
                     }
                 }
-                // __syncthreads();
-                for (unsigned j = threadIdx.y; j < SAMPLE * 2; j += blockDim.y) {
-                    if (j < old_num) {
-                        for (unsigned i = 0; i < (SS) / 32; i++) {
-                            old_data[j * SS + laneid + i * 32] = ((laneid + i * 32 + k * SS) < dim ? data[
-                                    old_nn[j] * dim + laneid + i * 32 + k * SS] : (vec_t{}));
-                        }
+                for (unsigned j = threadIdx.y; j < old_num; j += blockDim.y) {
+                    for (unsigned i = 0; i < (SS) / 32; i++) {
+                        old_data[j * SS + laneid + i * 32] = ((laneid + i * 32 + k * SS) < dim ? data[
+                                old_nn[j] * dim + laneid + i * 32 + k * SS] : (vec_t{}));
                     }
                 }
                 __syncthreads();
+                if (warp_id_x * BLK_H < new_num && warp_id_y * BLK_H < old_num) {
+                    for (unsigned j = 0; j < (min(SS, dim - k * SS) + BLK_W - 1) / BLK_W; j++) {
+                        wmma::load_matrix_sync(a_frag, new_data + warp_id_x * SS * BLK_H + j * BLK_W, SS);
+                        wmma::load_matrix_sync(b_frag, old_data + warp_id_y * SS * BLK_H + j * BLK_W, SS);
+                        wmma::mma_sync(acc_frag, a_frag, b_frag, acc_frag);
+                    }
+                }
+                __syncthreads();
+            }
+            if (warp_id_x * BLK_H < new_num && warp_id_y * BLK_H < old_num) {
+                acc_frag.x[0] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
+                                data_power[old_nn[warp_id_y * BLK_W + (laneid % 4) * 2]] - 2 * acc_frag.x[0];
+                acc_frag.x[1] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
+                                data_power[old_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 1]] - 2 * acc_frag.x[1];
+                acc_frag.x[2] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
+                                data_power[old_nn[warp_id_y * BLK_W + (laneid % 4) * 2]] - 2 * acc_frag.x[2];
+                acc_frag.x[3] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
+                                data_power[old_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 1]] - 2 * acc_frag.x[3];
+                acc_frag.x[4] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
+                                data_power[old_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 8]] - 2 * acc_frag.x[4];
+                acc_frag.x[5] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
+                                data_power[old_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 9]] - 2 * acc_frag.x[5];
+                acc_frag.x[6] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
+                                data_power[old_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 8]] - 2 * acc_frag.x[6];
+                acc_frag.x[7] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
+                                data_power[old_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 9]] - 2 * acc_frag.x[7];
+                unsigned min_ele_id1, min_ele_id2;
+                res_t min_ele_val1, min_ele_val2;
+
+                // find the local nearest candidates
+                min_ele_id1 = (acc_frag.x[0] < acc_frag.x[1] ? old_nn[warp_id_y * BLK_W + (laneid % 4) * 2] : old_nn[
+                        warp_id_y * BLK_W + (laneid % 4) * 2 + 1]);
+                min_ele_val1 = min(acc_frag.x[0], acc_frag.x[1]);
+                min_ele_id1 = (min_ele_val1 < acc_frag.x[4] ? min_ele_id1 : old_nn[warp_id_y * BLK_W +
+                                                                                   (laneid % 4) * 2 +
+                                                                                   8]);
+                min_ele_val1 = min(min_ele_val1, acc_frag.x[4]);
+                min_ele_id1 = (min_ele_val1 < acc_frag.x[5] ? min_ele_id1 : old_nn[warp_id_y * BLK_W +
+                                                                                   (laneid % 4) * 2 +
+                                                                                   9]);
+                min_ele_val1 = min(min_ele_val1, acc_frag.x[5]);
+
+                min_ele_id2 = (acc_frag.x[2] < acc_frag.x[3] ? old_nn[warp_id_y * BLK_W + (laneid % 4) * 2] : old_nn[
+                        warp_id_y * BLK_W + (laneid % 4) * 2 + 1]);
+                min_ele_val2 = min(acc_frag.x[2], acc_frag.x[3]);
+                min_ele_id2 = (min_ele_val2 < acc_frag.x[6] ? min_ele_id2 : old_nn[warp_id_y * BLK_W +
+                                                                                   (laneid % 4) * 2 +
+                                                                                   8]);
+                min_ele_val2 = min(min_ele_val2, acc_frag.x[6]);
+                min_ele_id2 = (min_ele_val2 < acc_frag.x[7] ? min_ele_id2 : old_nn[warp_id_y * BLK_W +
+                                                                                   (laneid % 4) * 2 +
+                                                                                   9]);
+                min_ele_val2 = min(min_ele_val2, acc_frag.x[7]);
+
+                res_t tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val1, 2);
+                unsigned tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id1, 2);
+                min_ele_id1 = (min_ele_val1 < tmp_val1 ? min_ele_id1 : tmp_id1);
+                min_ele_val1 = min(min_ele_val1, tmp_val1);
+                tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val1, 1);
+                tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id1, 1);
+                min_ele_id1 = (min_ele_val1 < tmp_val1 ? min_ele_id1 : tmp_id1);
+                min_ele_val1 = min(min_ele_val1, tmp_val1);
+
+                tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val2, 2);
+                tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id2, 2);
+                min_ele_id2 = (min_ele_val2 < tmp_val1 ? min_ele_id2 : tmp_id1);
+                min_ele_val2 = min(min_ele_val2, tmp_val1);
+                tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val2, 1);
+                tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id2, 1);
+                min_ele_id2 = (min_ele_val2 < tmp_val1 ? min_ele_id2 : tmp_id1);
+                min_ele_val2 = min(min_ele_val2, tmp_val1);
+                if (laneid % 4 == 0) {
+                    unsigned id_tmp;
+                    if (warp_id_x * BLK_H + laneid / 4 < new_num && min_ele_val1 < INF_DIS) {
+                        id_tmp = atomicAdd(&reverse_num[new_nn[warp_id_x * BLK_H + laneid / 4]], 1);
+                        if (id_tmp < RESERVENUM) {
+                            reverse_graph[new_nn[warp_id_x * BLK_H + laneid / 4] * RESERVENUM + id_tmp] = min_ele_id1;
+                            reverse_distance[new_nn[warp_id_x * BLK_H + laneid / 4] * RESERVENUM +
+                                             id_tmp] = min_ele_val1;
+                        }
+                    }
+                    if (warp_id_x * BLK_H + laneid / 4 + 8 < new_num && min_ele_val2 < INF_DIS) {
+                        id_tmp = atomicAdd(&reverse_num[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]], 1);
+                        if (id_tmp < RESERVENUM) {
+                            reverse_graph[new_nn[warp_id_x * BLK_H + laneid / 4 + 8] * RESERVENUM +
+                                          id_tmp] = min_ele_id2;
+                            reverse_distance[new_nn[warp_id_x * BLK_H + laneid / 4 + 8] * RESERVENUM +
+                                             id_tmp] = min_ele_val2;
+                        }
+                    }
+                }
+                min_ele_id1 = (acc_frag.x[0] < acc_frag.x[2] ? new_nn[warp_id_x * BLK_H + laneid / 4] : new_nn[
+                        warp_id_x * BLK_H + laneid / 4 + 8]);
+                min_ele_val1 = min(acc_frag.x[0], acc_frag.x[2]);
+                min_ele_id2 = (acc_frag.x[1] < acc_frag.x[3] ? new_nn[warp_id_x * BLK_H + laneid / 4] : new_nn[
+                        warp_id_x * BLK_H + laneid / 4 + 8]);
+                min_ele_val2 = min(acc_frag.x[1], acc_frag.x[3]);
+#pragma unroll
+                for (unsigned i = 16; i >= 4; i >>= 1) {
+                    tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val1, i);
+                    tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id1, i);
+                    min_ele_id1 = (min_ele_val1 < tmp_val1 ? min_ele_id1 : tmp_id1);
+                    min_ele_val1 = min(min_ele_val1, tmp_val1);
+                }
+#pragma unroll
+                for (unsigned i = 16; i >= 4; i >>= 1) {
+                    tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val2, i);
+                    tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id2, i);
+                    min_ele_id2 = (min_ele_val2 < tmp_val1 ? min_ele_id2 : tmp_id1);
+                    min_ele_val2 = min(min_ele_val2, tmp_val1);
+                }
+
+                if (laneid / 4 == 0) {
+                    unsigned id_tmp;
+                    if (warp_id_y * BLK_H + (laneid % 4) * 2 < old_num && min_ele_val1 < INF_DIS) {
+                        id_tmp = atomicAdd(&reverse_num[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2]], 1);
+                        if (id_tmp < RESERVENUM) {
+                            reverse_graph[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2] * RESERVENUM +
+                                          id_tmp] = min_ele_id1;
+                            reverse_distance[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2] * RESERVENUM +
+                                             id_tmp] = min_ele_val1;
+                        }
+                    }
+                    if (warp_id_y * BLK_H + (laneid % 4) * 2 + 1 < old_num && min_ele_val2 < INF_DIS) {
+                        id_tmp = atomicAdd(&reverse_num[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2 + 1]], 1);
+                        if (id_tmp < RESERVENUM) {
+                            reverse_graph[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2 + 1] * RESERVENUM +
+                                          id_tmp] = min_ele_id2;
+                            reverse_distance[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2 + 1] * RESERVENUM +
+                                             id_tmp] = min_ele_val2;
+                        }
+                    }
+                }
+                min_ele_id1 = (acc_frag.x[4] < acc_frag.x[6] ? new_nn[warp_id_x * BLK_H + laneid / 4] : new_nn[
+                        warp_id_x * BLK_H + laneid / 4 + 8]);
+                min_ele_val1 = min(acc_frag.x[4], acc_frag.x[6]);
+
+                min_ele_id2 = (acc_frag.x[5] < acc_frag.x[7] ? new_nn[warp_id_x * BLK_H + laneid / 4] : new_nn[
+                        warp_id_x * BLK_H + laneid / 4 + 8]);
+                min_ele_val2 = min(acc_frag.x[5], acc_frag.x[7]);
+
+#pragma unroll
+                for (unsigned i = 16; i >= 4; i >>= 1) {
+                    tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val1, i);
+                    tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id1, i);
+                    min_ele_id1 = (min_ele_val1 < tmp_val1 ? min_ele_id1 : tmp_id1);
+                    min_ele_val1 = min(min_ele_val1, tmp_val1);
+                }
+#pragma unroll
+                for (unsigned i = 16; i >= 4; i >>= 1) {
+                    tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val2, i);
+                    tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id2, i);
+                    min_ele_id2 = (min_ele_val2 < tmp_val1 ? min_ele_id2 : tmp_id1);
+                    min_ele_val2 = min(min_ele_val2, tmp_val1);
+                }
+                if (laneid / 4 == 0) {
+                    unsigned id_tmp;
+                    if (warp_id_y * BLK_H + (laneid % 4) * 2 + 8 < old_num && min_ele_val1 < INF_DIS) {
+                        id_tmp = atomicAdd(&reverse_num[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2 + 8]], 1);
+                        if (id_tmp < RESERVENUM) {
+                            reverse_graph[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2 + 8] * RESERVENUM +
+                                          id_tmp] = min_ele_id1;
+                            reverse_distance[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2 + 8] * RESERVENUM +
+                                             id_tmp] = min_ele_val1;
+                        }
+                    }
+
+                    if (warp_id_y * BLK_H + (laneid % 4) * 2 + 9 < old_num && min_ele_val2 < INF_DIS) {
+                        id_tmp = atomicAdd(&reverse_num[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2 + 9]], 1);
+                        if (id_tmp < RESERVENUM) {
+                            reverse_graph[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2 + 9] * RESERVENUM +
+                                          id_tmp] = min_ele_id2;
+                            reverse_distance[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2 + 9] * RESERVENUM +
+                                             id_tmp] = min_ele_val2;
+                        }
+                    }
+                }
+            }
+        }
+        __syncthreads();
+        wmma::fill_fragment(acc_frag, res_t{});
+        if (old_num) { // 可以复用之前结尾的结果
+            if (warp_id_x <= warp_id_y && warp_id_y * BLK_H < new_num) {
 #pragma unroll
                 for (unsigned j = 0; j < (SS) / BLK_W; j++) {
                     wmma::load_matrix_sync(a_frag, new_data + warp_id_x * SS * BLK_H + j * BLK_W, SS);
-                    wmma::load_matrix_sync(b_frag, old_data + warp_id_y * SS * BLK_H + j * BLK_W, SS);
+                    wmma::load_matrix_sync(b_frag, new_data + warp_id_y * SS * BLK_H + j * BLK_W, SS);
                     wmma::mma_sync(acc_frag, a_frag, b_frag, acc_frag);
-                    __syncthreads();
-                }
-                __syncthreads();
-            }
-//            todo !! 边界inf有问题
-            __syncthreads();
-            acc_frag.x[0] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
-                            data_power[old_nn[warp_id_y * BLK_W + (laneid % 4) * 2]] - 2 * acc_frag.x[0];
-            acc_frag.x[1] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
-                            data_power[old_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 1]] - 2 * acc_frag.x[1];
-            acc_frag.x[2] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
-                            data_power[old_nn[warp_id_y * BLK_W + (laneid % 4) * 2]] - 2 * acc_frag.x[2];
-            acc_frag.x[3] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
-                            data_power[old_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 1]] - 2 * acc_frag.x[3];
-            acc_frag.x[4] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
-                            data_power[old_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 8]] - 2 * acc_frag.x[4];
-            acc_frag.x[5] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
-                            data_power[old_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 9]] - 2 * acc_frag.x[5];
-            acc_frag.x[6] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
-                            data_power[old_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 8]] - 2 * acc_frag.x[6];
-            acc_frag.x[7] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
-                            data_power[old_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 9]] - 2 * acc_frag.x[7];
-            unsigned min_ele_id1, min_ele_id2;
-            res_t min_ele_val1, min_ele_val2;
-
-            // find the local nearest candidates
-            min_ele_id1 = (acc_frag.x[0] < acc_frag.x[1] ? old_nn[warp_id_y * BLK_W + (laneid % 4) * 2] : old_nn[
-                    warp_id_y * BLK_W + (laneid % 4) * 2 + 1]);
-            min_ele_val1 = min(acc_frag.x[0], acc_frag.x[1]);
-            min_ele_id1 = (min_ele_val1 < acc_frag.x[4] ? min_ele_id1 : old_nn[warp_id_y * BLK_W + (laneid % 4) * 2 +
-                                                                               8]);
-            min_ele_val1 = min(min_ele_val1, acc_frag.x[4]);
-            min_ele_id1 = (min_ele_val1 < acc_frag.x[5] ? min_ele_id1 : old_nn[warp_id_y * BLK_W + (laneid % 4) * 2 +
-                                                                               9]);
-            min_ele_val1 = min(min_ele_val1, acc_frag.x[5]);
-
-            min_ele_id2 = (acc_frag.x[2] < acc_frag.x[3] ? old_nn[warp_id_y * BLK_W + (laneid % 4) * 2] : old_nn[
-                    warp_id_y * BLK_W + (laneid % 4) * 2 + 1]);
-            min_ele_val2 = min(acc_frag.x[2], acc_frag.x[3]);
-            min_ele_id2 = (min_ele_val2 < acc_frag.x[6] ? min_ele_id2 : old_nn[warp_id_y * BLK_W + (laneid % 4) * 2 +
-                                                                               8]);
-            min_ele_val2 = min(min_ele_val2, acc_frag.x[6]);
-            min_ele_id2 = (min_ele_val2 < acc_frag.x[7] ? min_ele_id2 : old_nn[warp_id_y * BLK_W + (laneid % 4) * 2 +
-                                                                               9]);
-            min_ele_val2 = min(min_ele_val2, acc_frag.x[7]);
-
-            res_t tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val1, 2);
-            unsigned tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id1, 2);
-            min_ele_id1 = (min_ele_val1 < tmp_val1 ? min_ele_id1 : tmp_id1);
-            min_ele_val1 = min(min_ele_val1, tmp_val1);
-            tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val1, 1);
-            tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id1, 1);
-            min_ele_id1 = (min_ele_val1 < tmp_val1 ? min_ele_id1 : tmp_id1);
-            min_ele_val1 = min(min_ele_val1, tmp_val1);
-
-            tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val2, 2);
-            tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id2, 2);
-            min_ele_id2 = (min_ele_val2 < tmp_val1 ? min_ele_id2 : tmp_id1);
-            min_ele_val2 = min(min_ele_val2, tmp_val1);
-            tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val2, 1);
-            tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id2, 1);
-            min_ele_id2 = (min_ele_val2 < tmp_val1 ? min_ele_id2 : tmp_id1);
-            min_ele_val2 = min(min_ele_val2, tmp_val1);
-            if (laneid % 4 == 0) {
-                unsigned id_tmp;
-                if (warp_id_x * BLK_H + laneid / 4 < new_num && min_ele_val1 < INF_DIS) {
-                    id_tmp = atomicAdd(&reverse_num[new_nn[warp_id_x * BLK_H + laneid / 4]], 1);
-                    if (id_tmp < RESERVENUM) {
-                        reverse_graph[new_nn[warp_id_x * BLK_H + laneid / 4] * RESERVENUM + id_tmp] = min_ele_id1;
-                        reverse_distance[new_nn[warp_id_x * BLK_H + laneid / 4] * RESERVENUM + id_tmp] = min_ele_val1;
-                    }
-                }
-                if (warp_id_x * BLK_H + laneid / 4 + 8 < new_num && min_ele_val2 < INF_DIS) {
-                    id_tmp = atomicAdd(&reverse_num[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]], 1);
-                    if (id_tmp < RESERVENUM) {
-                        reverse_graph[new_nn[warp_id_x * BLK_H + laneid / 4 + 8] * RESERVENUM + id_tmp] = min_ele_id2;
-                        reverse_distance[new_nn[warp_id_x * BLK_H + laneid / 4 + 8] * RESERVENUM +
-                                         id_tmp] = min_ele_val2;
-                    }
                 }
             }
-            __syncthreads();
-            min_ele_id1 = (acc_frag.x[0] < acc_frag.x[2] ? new_nn[warp_id_x * BLK_H + laneid / 4] : new_nn[
-                    warp_id_x * BLK_H + laneid / 4 + 8]);
-            min_ele_val1 = min(acc_frag.x[0], acc_frag.x[2]);
-
-            min_ele_id2 = (acc_frag.x[1] < acc_frag.x[3] ? new_nn[warp_id_x * BLK_H + laneid / 4] : new_nn[
-                    warp_id_x * BLK_H + laneid / 4 + 8]);
-            min_ele_val2 = min(acc_frag.x[1], acc_frag.x[3]);
-#pragma unroll
-            for (unsigned i = 16; i >= 4; i >>= 1) {
-                tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val1, i);
-                tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id1, i);
-                min_ele_id1 = (min_ele_val1 < tmp_val1 ? min_ele_id1 : tmp_id1);
-                min_ele_val1 = min(min_ele_val1, tmp_val1);
-            }
-#pragma unroll
-            for (unsigned i = 16; i >= 4; i >>= 1) {
-                tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val2, i);
-                tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id2, i);
-                min_ele_id2 = (min_ele_val2 < tmp_val1 ? min_ele_id2 : tmp_id1);
-                min_ele_val2 = min(min_ele_val2, tmp_val1);
-            }
-
-            if (laneid / 4 == 0) {
-                unsigned id_tmp;
-                if (warp_id_y * BLK_H + (laneid % 4) * 2 < old_num && min_ele_val1 < INF_DIS) {
-                    id_tmp = atomicAdd(&reverse_num[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2]], 1);
-                    if (id_tmp < RESERVENUM) {
-                        reverse_graph[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2] * RESERVENUM + id_tmp] = min_ele_id1;
-                        reverse_distance[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2] * RESERVENUM +
-                                         id_tmp] = min_ele_val1;
-                    }
-                }
-                if (warp_id_y * BLK_H + (laneid % 4) * 2 + 1 < old_num && min_ele_val2 < INF_DIS) {
-                    id_tmp = atomicAdd(&reverse_num[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2 + 1]], 1);
-                    if (id_tmp < RESERVENUM) {
-                        reverse_graph[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2 + 1] * RESERVENUM +
-                                      id_tmp] = min_ele_id2;
-                        reverse_distance[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2 + 1] * RESERVENUM +
-                                         id_tmp] = min_ele_val2;
-                    }
-                }
-            }
-
-            min_ele_id1 = (acc_frag.x[4] < acc_frag.x[6] ? new_nn[warp_id_x * BLK_H + laneid / 4] : new_nn[
-                    warp_id_x * BLK_H + laneid / 4 + 8]);
-            min_ele_val1 = min(acc_frag.x[4], acc_frag.x[6]);
-
-            min_ele_id2 = (acc_frag.x[5] < acc_frag.x[7] ? new_nn[warp_id_x * BLK_H + laneid / 4] : new_nn[
-                    warp_id_x * BLK_H + laneid / 4 + 8]);
-            min_ele_val2 = min(acc_frag.x[5], acc_frag.x[7]);
-
-#pragma unroll
-            for (unsigned i = 16; i >= 4; i >>= 1) {
-                tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val1, i);
-                tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id1, i);
-                min_ele_id1 = (min_ele_val1 < tmp_val1 ? min_ele_id1 : tmp_id1);
-                min_ele_val1 = min(min_ele_val1, tmp_val1);
-            }
-#pragma unroll
-            for (unsigned i = 16; i >= 4; i >>= 1) {
-                tmp_val1 = __shfl_down_sync(0xffffffff, min_ele_val2, i);
-                tmp_id1 = __shfl_down_sync(0xffffffff, min_ele_id2, i);
-                min_ele_id2 = (min_ele_val2 < tmp_val1 ? min_ele_id2 : tmp_id1);
-                min_ele_val2 = min(min_ele_val2, tmp_val1);
-            }
-            if (laneid / 4 == 0) {
-                unsigned id_tmp;
-                if (warp_id_y * BLK_H + (laneid % 4) * 2 + 8 < old_num && min_ele_val1 < INF_DIS) {
-                    id_tmp = atomicAdd(&reverse_num[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2 + 8]], 1);
-                    if (id_tmp < RESERVENUM) {
-                        reverse_graph[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2 + 8] * RESERVENUM +
-                                      id_tmp] = min_ele_id1;
-                        reverse_distance[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2 + 8] * RESERVENUM +
-                                         id_tmp] = min_ele_val1;
-                    }
-                }
-
-                if (warp_id_y * BLK_H + (laneid % 4) * 2 + 9 < old_num && min_ele_val2 < INF_DIS) {
-                    id_tmp = atomicAdd(&reverse_num[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2 + 9]], 1);
-                    if (id_tmp < RESERVENUM) {
-                        reverse_graph[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2 + 9] * RESERVENUM +
-                                      id_tmp] = min_ele_id2;
-                        reverse_distance[old_nn[warp_id_y * BLK_H + (laneid % 4) * 2 + 9] * RESERVENUM +
-                                         id_tmp] = min_ele_val2;
-                    }
-                }
-            }
-        }
-        __syncthreads();
-        for (unsigned i = tid; i < SAMPLE * 2 * SS; i += blockDim.x * blockDim.y) {
-            new_data[i] = vec_t{};
-        }
-        __syncthreads();
-
-        wmma::fill_fragment(acc_frag, res_t{});
-        for (unsigned k = 0; k < (dim + SS - 1) / (SS); k++) {
-            for (unsigned j = threadIdx.y; j < SAMPLE * 2; j += blockDim.y) {
-                if (j < new_num) {
+            for (unsigned k = 0; k < (dim + SS - 1) / (SS) - 1; k++) {
+                for (unsigned j = threadIdx.y; j < new_num; j += blockDim.y) {
 #pragma unroll
                     for (unsigned i = 0; i < (SS) / 32; i++) {
-                        new_data[j * SS + laneid + i * 32] = ((laneid + i * 32 + k * SS) < dim ? data[new_nn[j] * dim +
-                                                                                                      laneid + i * 32 +
-                                                                                                      k * SS]
-                                                                                               : (vec_t{}));
+                        new_data[j * SS + laneid + i * 32] = ((laneid + i * 32 + k * SS) < dim ? data[
+                                new_nn[j] * dim + laneid + i * 32 + k * SS] : (vec_t{}));
                     }
                 }
-            }
-            __syncthreads();
+                __syncthreads();
+                if (warp_id_x <= warp_id_y && warp_id_y * BLK_H < new_num) {
 #pragma unroll
-            for (unsigned j = 0; j < (SS) / BLK_W; j++) {
-                wmma::load_matrix_sync(a_frag, new_data + warp_id_x * SS * BLK_H + j * BLK_W, SS);
-                wmma::load_matrix_sync(b_frag, new_data + warp_id_y * SS * BLK_H + j * BLK_W, SS);
-                wmma::mma_sync(acc_frag, a_frag, b_frag, acc_frag);
+                    for (unsigned j = 0; j < (SS) / BLK_W; j++) {
+                        wmma::load_matrix_sync(a_frag, new_data + warp_id_x * SS * BLK_H + j * BLK_W, SS);
+                        wmma::load_matrix_sync(b_frag, new_data + warp_id_y * SS * BLK_H + j * BLK_W, SS);
+                        wmma::mma_sync(acc_frag, a_frag, b_frag, acc_frag);
+                    }
+                }
                 __syncthreads();
             }
+        } else {
+            for (unsigned i = tid; i < SAMPLE * 2 * SS; i += blockDim.x * blockDim.y) {
+                new_data[i] = vec_t{};
+            }
             __syncthreads();
+            for (unsigned k = 0; k < (dim + SS - 1) / (SS); k++) {
+                for (unsigned j = threadIdx.y; j < new_num; j += blockDim.y) {
+#pragma unroll
+                    for (unsigned i = 0; i < (SS) / 32; i++) {
+                        new_data[j * SS + laneid + i * 32] = ((laneid + i * 32 + k * SS) < dim ? data[
+                                new_nn[j] * dim + laneid + i * 32 + k * SS] : (vec_t{}));
+                    }
+                }
+                __syncthreads();
+                if (warp_id_x <= warp_id_y && warp_id_y * BLK_H < new_num) {
+                    if (k < (dim + SS - 1) / (SS) - 1 || dim % SS == 0) {
+#pragma unroll
+                        for (unsigned j = 0; j < (SS) / BLK_W; j++) {
+                            wmma::load_matrix_sync(a_frag, new_data + warp_id_x * SS * BLK_H + j * BLK_W, SS);
+                            wmma::load_matrix_sync(b_frag, new_data + warp_id_y * SS * BLK_H + j * BLK_W, SS);
+                            wmma::mma_sync(acc_frag, a_frag, b_frag, acc_frag);
+                        }
+                    } else {
+                        for (unsigned j = 0; j < (min(SS, dim - k * SS) + BLK_W - 1) / BLK_W; j++) {
+                            wmma::load_matrix_sync(a_frag, new_data + warp_id_x * SS * BLK_H + j * BLK_W, SS);
+                            wmma::load_matrix_sync(b_frag, new_data + warp_id_y * SS * BLK_H + j * BLK_W, SS);
+                            wmma::mma_sync(acc_frag, a_frag, b_frag, acc_frag);
+                        }
+                    }
+                }
+                __syncthreads();
+            }
         }
-        __syncthreads();
-        if (warp_id_x <= warp_id_y) {
-//            for (unsigned i = 0; i < acc_frag.num_elements; i++) {
-//                if (acc_frag.x[i] < 0.01f) {
-//                    acc_frag.x[i] = -INF_DIS;
-//                }
-//            }
-            acc_frag.x[0] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
-                            data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2]] - 2 * acc_frag.x[0];
-            acc_frag.x[1] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
-                            data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 1]] - 2 * acc_frag.x[1];
-            acc_frag.x[2] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
-                            data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2]] - 2 * acc_frag.x[2];
-            acc_frag.x[3] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
-                            data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 1]] - 2 * acc_frag.x[3];
-            acc_frag.x[4] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
-                            data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 8]] - 2 * acc_frag.x[4];
-            acc_frag.x[5] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
-                            data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 9]] - 2 * acc_frag.x[5];
-            acc_frag.x[6] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
-                            data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 8]] - 2 * acc_frag.x[6];
-            acc_frag.x[7] = data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
-                            data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 9]] - 2 * acc_frag.x[7];
-
-//            for (unsigned i = 0; i < acc_frag.num_elements; i++) {
-//                if (acc_frag.x[i] < 0.01f) acc_frag.x[i] = INF_DIS;
-//            }
+        if (warp_id_x <= warp_id_y && warp_id_y * BLK_H < new_num) {
+            if (warp_id_x < warp_id_y) {
+                acc_frag.x[0] = (warp_id_y * BLK_W + (laneid % 4) * 2 < new_num)
+                                ? (data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
+                                   data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2]] - 2 * acc_frag.x[0])
+                                : FLT_MAX;
+                acc_frag.x[1] = (warp_id_y * BLK_W + (laneid % 4) * 2 + 1 < new_num)
+                                ? (data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
+                                   data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 1]] - 2 * acc_frag.x[1])
+                                : FLT_MAX;
+                acc_frag.x[2] = (warp_id_y * BLK_W + (laneid % 4) * 2 < new_num)
+                                ? (data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
+                                   data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2]] - 2 * acc_frag.x[2])
+                                : FLT_MAX;
+                acc_frag.x[3] = (warp_id_y * BLK_W + (laneid % 4) * 2 + 1 < new_num)
+                                ? (data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
+                                   data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 1]] - 2 * acc_frag.x[3])
+                                : FLT_MAX;
+                acc_frag.x[4] = (warp_id_y * BLK_W + (laneid % 4) * 2 + 8 < new_num)
+                                ? (data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
+                                   data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 8]] - 2 * acc_frag.x[4])
+                                : FLT_MAX;
+                acc_frag.x[5] = (warp_id_y * BLK_W + (laneid % 4) * 2 + 9 < new_num)
+                                ? (data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
+                                   data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 9]] - 2 * acc_frag.x[5])
+                                : FLT_MAX;
+                acc_frag.x[6] = (warp_id_y * BLK_W + (laneid % 4) * 2 + 8 < new_num)
+                                ? (data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
+                                   data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 8]] - 2 * acc_frag.x[6])
+                                : FLT_MAX;
+                acc_frag.x[7] = (warp_id_y * BLK_W + (laneid % 4) * 2 + 9 < new_num)
+                                ? (data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
+                                   data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 9]] - 2 * acc_frag.x[7])
+                                : FLT_MAX;
+            } else {
+                acc_frag.x[0] = (warp_id_x * BLK_H + laneid / 4 < new_num &&
+                                 warp_id_y * BLK_W + (laneid % 4) * 2 < new_num &&
+                                 laneid / 4 != (laneid % 4) * 2)
+                                ? (data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
+                                   data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2]] - 2 * acc_frag.x[0])
+                                : FLT_MAX;
+                acc_frag.x[1] = (warp_id_x * BLK_H + laneid / 4 < new_num &&
+                                 warp_id_y * BLK_W + (laneid % 4) * 2 + 1 < new_num &&
+                                 laneid / 4 != (laneid % 4) * 2 + 1)
+                                ? (data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
+                                   data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 1]] - 2 * acc_frag.x[1])
+                                : FLT_MAX;
+                acc_frag.x[2] = (warp_id_x * BLK_H + laneid / 4 + 8 < new_num &&
+                                 warp_id_y * BLK_W + (laneid % 4) * 2 < new_num &&
+                                 laneid / 4 + 8 != (laneid % 4) * 2)
+                                ? (data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
+                                   data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2]] - 2 * acc_frag.x[2])
+                                : FLT_MAX;
+                acc_frag.x[3] = (warp_id_x * BLK_H + laneid / 4 + 8 < new_num &&
+                                 warp_id_y * BLK_W + (laneid % 4) * 2 + 1 < new_num &&
+                                 laneid / 4 + 8 != (laneid % 4) * 2 + 1)
+                                ? (data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
+                                   data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 1]] - 2 * acc_frag.x[3])
+                                : FLT_MAX;
+                acc_frag.x[4] = (warp_id_x * BLK_H + laneid / 4 < new_num &&
+                                 warp_id_y * BLK_W + (laneid % 4) * 2 + 8 < new_num &&
+                                 laneid / 4 != (laneid % 4) * 2 + 8)
+                                ? (data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
+                                   data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 8]] - 2 * acc_frag.x[4])
+                                : FLT_MAX;
+                acc_frag.x[5] = (warp_id_x * BLK_H + laneid / 4 < new_num &&
+                                 warp_id_y * BLK_W + (laneid % 4) * 2 + 9 < new_num &&
+                                 laneid / 4 != (laneid % 4) * 2 + 9)
+                                ? (data_power[new_nn[warp_id_x * BLK_H + laneid / 4]] +
+                                   data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 9]] - 2 * acc_frag.x[5])
+                                : FLT_MAX;
+                acc_frag.x[6] = (warp_id_x * BLK_H + laneid / 4 + 8 < new_num &&
+                                 warp_id_y * BLK_W + (laneid % 4) * 2 + 8 < new_num &&
+                                 laneid / 4 + 8 != (laneid % 4) * 2 + 8)
+                                ? (data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
+                                   data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 8]] - 2 * acc_frag.x[6])
+                                : FLT_MAX;
+                acc_frag.x[7] = (warp_id_x * BLK_H + laneid / 4 + 8 < new_num &&
+                                 warp_id_y * BLK_W + (laneid % 4) * 2 + 9 < new_num &&
+                                 laneid / 4 + 8 != (laneid % 4) * 2 + 9)
+                                ? (data_power[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]] +
+                                   data_power[new_nn[warp_id_y * BLK_W + (laneid % 4) * 2 + 9]] - 2 * acc_frag.x[7])
+                                : FLT_MAX;
+            }
             unsigned min_ele_id1, min_ele_id2;
             res_t min_ele_val1, min_ele_val2;
 
@@ -981,20 +1074,35 @@ General process:
 
             if (laneid % 4 == 0) {
                 unsigned id_tmp;
-                if (warp_id_x * BLK_H + laneid / 4 < new_num) {
+                if (warp_id_x * BLK_H + laneid / 4 < new_num && min_ele_val1 < FLT_MAX) {
                     id_tmp = atomicAdd(&reverse_num[new_nn[warp_id_x * BLK_H + laneid / 4]], 1);
                     if (id_tmp < RESERVENUM) {
                         reverse_graph[new_nn[warp_id_x * BLK_H + laneid / 4] * RESERVENUM + id_tmp] = min_ele_id1;
                         reverse_distance[new_nn[warp_id_x * BLK_H + laneid / 4] * RESERVENUM + id_tmp] = min_ele_val1;
                     }
+                    if (warp_id_x != warp_id_y) {
+                        id_tmp = atomicAdd(&reverse_num[min_ele_id1], 1);
+                        if (id_tmp < RESERVENUM) {
+                            reverse_graph[min_ele_id1 * RESERVENUM + id_tmp] = new_nn[warp_id_x * BLK_H + laneid / 4];
+                            reverse_distance[min_ele_id1 * RESERVENUM + id_tmp] = min_ele_val1;
+                        }
+                    }
                 }
 
-                if (warp_id_x * BLK_H + laneid / 4 + 8 < new_num) {
+                if (warp_id_x * BLK_H + laneid / 4 + 8 < new_num && min_ele_val2 < FLT_MAX) {
                     id_tmp = atomicAdd(&reverse_num[new_nn[warp_id_x * BLK_H + laneid / 4 + 8]], 1);
                     if (id_tmp < RESERVENUM) {
                         reverse_graph[new_nn[warp_id_x * BLK_H + laneid / 4 + 8] * RESERVENUM + id_tmp] = min_ele_id2;
                         reverse_distance[new_nn[warp_id_x * BLK_H + laneid / 4 + 8] * RESERVENUM +
                                          id_tmp] = min_ele_val2;
+                    }
+                    if (warp_id_x != warp_id_y) {
+                        id_tmp = atomicAdd(&reverse_num[min_ele_id2], 1);
+                        if (id_tmp < RESERVENUM) {
+                            reverse_graph[min_ele_id2 * RESERVENUM + id_tmp] = new_nn[warp_id_x * BLK_H + laneid / 4 +
+                                                                                      8];
+                            reverse_distance[min_ele_id2 * RESERVENUM + id_tmp] = min_ele_val2;
+                        }
                     }
                 }
             }
@@ -1203,14 +1311,14 @@ The main processes are as follows:
                 }
             }
             if (j < 4 && threadIdx.x < 4) {
-                if(!__any_sync(0b1111,fetch_ids[threadIdx.x]==0)){
-                    if(threadIdx.x==0){
-                        fetch_ids[j]=0;
+                if (!__any_sync(0b1111, fetch_ids[threadIdx.x] == 0)) {
+                    if (threadIdx.x == 0) {
+                        fetch_ids[j] = 0;
                     }
                     ++j;
                 }
-                if(j<4){
-                    for (unsigned t = (fetch_ids[0]+1)%K; j<4; t=(t+1)%K) {
+                if (j < 4) {
+                    for (unsigned t = (fetch_ids[0] + 1) % K; j < 4; t = (t + 1) % K) {
                         if (__all_sync(0b1111, fetch_ids[threadIdx.x] != t)) {
                             if (threadIdx.x == 0) { fetch_ids[j] = t; }
                             ++j;
@@ -1239,22 +1347,14 @@ The main processes are as follows:
         }
         __syncthreads();
         // remove duplicate candidates
-//        bitonic_sort_id_new2(new_list_shared, MAX_P);
-//        bitonic_sort_id_new2(new_list2, K);
         bitonic_sort(MAX_P, tid, new_list_shared);
-        bitonic_sort(K, tid, new_list2);
+        bitonic_sort(K, tid, new_list2); // 已有的邻居
 
         for (unsigned i = tid + 1; i < MAX_P; i += blockDim.x * blockDim.y) {
             new_dist_shared[i] = (new_list_shared[i] == new_list_shared[i - 1] ? INF_DIS : (new_list_shared[i] == bid
                                                                                             ? INF_DIS : 0));
         }
-        // __syncthreads();
         if (tid == 0) {
-//            if (new_list_shared[0] != bid) {
-//                new_dist_shared[0] =0;
-//            } else {
-//                new_dist_shared[0] = INF_DIS;
-//            }
             new_dist_shared[0] = (new_list_shared[0] != bid) ? 0 : INF_DIS;
         }
         __syncthreads();
@@ -1287,13 +1387,6 @@ The main processes are as follows:
                 half2 val_res;
                 val_res.x = 0.0;
                 val_res.y = 0.0;
-
-                // if(laneid < 24){
-                //     half4 val2 = Load(&values[new_list_shared[i] * DIM + laneid * 4]);
-
-                //     val_res = __hmul2(__hsub2(val1.x, val2.x), __hsub2(val1.x, val2.x));
-                //     val_res = __hfma2(__hsub2(val1.y, val2.y), __hsub2(val1.y, val2.y), val_res);
-                // }
                 for (unsigned j = laneid; j < (DIM / 4); j += blockDim.x) {
                     half4 val2 = Load(&values[new_list_shared[i] * DIM + j * 4]);
                     val2.x = __hsub2(tmp_val_sha[j].x, val2.x);
@@ -1312,7 +1405,7 @@ The main processes are as follows:
             }
         }
         __syncthreads();
-        for (unsigned i = tid; i < MAX_P; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < MAX_P; i += blockDim.x * blockDim.y) { // 暂存在new_list2，原本graph中的数据失效
             new_list2[i] = new_list_shared[i];
             new_dist2[i] = new_dist_shared[i];
         }
@@ -1325,13 +1418,7 @@ The main processes are as follows:
         if (tid == 0) dup_num = 0;
         __syncthreads();
 
-        for (unsigned i = tid; i < MAX_P; i += blockDim.x * blockDim.y) {
-//            if (new_dist2[i] < min_ele) {
-//                unsigned id_tmp = atomicAdd(&dup_num, 1);
-//                new_list_shared[id_tmp] = new_list2[i];
-//                new_dist_shared[id_tmp] = new_dist2[i];
-//            }
-
+        for (unsigned i = tid; i < MAX_P; i += blockDim.x * blockDim.y) { // 数据拷贝回new_list_shared 但是致密排列
             if (new_dist2[i] < min_ele) {
                 unsigned mask = __activemask();
                 unsigned id_tmp = __popc(mask << (31 - laneid)) - 1;
@@ -1345,17 +1432,15 @@ The main processes are as follows:
             }
         }
 
-        for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) { // 加载graph
             nei_visit_shared[i] = nei_visit[bid * K + i];
             nei_dist_shared[i] = nei_distance[bid * K + i];
             nei_list_shared[i] = graph[bid * K + i];
         }
         __syncthreads();
 
-        // if(bid == 0 && tid == 0) printf("Dup: %d %d\n", dup_num, it);
-
         for (unsigned i = tid; i < dup_num; i += blockDim.x * blockDim.y) {
-            float val = new_dist_shared[i];
+            float val = new_dist_shared[i]; // 待插入的元素的距离
             // binary search
             unsigned tmp = K, res_id = 0;
             while (tmp > 1) {
@@ -1379,7 +1464,6 @@ The main processes are as follows:
         __syncthreads();
 
         bitonic_sort(dup_num, tid, new_dist_shared, new_list_shared, new_list2);
-//        bitonic_sort_new2(new_dist_shared, new_list_shared, new_list2, dup_num);
 
         // merge
         if (dup_num) {
@@ -1785,8 +1869,10 @@ The main steps are as follows:
     }
 
     static_assert(MAX_K <= RESERVENUM);
-    // reverse 每行NUMRESERVE，graph每行K
+
+    // reverse 每行NUMRESERVE，graph每行K !!! 要求graph必须按照距离升序排列
     //blockDim (32,x)
+    template<bool ALREADY_RNG>
     __global__ void
     rng_update(unsigned K, unsigned dim, unsigned *graph, float *nei_dist, unsigned *reverse_id, float *reverse_dist,
                unsigned *reverse_num, const half *__restrict__ data, const float *__restrict__ data_power) {
@@ -1798,16 +1884,47 @@ The main steps are as follows:
         __shared__ unsigned old_cnt_shared;
         __shared__ unsigned new_cnt_shared;
         __shared__ bool skip_shared;
+        __shared__ float min_new_dist_shared;
+        __shared__ unsigned preSaved;
         unsigned new_nei_num = min(RESERVENUM, reverse_num[blockIdx.x]);
         if (new_nei_num == 0) { return; }
         unsigned tid = threadIdx.x + threadIdx.y * blockDim.x;
         if (tid == 0) {
             old_cnt_shared = K;
             new_cnt_shared = 0;
+            skip_shared = false;
+            if constexpr (ALREADY_RNG) {
+                min_new_dist_shared = FLT_MAX;
+                preSaved = 0;
+            }
         }
-        for (unsigned i = tid; i < new_nei_num; i += blockDim.x * blockDim.y) {
-            id_shared_2[i] = reverse_id[blockIdx.x * RESERVENUM + i];
-            dist_shared_2[i] = reverse_dist[blockIdx.x * RESERVENUM + i];
+        if constexpr (ALREADY_RNG) {
+            float d = FLT_MAX;
+            for (unsigned i = tid; i < new_nei_num; i += blockDim.x * blockDim.y) {
+                id_shared_2[i] = reverse_id[blockIdx.x * RESERVENUM + i];
+                float t = reverse_dist[blockIdx.x * RESERVENUM + i];
+                dist_shared_2[i] = t;
+                d = min(d, t);
+            }
+#pragma unroll
+            for (unsigned lane_mask = 16; lane_mask; lane_mask >>= 1) {
+                d = min(d, __shfl_down_sync(~0u, d, lane_mask, 32));
+            }
+            if (threadIdx.y && threadIdx.x == 0) {
+                dist_shared[threadIdx.y] = d;
+            }
+            __syncthreads();
+            if (tid == 0) {
+                for (unsigned i = 1; i < blockDim.y; ++i) {
+                    d = min(d, dist_shared[i]);
+                }
+                min_new_dist_shared = d;
+            }
+        } else {
+            for (unsigned i = tid; i < new_nei_num; i += blockDim.x * blockDim.y) {
+                id_shared_2[i] = reverse_id[blockIdx.x * RESERVENUM + i];
+                dist_shared_2[i] = reverse_dist[blockIdx.x * RESERVENUM + i];
+            }
         }
         __syncthreads();
         for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
@@ -1820,6 +1937,19 @@ The main steps are as follows:
             dist_shared[i] = nei_dist[blockIdx.x * K + i];
         }
         __syncthreads();
+        if constexpr (ALREADY_RNG) {
+            if (dist_shared[old_cnt_shared - 1] < min_new_dist_shared) {
+                if (tid == 0) {
+                    preSaved = old_cnt_shared;
+                }
+            } else {
+                for (unsigned i = tid; i < old_cnt_shared - 1; i += blockDim.x * blockDim.y) {
+                    if (dist_shared[i] < min_new_dist_shared && dist_shared[i + 1] >= min_new_dist_shared) {
+                        preSaved = i + 1;
+                    }
+                }
+            }
+        }
         // 现在old_nei_numt装的是graph中原本的邻居数目，也就是此时id_shared中的有效元素数目
         unsigned old_nei_num = old_cnt_shared;
         // old 按照id升序排列
@@ -1856,31 +1986,48 @@ The main steps are as follows:
             }
         }
         __syncthreads();
-        new_nei_num = new_cnt_shared;
-        if (new_nei_num == 0) { return; }
-        old_nei_num += new_nei_num;
-        bitonic_sort(old_nei_num, tid, dist_shared, id_shared);
-        // 下面把final结果装入id_shared2中
-        new_nei_num = 1;
-        if (tid == 0) {
-            id_shared_2[0] = id_shared[0];
-            assert(id_shared[0] < gridDim.x);
-            dist_shared_2[0] = dist_shared[0];
-            skip_shared = false;
+        if (new_cnt_shared == 0) { return; }
+        unsigned pivot = old_nei_num;
+        old_nei_num += new_cnt_shared;
+        if constexpr (ALREADY_RNG) {
+            new_nei_num = max(1, preSaved);
+            for (unsigned i = tid; i < pivot; i += blockDim.x * blockDim.y) {
+                id_shared[i] = ~id_shared[i];
+            }
+            bitonic_sort(old_nei_num, tid, dist_shared, id_shared);
+            for (unsigned i = tid; i < new_nei_num; i += blockDim.x * blockDim.y) {
+                id_shared_2[i] = id_shared[i];
+                dist_shared_2[i] = dist_shared[i];
+            }
+        } else {
+            bitonic_sort(old_nei_num, tid, dist_shared, id_shared);
+            // 下面把final结果装入id_shared2中
+            new_nei_num = 1;
+            if (tid == 0) {
+                id_shared_2[0] = id_shared[0];
+                assert(id_shared[0] < gridDim.x);
+                dist_shared_2[0] = dist_shared[0];
+            }
         }
         __syncthreads();
         for (unsigned i = new_nei_num; i < old_nei_num && new_nei_num < K; ++i) {
             assert(new_nei_num <= i);
             unsigned to_ins = id_shared[i];
-            float to_ins_power = data_power[to_ins];
-            assert(to_ins < gridDim.x);
+            unsigned to_ins_val = min(to_ins, ~to_ins);
+            float to_ins_power = data_power[to_ins_val];
             for (unsigned j = tid; j < dim; j += blockDim.x * blockDim.y) {
-                vec_shared[j] = data[to_ins * dim + j];
+                vec_shared[j] = data[to_ins_val * dim + j];
             }
             __syncthreads();
             // 下边遍历已经final中的所有点
             for (unsigned j = threadIdx.y; j < new_nei_num && !skip_shared; j += blockDim.y) {
                 unsigned inserted = id_shared_2[j];
+                if constexpr (ALREADY_RNG) {
+                    if (to_ins > gridDim.x && inserted > gridDim.x) {
+                        continue;
+                    }
+                    inserted = min(inserted, ~inserted);
+                }
                 float d = to_ins_power + data_power[inserted] -
                           2.0f * warp_ip_dist(threadIdx.x, dim, vec_shared, data + dim * inserted);
                 if (d < (dist_shared_2[j] + dist_shared[i]) / 2.0f || d < (dist_shared_2[j] + dist_shared[i]) &&
@@ -1896,7 +2043,6 @@ The main steps are as follows:
             __syncthreads();
             if (!skip_shared) {
                 if (tid == 0) {
-                    assert(to_ins < gridDim.x);
                     id_shared_2[new_nei_num] = to_ins;
                     dist_shared_2[new_nei_num] = dist_shared[i];
                 }
@@ -1910,7 +2056,11 @@ The main steps are as follows:
             __syncthreads();
         }
         for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
-            graph[blockIdx.x * K + i] = (i < new_nei_num) ? id_shared_2[i] : 0xffff'ffff;
+            if constexpr (ALREADY_RNG) {
+                graph[blockIdx.x * K + i] = (i < new_nei_num) ? min(id_shared_2[i], ~id_shared_2[i]) : 0xffff'ffff;
+            } else {
+                graph[blockIdx.x * K + i] = (i < new_nei_num) ? id_shared_2[i] : 0xffff'ffff;
+            }
             nei_dist[blockIdx.x * K + i] = (i < new_nei_num) ? dist_shared_2[i] : FLT_MAX;
         }
     }
@@ -2443,14 +2593,6 @@ The main steps are as follows:
             tmp_ave /= 2.0f;
             norm_factor /= 2.0f;
         }
-//        half *data_half = new half[points_num * dim];
-//        for (unsigned i = 0; i < points_num * dim; i++) {
-//            data_half[i] = __float2half(data[i] * norm_factor);
-//        }
-//        cudaMemcpyAsync(data_dev, data_half, points_num * dim * sizeof(half), cudaMemcpyHostToDevice, stream);
-//        cal_power<<<points_num, 32, 0, stream>>>(data_dev, data_power_dev, dim);
-//        CUDA_SYNC_STREAM(stream);
-//        delete[] data_half;
         float *dev_data_origin;
         CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_data_origin, sizeof(float) * points_num * dim));
         CHECK_CUDA_RETURN_CODE(
@@ -2619,7 +2761,7 @@ The main steps are as follows:
             sample_kernel6<<<grid, block, 0, stream>>>(graph_dev, reverse_graph_dev, data_dev, nei_distance_dev,
                                                        reverse_distance,
                                                        nei_visit_dev, reverse_num, dim, out_degree);
-            if (it < all_it2 - 1) {
+            if (it < all_it2 - 1 && it % 2) {
                 CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(reverse_num, 0, sizeof(unsigned) * points_num, stream));
             }
         }
@@ -2695,10 +2837,10 @@ The main steps are as follows:
                                                                reverse_distance_dev, reverse_num_dev, data_dev,
                                                                data_power_dev, alphas_dev);
         } else {
-            rng_update<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
-                                                               reverse_id_dev,
-                                                               reverse_distance_dev, reverse_num_dev, data_dev,
-                                                               data_power_dev);
+            rng_update<false><<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
+                                                                      reverse_id_dev,
+                                                                      reverse_distance_dev, reverse_num_dev, data_dev,
+                                                                      data_power_dev);
         }
 
         sample_2hop<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, reverse_id_dev, reverse_num_dev,
@@ -2709,10 +2851,10 @@ The main steps are as follows:
                                                                reverse_distance_dev, reverse_num_dev, data_dev,
                                                                data_power_dev, alphas_dev);
         } else {
-            rng_update<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
-                                                               reverse_id_dev,
-                                                               reverse_distance_dev, reverse_num_dev, data_dev,
-                                                               data_power_dev);
+            rng_update<true><<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
+                                                                     reverse_id_dev,
+                                                                     reverse_distance_dev, reverse_num_dev, data_dev,
+                                                                     data_power_dev);
         }
 
         CHECK_CUDA_RETURN_CODE(
@@ -2738,10 +2880,10 @@ The main steps are as follows:
                                                                    reverse_num_dev,
                                                                    data_dev, data_power_dev, alphas_dev);
             } else {
-                rng_update<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
-                                                                   reverse_id_dev, reverse_distance_dev,
-                                                                   reverse_num_dev,
-                                                                   data_dev, data_power_dev);
+                rng_update<true><<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
+                                                                         reverse_id_dev, reverse_distance_dev,
+                                                                         reverse_num_dev,
+                                                                         data_dev, data_power_dev);
             }
         }
         if (is_make_ext) {
@@ -2812,9 +2954,10 @@ The main steps are as follows:
         cudaMemsetAsync(reverse_num_dev, 0, sizeof(unsigned) * points_num, stream);
         sampleReverse<<<points_num, out_degree, 0, stream>>>(graph_dev, nei_distance_dev, reverse_num_dev,
                                                              reverse_id_dev, reverse_distance_dev);
-        rng_update<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev, reverse_id_dev,
-                                                           reverse_distance_dev, reverse_num_dev, data_dev,
-                                                           data_power_dev);
+        rng_update<false><<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
+                                                                  reverse_id_dev,
+                                                                  reverse_distance_dev, reverse_num_dev, data_dev,
+                                                                  data_power_dev);
         CUDA_SYNC_STREAM(stream);
         CHECK_CUDA_RETURN_CODE(cudaGetLastError());
         CUDA_FREE_ALL(reverse_distance_dev, reverse_num_dev, reverse_id_dev);
