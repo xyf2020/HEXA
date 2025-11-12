@@ -1140,7 +1140,7 @@ namespace large_kmeans_kernel_ns {
 
 template<typename vec_t>
 double LargeKmeans<vec_t>::iterate(int it) {
-    const double board_ratio = 1.9; // board_ratio>=1.5
+    const double board_ratio = 2.0; // board_ratio>=1.5
     const unsigned round = 8;
     reader.batchRegister(omp_get_max_threads());
     vector<unsigned> indices(n);

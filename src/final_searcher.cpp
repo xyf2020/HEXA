@@ -17,6 +17,8 @@
 #include "random_utils.h"
 
 namespace final_ns {
+    constexpr unsigned REACH_LIMIT=4;
+
     using std::tuple;
 
     template<typename vec_t, typename res_t, DistanceType distanceType>
@@ -319,7 +321,7 @@ namespace final_ns {
             res_t bestDist;
             unsigned reachBest = 0;
             bool firstExplore = true;
-            while (!work.empty() && reachBest < 3) {
+            while (!work.empty() && reachBest < REACH_LIMIT) {
                 std::remove_reference_t<decltype(*work.begin())> e;
                 if (firstExplore) {
                     firstExplore = false;
@@ -555,7 +557,7 @@ namespace final_ns {
             res_t bestDist = std::numeric_limits<res_t>::max();
             unsigned best_local_id = ~0u;
             unsigned reachBest = 0;
-            while (!work.empty() && reachBest < 3) {
+            while (!work.empty() && reachBest < REACH_LIMIT) {
                 auto it = std::min_element(work.begin(), work.end());
                 auto e = *it;
                 if (std::distance(work.begin(), it) != work.size() - 1) {

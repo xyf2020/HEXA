@@ -371,10 +371,11 @@ namespace gnn_descent {
 // Initialize the graph index using the GPU
     __global__ void
     initialize_graph(unsigned *__restrict__ graph, unsigned node_num, float *__restrict__ nei_distance,
-                     bool *__restrict__ nei_visit, unsigned K, const half *__restrict__ data,
+                     uint8_t *__restrict__ nei_visit, unsigned K, const half *__restrict__ data,
                      const float *__restrict__ data_power, unsigned dim) {
         __shared__ half shared_vec[MAX_DIM];
         __shared__ unsigned shared_nei[MAX_K];
+        __shared__ float shared_dist[MAX_K];
         unsigned bid = blockIdx.x, laneid = threadIdx.x, tid = threadIdx.x + threadIdx.y * blockDim.x;
         for (unsigned i = tid; i < dim; i += blockDim.x * blockDim.y) {
             shared_vec[i] = data[bid * dim + i];
@@ -382,10 +383,13 @@ namespace gnn_descent {
         float pw = data_power[bid];
         for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
             unsigned nb = cinn_nvgpu_uniform_random(clock() * (unsigned long long) bid,
-                                                    node_num); // (K = 32 * n, is this assumption correct?)
+                                                    node_num - 1); // (K = 32 * n, is this assumption correct?)
+            nb += nb >= bid;
             graph[bid * K + i] = nb;
             shared_nei[i] = nb;
-            nei_visit[bid * K + i] = false;
+            if (i < NUM_ITER(K, 8)) {
+                nei_visit[bid * NUM_ITER(K, 8) + i] = 0;
+            }
         }
         __syncthreads();
         for (unsigned i = threadIdx.y; i < K; i += blockDim.y) {
@@ -400,9 +404,12 @@ namespace gnn_descent {
                 res_f += __shfl_down_sync(~0u, res_f, lane_mask, 32);
             }
             if (threadIdx.x == 0) {
-                res_f = pw + data_power[tar] - 2 * res_f;
-                nei_distance[bid * K + i] = res_f;
+                shared_dist[i] = pw + data_power[tar] - 2 * res_f;
             }
+        }
+        __syncthreads();
+        for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
+            nei_distance[bid * K + i] = shared_dist[i];
         }
     }
 
@@ -526,21 +533,29 @@ Update the reverse_num of these sampled neighbors using atomic operations and wr
 New_num_global/old_num_global records the number of new and old neighbor samples for each node.
 */
     __global__ void
-    nn_descent_opt_sample(const unsigned *__restrict__ graph, unsigned *reverse_graph, bool *nei_visit,
-                          unsigned *reverse_num,
-                          unsigned *reverse_num_old, uint16_t *new_num_global, uint16_t *old_num_global,
-                          unsigned *hybrid_list, unsigned K) {
+    nn_descent_opt_sample(const unsigned *__restrict__ graph, unsigned *reverse_graph, uint8_t *nei_visit,
+                          unsigned *reverse_num, unsigned *reverse_num_old, uint16_t *new_num_global,
+                          uint16_t *old_num_global, unsigned *hybrid_list, unsigned K) {
         unsigned bid = blockIdx.x, laneid = threadIdx.x, tid = threadIdx.x + threadIdx.y * blockDim.x;
+        __shared__ bool sh_nei_visit[MAX_K];
         __shared__ unsigned new_nn[SAMPLE], old_nn[SAMPLE];
         __shared__ unsigned new_nn_count, old_nn_count;
+        for (unsigned i = tid; i < NUM_ITER(K, 8); i += blockDim.x * blockDim.y) {
+            auto val = nei_visit[bid * NUM_ITER(K, 8) + i];
+#pragma unroll
+            for (unsigned j = 0; j < 8; ++j) {
+                sh_nei_visit[i * 8 + j] = val & (1 << j);
+            }
+        }
+        __syncwarp();
         if (tid == 0) {
             new_nn_count = 0;
             old_nn_count = 0;
             unsigned pointer = 0;
             while (new_nn_count < SAMPLE && old_nn_count < SAMPLE && pointer < K) {
-                if (!nei_visit[bid * K + pointer]) {
+                if (!sh_nei_visit[pointer]) {
                     new_nn[new_nn_count] = graph[bid * K + pointer];
-                    nei_visit[bid * K + pointer] = true;
+                    sh_nei_visit[pointer] = true;
                     new_nn_count++;
                 } else {
                     old_nn[old_nn_count] = graph[bid * K + pointer];
@@ -549,16 +564,16 @@ New_num_global/old_num_global records the number of new and old neighbor samples
                 pointer++;
             }
             while (old_nn_count < SAMPLE && pointer < K) {
-                if (nei_visit[bid * K + pointer]) {
+                if (sh_nei_visit[pointer]) {
                     old_nn[old_nn_count] = graph[bid * K + pointer];
                     old_nn_count++;
                 }
                 pointer++;
             }
             while (new_nn_count < SAMPLE && pointer < K) {
-                if (!nei_visit[bid * K + pointer]) {
+                if (!sh_nei_visit[pointer]) {
                     new_nn[new_nn_count] = graph[bid * K + pointer];
-                    nei_visit[bid * K + pointer] = true;
+                    sh_nei_visit[pointer] = true;
                     new_nn_count++;
                 }
                 pointer++;
@@ -585,6 +600,16 @@ New_num_global/old_num_global records the number of new and old neighbor samples
         if (tid == 0) {
             new_num_global[bid] = new_nn_count;
             old_num_global[bid] = old_nn_count;
+        }
+        for (unsigned i = tid; i < NUM_ITER(K, 8); i += blockDim.x * blockDim.y) {
+            uint8_t val = 0;
+#pragma unroll
+            for (unsigned j = 0; j < 8; ++j) {
+                if (sh_nei_visit[i * 8 + j]) {
+                    val |= (1 << j);
+                }
+            }
+            nei_visit[bid * NUM_ITER(K, 8) + i] = val;
         }
     }
 
@@ -1144,12 +1169,12 @@ General process:
 */
     __global__ void
     nn_descent_opt_merge(unsigned *graph, const unsigned *__restrict__ reverse_graph, float *nei_distance,
-                         const float *__restrict__ reverse_distance, bool *nei_visit,
+                         const float *__restrict__ reverse_distance, uint8_t *nei_visit,
                          const unsigned *__restrict__ reverse_num, unsigned K) {
         unsigned bid = blockIdx.x, laneid = threadIdx.x, tid = threadIdx.x + threadIdx.y * blockDim.x;
         __shared__ unsigned new_list_shared[RESERVENUM], new_list2[RESERVENUM], nei_list_shared[MAX_K];
         __shared__ float new_dist_shared[RESERVENUM], nei_dist_shared[MAX_K];
-        __shared__ bool nei_visit_shared[MAX_K];
+        __shared__ bool nei_visit_shared[MAX_K], new_nei_visit_shared[MAX_K];
         float min_ele = nei_distance[bid * K + K - 1];
         __shared__ unsigned dup_num;
         if (tid == 0) dup_num = 0;
@@ -1174,9 +1199,14 @@ General process:
                 new_dist_shared[id_tmp] = reverse_distance[bid * RESERVENUM + i];
             }
         }
-
+        for (unsigned i = tid; i < NUM_ITER(K, 8); i += blockDim.x * blockDim.y) {
+            auto val = nei_visit[bid * NUM_ITER(K, 8) + i];
+#pragma unroll
+            for (unsigned j = 0; j < 8; ++j) {
+                new_nei_visit_shared[i * 8 + j] = nei_visit_shared[i * 8 + j] = val & (1 << j);
+            }
+        }
         for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
-            nei_visit_shared[i] = nei_visit[bid * K + i];
             nei_dist_shared[i] = nei_distance[bid * K + i];
             nei_list_shared[i] = graph[bid * K + i];
         }
@@ -1263,8 +1293,18 @@ General process:
                 if (res_id < K) {
                     nei_distance[bid * K + res_id] = val;
                     graph[bid * K + res_id] = id_reg;
-                    nei_visit[bid * K + res_id] = visit_reg;
+                    new_nei_visit_shared[res_id] = visit_reg;
                 }
+            }
+            for (unsigned i = tid; i < NUM_ITER(K, 8); i += blockDim.x * blockDim.y) {
+                uint8_t val = 0;
+#pragma unroll
+                for (unsigned j = 0; j < 8; ++j) {
+                    if (new_nei_visit_shared[i * 8 + j]) {
+                        val |= (1 << j);
+                    }
+                }
+                nei_visit[bid * NUM_ITER(K, 8) + i] = val;
             }
         }
     }
@@ -1284,11 +1324,13 @@ General process:
     }
 
     __global__ void
-    reset_visit_reversenum(unsigned *reverse_graph, bool *nei_visit, unsigned *reverse_num, unsigned K) {
+    reset_visit_reversenum(unsigned *reverse_graph, uint8_t *nei_visit, unsigned *reverse_num, unsigned K) {
         unsigned bid = blockIdx.x, tid = threadIdx.x + threadIdx.y * blockDim.x;
         for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
-            nei_visit[bid * K + i] = false;
-            if (reverse_graph[bid * K + i] > gridDim.x) reverse_graph[bid * K + i] = 0;
+            if (i < NUM_ITER(K, 8)) {
+                nei_visit[bid * NUM_ITER(K, 8) + i] = 0;
+            }
+            if (reverse_graph[bid * K + i] >= gridDim.x) reverse_graph[bid * K + i] = 0;
         }
         if (tid == 0) reverse_num[bid] = 0;
     }
@@ -1307,7 +1349,7 @@ The main processes are as follows:
     template<bool REVERSE_ORDER = false>
     __global__ void
     sample_kernel6(unsigned *graph, unsigned *reverse_graph, const half *__restrict__ values, float *nei_distance,
-                   float *reverse_distance, bool *nei_visit, unsigned *reverse_num, unsigned DIM, unsigned K) {
+                   float *reverse_distance, uint8_t *nei_visit, unsigned *reverse_num, unsigned DIM, unsigned K) {
         unsigned tmp_it = threadIdx.y / 4;
         unsigned bid = (REVERSE_ORDER ? (gridDim.x - blockIdx.x - 1) : blockIdx.x), laneid = threadIdx.x, tid =
                 threadIdx.x + threadIdx.y * blockDim.x;
@@ -1315,23 +1357,30 @@ The main processes are as follows:
         __shared__ int lock;
         __shared__ unsigned new_list_shared[MAX_P], nei_list_shared[MAX_K], new_list2[MAX_P];
         __shared__ float new_dist_shared[MAX_P], nei_dist_shared[MAX_K], new_dist2[MAX_P];
-        __shared__ bool nei_visit_shared[MAX_K];
+        __shared__ bool nei_visit_shared[MAX_K], new_nei_visit_shared[MAX_K];
         __shared__ half4 tmp_val_sha[MAX_DIM / 4];
         if (tid == 0) lock = 1;
+        for (unsigned i = tid; i < NUM_ITER(K, 8); i += blockDim.x * blockDim.y) {
+            auto val = nei_visit[bid * NUM_ITER(K, 8) + i];
+#pragma unroll
+            for (unsigned j = 0; j < 8; ++j) {
+                nei_visit_shared[i * 8 + j] = val & (1 << j);
+            }
+        }
         __syncthreads();
         // sample new candidates  获取前4个false
         if (threadIdx.y == 0) {
             unsigned j = 0;
             if (threadIdx.x < 4) { fetch_ids[threadIdx.x] = ~0u; }
             for (unsigned i = 0; i < K; i += 32) {
-                bool flag = (i + threadIdx.x < K) ? !nei_visit[bid * K + i + threadIdx.x] : false;
+                bool flag = (i + threadIdx.x < K) ? !nei_visit_shared[i + threadIdx.x] : false;
                 bool mask = __ballot_sync(~0u, flag);
                 while (mask && j < 4) {
                     unsigned t = __ffs(mask) - 1;
                     mask -= (1 << t);
                     if (threadIdx.x == 0) {
                         fetch_ids[j] = i + t;
-                        nei_visit[bid * K + i + t] = true;
+                        nei_visit_shared[i + t] = true;
                     }
                     ++j;
                 }
@@ -1459,9 +1508,9 @@ The main processes are as follows:
         }
 
         for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) { // 加载graph
-            nei_visit_shared[i] = nei_visit[bid * K + i];
             nei_dist_shared[i] = nei_distance[bid * K + i];
             nei_list_shared[i] = graph[bid * K + i];
+            new_nei_visit_shared[i] = 0;
         }
         __syncthreads();
 
@@ -1523,7 +1572,7 @@ The main processes are as follows:
                 if (res_id < K) {
                     nei_distance[bid * K + res_id] = val;
                     graph[bid * K + res_id] = id_reg;
-                    nei_visit[bid * K + res_id] = visit_reg;
+                    new_nei_visit_shared[ res_id] = visit_reg;
                     unsigned tmp_id = atomicAdd(&reverse_num[id_reg], 1);
                     if (tmp_id < K) {
                         reverse_graph[id_reg * K + tmp_id] = bid;
@@ -1535,6 +1584,16 @@ The main processes are as follows:
                         }
                     }
                 }
+            }
+            for (unsigned i = tid; i < NUM_ITER(K, 8); i += blockDim.x * blockDim.y) {
+                uint8_t val = 0;
+#pragma unroll
+                for (unsigned j = 0; j < 8; ++j) {
+                    if (new_nei_visit_shared[i * 8 + j]) {
+                        val |= (1 << j);
+                    }
+                }
+                nei_visit[bid * NUM_ITER(K, 8) + i] = val;
             }
         }
     }
@@ -2474,7 +2533,7 @@ The main steps are as follows:
 //points_num：向量数
 // iter： 迭代数目
 //n_reserve: 计算完距离保存多少个，因为计算距离与插入更新是不同的和函数。建议取值为4*sample，也可以略小一点
-    void buildGraph(int iter, int out_degree, int points_num, int dim, const float *data_load_float,
+    /*void buildGraph(int iter, int out_degree, int points_num, int dim, const float *data_load_float,
                     unsigned *graph, int dev_id) {
         // adjust the data range
         float tmp_ave = 0.0;
@@ -2597,7 +2656,7 @@ The main steps are as follows:
                 data_power_dev, old_num_global, new_num_global, reverse_distance, hybrid_list
         );
         cudaStreamDestroy(stream);
-    }
+    }*/
 
     GNNDescent::GNNDescent(unsigned out_degree, unsigned int points_num, unsigned int dim, unsigned int dev_id,
                            const float *data, const float *graphCentroids, unsigned nGraph, unsigned g, float max_alpha,
@@ -2718,7 +2777,7 @@ The main steps are as follows:
         CUDA_FREE_ALL(dev_data_origin);
         cudaMalloc((void **) &graph_dev, points_num * out_degree * sizeof(unsigned));
         cudaMalloc((void **) &nei_distance_dev, points_num * out_degree * sizeof(float));
-        cudaMalloc((void **) &nei_visit_dev, points_num * out_degree * sizeof(bool));
+        cudaMalloc((void **) &nei_visit_dev, points_num * NUM_ITER(out_degree,8) * sizeof(uint8_t));
         initialize_graph<<<points_num, 32, 0, stream>>>(graph_dev, points_num, nei_distance_dev, nei_visit_dev,
                                                         out_degree, data_dev, data_power_dev, dim);
         CUDA_SYNC_STREAM(stream);

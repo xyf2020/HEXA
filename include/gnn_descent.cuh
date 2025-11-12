@@ -61,7 +61,7 @@ protected:
     float *data_power_dev;
     unsigned *graph_dev;
     float *nei_distance_dev;
-    bool *nei_visit_dev;
+    uint8_t *nei_visit_dev;
     float *alphas_dev = nullptr;
     unsigned *ext_graph_dev=nullptr;
 
