@@ -148,7 +148,7 @@ namespace gnn_descent {
 
     // block-level bitonic sort按照第一个排序，并随之调整之后的数组
     template<typename Group, typename T>
-    __device__ void bitonic_sort(unsigned len, T *shared_arr, Group g) {
+    __device__ void bitonic_sort(unsigned len, T *shared_arr,const Group &g) {
         static_assert(!std::is_same_v<Group, cg::grid_group> && !std::is_same_v<Group, cg::multi_grid_group>);
         unsigned rank = g.thread_rank();
         g.sync();
@@ -160,6 +160,7 @@ namespace gnn_descent {
                     for (unsigned d = s; d > 0; d >>= 1) {
 //                        cg::shfl_xor(g,val,d);
                         T other = __shfl_xor_sync(0xffff'ffff, val, d, 32);
+//                        T other = cg::shfl_xor(g, val, d);
                         bool swap = ((asc != ((rank & d) != 0)) ? (val > other) : (val < other));
                         if (swap) {
                             val = other;
@@ -179,8 +180,11 @@ namespace gnn_descent {
                         unsigned b = k % step;
                         unsigned u = ((step == stride) ? (a + step - 1 - b) : (a + b));
                         unsigned d = a + b + step;
-                        if (d < len && shared_arr[u] > shared_arr[d]) {
-                            swap(shared_arr[u], shared_arr[d]);
+                        auto x=shared_arr[u];
+                        auto y=shared_arr[d];
+                        if (d < len && x>y) {
+                            shared_arr[d]=x;
+                            shared_arr[u]=y;
                         }
                     }
                     g.sync();
@@ -190,7 +194,7 @@ namespace gnn_descent {
     }
 
     template<typename Group, typename T1, typename T2>
-    __device__ void bitonic_sort(unsigned len, T1 *shared_arr, T2 *arr2, Group g) {
+    __device__ void bitonic_sort(unsigned len, T1 *shared_arr, T2 *arr2, const Group &g) {
         static_assert(!std::is_same_v<Group, cg::grid_group> && !std::is_same_v<Group, cg::multi_grid_group>);
         g.sync();
         if (len <= 1) {
@@ -234,12 +238,15 @@ namespace gnn_descent {
                         unsigned b = k % step;
                         unsigned u = ((step == stride) ? (a + step - 1 - b) : (a + b));
                         unsigned d = a + b + step;
-                        if (d < len && shared_arr[u] > shared_arr[d]) {
-                            swap(shared_arr[u], shared_arr[d]);
+                        auto x=shared_arr[u];
+                        auto y=shared_arr[d];
+                        if (d < len && x>y) {
+                            shared_arr[u]=y;
+                            shared_arr[d]=x;
                             swap(arr2[u], arr2[d]);
                         }
                     }
-                    __syncthreads();
+                    g.sync();
                 }
             }
         }
@@ -1559,7 +1566,6 @@ The main processes are as follows:
     sample_kernel6(unsigned *graph, unsigned *reverse_graph, const half *__restrict__ values, float *nei_distance,
                    float *reverse_distance, uint8_t *nei_visit, unsigned *reverse_num, unsigned DIM, unsigned K) {
         auto block = cg::this_thread_block();
-        cg::thread_block_tile<MAX_P / 2> tile = cg::tiled_partition<MAX_P/2>(block);
         unsigned bid = (REVERSE_ORDER ? (gridDim.x - blockIdx.x - 1)
                                       : blockIdx.x), laneid = threadIdx.x, tid = block.thread_rank();
         unsigned tmp_it = threadIdx.y / 4;
@@ -1619,10 +1625,8 @@ The main processes are as follows:
         unsigned samp_id = graph[bid * K + tmp_it];
         if (threadIdx.y % 4 < 2) { //0 1 4 5 7 8 12 13
             new_list_shared[tid] = graph[samp_id * K + laneid + (threadIdx.y % 4) * 32];
-            // if(new_list_shared[tid] == 0xFFFFFFFF) printf("A");
         } else {
             new_list_shared[tid] = reverse_graph[samp_id * K + cinn_nvgpu_uniform_random(clock(), K)];
-            // if(new_list_shared[tid] == 0xFFFFFFFF) printf("B");
         }
 
         // sort (and remove duplicates)
@@ -1630,15 +1634,14 @@ The main processes are as follows:
         for (unsigned i = tid; i < K; i += block.size()) {
             new_list2[i] = graph[bid * K + i];
         }
-        __syncthreads();
+
         // remove duplicate candidates
         bitonic_sort(MAX_P, new_list_shared, block);
-        bitonic_sort(K, new_list2, block); // 已有的邻居
-        __syncthreads();
+        bitonic_sort(K, new_list2, block);
 
         for (unsigned i = tid + 1; i < MAX_P; i += block.size()) {
-            new_dist_shared[i] = (new_list_shared[i] == new_list_shared[i - 1] ? INF_DIS : (new_list_shared[i] == bid
-                                                                                            ? INF_DIS : 0));
+            new_dist_shared[i] = ((new_list_shared[i] == new_list_shared[i - 1]) ? INF_DIS : ((new_list_shared[i] == bid)
+                                                                                            ? INF_DIS : 0.0f));
         }
         if (tid == 0) {
             new_dist_shared[0] = (new_list_shared[0] != bid) ? 0 : INF_DIS;
@@ -3215,8 +3218,6 @@ The main steps are as follows:
                                                         out_degree);
         reset_visit_reversenum<<<points_num, 32, 0, stream>>>(reverse_graph_dev, nei_visit_dev, reverse_num,
                                                               out_degree);
-
-        CUDA_SYNC_STREAM(stream);
         // Phase 2
         for (unsigned it = 0; it < all_it2; it++) {
             if (it % 2) {
@@ -3230,7 +3231,6 @@ The main steps are as follows:
                                                                    reverse_distance, nei_visit_dev, reverse_num, dim,
                                                                    out_degree);
             }
-            CUDA_SYNC_STREAM(stream);
             if (it < all_it2 - 1 && it % 2) {
                 CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(reverse_num, 0, sizeof(unsigned) * points_num, stream));
             }
