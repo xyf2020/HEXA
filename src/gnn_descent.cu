@@ -1995,7 +1995,13 @@ The main steps are as follows:
     template<bool ALREADY_RNG>
     __global__ void
     rng_update(unsigned K, unsigned dim, unsigned *graph, float *nei_dist, unsigned *reverse_id, float *reverse_dist,
-               unsigned *reverse_num, const half *__restrict__ data, const float *__restrict__ data_power) {
+               unsigned *reverse_num, const half *__restrict__ data, const float *__restrict__ data_power);
+
+    template<>
+    __global__ void
+    rng_update<true>(unsigned K, unsigned dim, unsigned *graph, float *nei_dist, unsigned *reverse_id,
+                     float *reverse_dist,
+                     unsigned *reverse_num, const half *__restrict__ data, const float *__restrict__ data_power) {
         __shared__ half vec_shared[MAX_DIM];
         __shared__ unsigned id_shared[MAX_K + RESERVENUM];
         __shared__ float dist_shared[MAX_K + RESERVENUM];
@@ -2013,12 +2019,12 @@ The main steps are as follows:
             old_cnt_shared = K;
             new_cnt_shared = 0;
             skip_shared = false;
-            if constexpr (ALREADY_RNG) {
+            if constexpr (true) {
                 min_new_dist_shared = FLT_MAX;
                 preSaved = 0;
             }
         }
-        if constexpr (ALREADY_RNG) {
+        if constexpr (true) {
             float d = FLT_MAX;
             for (unsigned i = tid; i < new_nei_num; i += blockDim.x * blockDim.y) {
                 id_shared_2[i] = reverse_id[blockIdx.x * RESERVENUM + i];
@@ -2040,11 +2046,6 @@ The main steps are as follows:
                 }
                 min_new_dist_shared = d;
             }
-        } else {
-            for (unsigned i = tid; i < new_nei_num; i += blockDim.x * blockDim.y) {
-                id_shared_2[i] = reverse_id[blockIdx.x * RESERVENUM + i];
-                dist_shared_2[i] = reverse_dist[blockIdx.x * RESERVENUM + i];
-            }
         }
         __syncthreads();
         for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
@@ -2057,7 +2058,7 @@ The main steps are as follows:
             dist_shared[i] = nei_dist[blockIdx.x * K + i];
         }
         __syncthreads();
-        if constexpr (ALREADY_RNG) {
+        if constexpr (true) {
             if (dist_shared[old_cnt_shared - 1] < min_new_dist_shared) {
                 if (tid == 0) {
                     preSaved = old_cnt_shared;
@@ -2109,7 +2110,7 @@ The main steps are as follows:
         if (new_cnt_shared == 0) { return; }
         unsigned pivot = old_nei_num;
         old_nei_num += new_cnt_shared;
-        if constexpr (ALREADY_RNG) {
+        if constexpr (true) {
             new_nei_num = max(1, preSaved);
             for (unsigned i = tid; i < pivot; i += blockDim.x * blockDim.y) {
                 id_shared[i] = ~id_shared[i];
@@ -2118,15 +2119,6 @@ The main steps are as follows:
             for (unsigned i = tid; i < new_nei_num; i += blockDim.x * blockDim.y) {
                 id_shared_2[i] = id_shared[i];
                 dist_shared_2[i] = dist_shared[i];
-            }
-        } else {
-            bitonic_sort(old_nei_num, tid, dist_shared, id_shared);
-            // 下面把final结果装入id_shared2中
-            new_nei_num = 1;
-            if (tid == 0) {
-                id_shared_2[0] = id_shared[0];
-                assert(id_shared[0] < gridDim.x);
-                dist_shared_2[0] = dist_shared[0];
             }
         }
         __syncthreads();
@@ -2142,7 +2134,7 @@ The main steps are as follows:
             // 下边遍历已经final中的所有点
             for (unsigned j = threadIdx.y; j < new_nei_num && !skip_shared; j += blockDim.y) {
                 unsigned inserted = id_shared_2[j];
-                if constexpr (ALREADY_RNG) {
+                if constexpr (true) {
                     if (to_ins > gridDim.x && inserted > gridDim.x) {
                         continue;
                     }
@@ -2176,11 +2168,141 @@ The main steps are as follows:
             __syncthreads();
         }
         for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
-            if constexpr (ALREADY_RNG) {
+            if constexpr (true) {
                 graph[blockIdx.x * K + i] = (i < new_nei_num) ? min(id_shared_2[i], ~id_shared_2[i]) : 0xffff'ffff;
-            } else {
-                graph[blockIdx.x * K + i] = (i < new_nei_num) ? id_shared_2[i] : 0xffff'ffff;
             }
+            nei_dist[blockIdx.x * K + i] = (i < new_nei_num) ? dist_shared_2[i] : FLT_MAX;
+        }
+    }
+
+    // blockDim(32,2)
+    template<>
+    __global__ void
+    rng_update<false>(unsigned K, unsigned dim, unsigned *graph, float *nei_dist, unsigned *reverse_id,
+                      float *reverse_dist,
+                      unsigned *reverse_num, const half *__restrict__ data, const float *__restrict__ data_power) {
+        __shared__ half vec_shared[MAX_DIM];
+        __shared__ unsigned id_shared[MAX_K + RESERVENUM];
+        __shared__ float dist_shared[MAX_K + RESERVENUM];
+        __shared__ unsigned id_shared_2[RESERVENUM];
+        __shared__ float dist_shared_2[RESERVENUM];
+        __shared__ unsigned old_cnt_shared;
+        __shared__ unsigned new_cnt_shared;
+        __shared__ bool skip_shared;
+        __shared__ float min_new_dist_shared;
+        __shared__ unsigned preSaved;
+        unsigned new_nei_num = min(RESERVENUM, reverse_num[blockIdx.x]);
+        if (new_nei_num == 0) { return; }
+        unsigned tid = threadIdx.x + threadIdx.y * blockDim.x;
+        if (tid == 0) {
+            old_cnt_shared = K;
+            new_cnt_shared = 0;
+            skip_shared = false;
+        }
+        for (unsigned i = tid; i < new_nei_num; i += blockDim.x * blockDim.y) {
+            id_shared_2[i] = reverse_id[blockIdx.x * RESERVENUM + i];
+            dist_shared_2[i] = reverse_dist[blockIdx.x * RESERVENUM + i];
+        }
+        __syncthreads();
+        for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
+            unsigned id = graph[blockIdx.x * K + i];
+            if (id >= gridDim.x) {
+                atomicMin(&old_cnt_shared, i);
+                break;
+            }
+            id_shared[i] = id;
+            dist_shared[i] = nei_dist[blockIdx.x * K + i];
+        }
+        __syncthreads();
+        // 现在old_nei_numt装的是graph中原本的邻居数目，也就是此时id_shared中的有效元素数目
+        unsigned old_nei_num = old_cnt_shared;
+        // old 按照id升序排列
+        bitonic_sort(old_nei_num, tid, id_shared, dist_shared);
+        bitonic_sort(new_nei_num, tid, id_shared_2, dist_shared_2);
+        // 遍历所有新插入的节点，去重
+        for (unsigned i = tid; i < new_nei_num; i += blockDim.x * blockDim.y) {
+            unsigned nb = id_shared_2[i];
+            assert(nb < gridDim.x);
+            if (nb != blockIdx.x && (i == 0 || id_shared_2[i - 1] != nb)) {
+                bool dup = old_nei_num != 0 && nb >= id_shared[0] && nb <= id_shared[old_nei_num - 1];
+                if (dup) {
+                    unsigned tmp = old_nei_num, res_id = 0;
+                    while (tmp > 1) {
+                        unsigned halfsize = tmp / 2;
+                        unsigned cand = id_shared[res_id + halfsize];
+                        res_id += (cand <= nb) ? halfsize : 0;
+                        tmp -= halfsize;
+                    }
+                    res_id += id_shared[res_id] < nb;
+                    dup = res_id < old_nei_num && id_shared[res_id] == nb;
+                }
+                if (!dup) {
+                    unsigned mask = __activemask();
+                    unsigned pos = __popc(mask << (31 - threadIdx.x)) - 1;
+                    unsigned t;
+                    if (threadIdx.x == __ffs(mask) - 1) {
+                        t = atomicAdd(&new_cnt_shared, __popc(mask));
+                    }
+                    pos += __shfl_sync(mask, t, __ffs(mask) - 1, 32);
+                    id_shared[old_nei_num + pos] = nb;
+                    dist_shared[old_nei_num + pos] = dist_shared_2[i];
+                }
+            }
+        }
+        __syncthreads();
+        if (new_cnt_shared == 0) { return; }
+        unsigned pivot = old_nei_num;
+        old_nei_num += new_cnt_shared;
+        bitonic_sort(old_nei_num, tid, dist_shared, id_shared);
+        // 下面把final结果装入id_shared2中
+        new_nei_num = 1;
+        if (tid == 0) {
+            id_shared_2[0] = id_shared[0];
+            assert(id_shared[0] < gridDim.x);
+            dist_shared_2[0] = dist_shared[0];
+        }
+        __syncthreads();
+        for (unsigned i = 1; i < old_nei_num && new_nei_num < K; ++i) {
+            assert(new_nei_num <= i);
+            unsigned to_ins = id_shared[i];
+            unsigned to_ins_val = min(to_ins, ~to_ins);
+            float to_ins_power = data_power[to_ins_val];
+            for (unsigned j = tid; j < dim; j += blockDim.x * blockDim.y) {
+                vec_shared[j] = data[to_ins_val * dim + j];
+            }
+            __syncthreads();
+            // 下边遍历已经final中的所有点
+            for (unsigned j = threadIdx.y; j < new_nei_num && !skip_shared; j += blockDim.y) {
+                unsigned inserted = id_shared_2[j];
+                float d = to_ins_power + data_power[inserted] -
+                          2.0f * warp_ip_dist(threadIdx.x, dim, vec_shared, data + dim * inserted);
+                if (d < (dist_shared_2[j] + dist_shared[i]) / 2.0f || d < (dist_shared_2[j] + dist_shared[i]) &&
+                                                                      (dist_shared_2[j] + dist_shared[i] - d) *
+                                                                      (dist_shared_2[j] + dist_shared[i] - d) >
+                                                                      3.0f * dist_shared_2[j] * dist_shared[i]) {
+                    if (threadIdx.x == 0) {
+                        skip_shared = true;
+                    }
+                    break;
+                }
+            }
+            __syncthreads();
+            if (!skip_shared) {
+                if (tid == 0) {
+                    id_shared_2[new_nei_num] = to_ins;
+                    dist_shared_2[new_nei_num] = dist_shared[i];
+                }
+                new_nei_num++;
+            } else {
+                __syncthreads();
+                if (tid == 0) {
+                    skip_shared = false;
+                }
+            }
+            __syncthreads();
+        }
+        for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
+            graph[blockIdx.x * K + i] = (i < new_nei_num) ? id_shared_2[i] : 0xffff'ffff;
             nei_dist[blockIdx.x * K + i] = (i < new_nei_num) ? dist_shared_2[i] : FLT_MAX;
         }
     }
