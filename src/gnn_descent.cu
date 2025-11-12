@@ -20,9 +20,13 @@
 #include <map>
 #include <string>
 #include <format>
+#include <type_traits>
 #include "gnn_descent.cuh"
 #include "cuda_utils.cuh"
 #include "distance_utils.h"
+#include <cooperative_groups.h>
+
+namespace cg = cooperative_groups;
 
 #define RESERVENUM 128
 #define SS 128
@@ -72,6 +76,8 @@ namespace gnn_descent {
         a = b;
         b = t;
     }
+
+    __device__ __forceinline__ bool is_pow2(unsigned x) { return (x & (x - 1)) == 0; }
 
     __forceinline__ __device__ int
     bitFieldExtract(const int x, const int pos, const int length = 1) { // read the bit at the pos's position of x
@@ -141,31 +147,34 @@ namespace gnn_descent {
     }
 
     // block-level bitonic sort按照第一个排序，并随之调整之后的数组
-    template<typename T>
-    __device__ void bitonic_sort(unsigned len, unsigned tid, T *shared_arr) {
+    template<typename Group, typename T>
+    __device__ void bitonic_sort(unsigned len, T *shared_arr, Group g) {
+        static_assert(!std::is_same_v<Group, cg::grid_group> && !std::is_same_v<Group, cg::multi_grid_group>);
+        unsigned rank = g.thread_rank();
+        g.sync();
         if (len <= 32) {
-            __syncthreads();
-            if (tid < 32) {
-                T val = (tid < len) ? shared_arr[tid] : std::numeric_limits<T>::max();
+            if (rank < 32) {
+                T val = (rank < len) ? shared_arr[rank] : std::numeric_limits<T>::max();
                 for (unsigned s = 1; s < 32; s <<= 1) {
-                    bool asc = ((tid & (s * 2)) == 0);
+                    bool asc = ((rank & (s * 2)) == 0);
                     for (unsigned d = s; d > 0; d >>= 1) {
+//                        cg::shfl_xor(g,val,d);
                         T other = __shfl_xor_sync(0xffff'ffff, val, d, 32);
-                        bool swap = ((asc != ((tid & d) != 0)) ? (val > other) : (val < other));
+                        bool swap = ((asc != ((rank & d) != 0)) ? (val > other) : (val < other));
                         if (swap) {
                             val = other;
                         }
                     }
                 }
-                if (tid < len) {
-                    shared_arr[tid] = val;
+                if (rank < len) {
+                    shared_arr[rank] = val;
                 }
             }
-            __syncthreads();
+            g.sync();
         } else {
             for (unsigned stride = 1; stride < len; stride <<= 1) {
                 for (unsigned step = stride; step > 0; step >>= 1) {
-                    for (unsigned k = tid; k < len / 2; k += blockDim.x * blockDim.y) {
+                    for (unsigned k = rank; k < len / 2; k += g.size()) {
                         unsigned a = 2 * step * (k / step);
                         unsigned b = k % step;
                         unsigned u = ((step == stride) ? (a + step - 1 - b) : (a + b));
@@ -174,52 +183,53 @@ namespace gnn_descent {
                             swap(shared_arr[u], shared_arr[d]);
                         }
                     }
-                    __syncthreads();
+                    g.sync();
                 }
             }
         }
     }
 
-    template<typename T1, typename T2>
-    __device__ void bitonic_sort(unsigned len, unsigned tid, T1 *shared_arr, T2 *arr2) {
+    template<typename Group, typename T1, typename T2>
+    __device__ void bitonic_sort(unsigned len, T1 *shared_arr, T2 *arr2, Group g) {
+        static_assert(!std::is_same_v<Group, cg::grid_group> && !std::is_same_v<Group, cg::multi_grid_group>);
+        g.sync();
         if (len <= 1) {
-            __syncthreads();
             return;
         }
+        unsigned rank = g.thread_rank();
         if (len <= 32) { // 只考虑整数次幂
-            __syncthreads();
-            if (tid < 32) {
+            if (rank < 32) {
                 T1 key;
                 T2 val2;
-                if (tid < len) {
-                    key = shared_arr[tid];
-                    val2 = arr2[tid];
+                if (rank < len) {
+                    key = shared_arr[rank];
+                    val2 = arr2[rank];
                 } else {
                     key = std::numeric_limits<T1>::max();
                     val2 = std::numeric_limits<T2>::max();
                 }
                 for (unsigned s = 1; s < len; s <<= 1) {
-                    bool asc = ((tid & (s * 2)) == 0);
+                    bool asc = ((rank & (s * 2)) == 0);
                     for (unsigned d = s; d > 0; d >>= 1) {
                         T1 otherKey = __shfl_xor_sync(0xffff'ffff, key, d, 32);
                         T2 otherVal2 = __shfl_xor_sync(0xffff'ffff, val2, d, 32);
-                        bool swap = ((asc != ((tid & d) != 0)) ? (key > otherKey) : (key < otherKey));
+                        bool swap = ((asc != ((rank & d) != 0)) ? (key > otherKey) : (key < otherKey));
                         if (swap) {
                             key = otherKey;
                             val2 = otherVal2;
                         }
                     }
                 }
-                if (tid < len) {
-                    shared_arr[tid] = key;
-                    arr2[tid] = val2;
+                if (rank < len) {
+                    shared_arr[rank] = key;
+                    arr2[rank] = val2;
                 }
             }
-            __syncthreads();
+            g.sync();
         } else {
             for (unsigned stride = 1; stride < len; stride <<= 1) {
                 for (unsigned step = stride; step > 0; step >>= 1) {
-                    for (unsigned k = tid; k < len / 2; k += blockDim.x * blockDim.y) {
+                    for (unsigned k = rank; k < len / 2; k += g.size()) {
                         unsigned a = 2 * step * (k / step);
                         unsigned b = k % step;
                         unsigned u = ((step == stride) ? (a + step - 1 - b) : (a + b));
@@ -234,7 +244,6 @@ namespace gnn_descent {
             }
         }
     }
-
 
     template<typename T1, typename T2, typename T3>
     __device__ void bitonic_sort(unsigned len, unsigned tid, T1 *shared_arr, T2 *arr2, T3 *arr3) {
@@ -293,6 +302,168 @@ namespace gnn_descent {
                         }
                     }
                     __syncthreads();
+                }
+            }
+        }
+    }
+/*
+    template<typename Group, typename T>
+    __device__ void bitonic_sort_group(unsigned len, T *arr, Group g) {
+        unsigned size = g.size();
+        unsigned rank = g.thread_rank();
+        if (len <= size && is_pow2(size) && size <= 32) {
+            g.sync();
+            T val;
+            if (rank < len) {
+                val = arr[rank];
+            } else {
+                val = std::numeric_limits<T>::max();
+            }
+            for (unsigned s = 1; s < size; s <<= 1) {
+                bool asc = ((rank & (s * 2)) == 0);
+                for (unsigned d = s; d > 0; d >>= 1) {
+                    unsigned peer = rank ^ d;
+                    if (peer < size) {
+                        T other = cg::shfl(g, val, peer);
+                        bool swap_cond = ((asc != ((rank & d) != 0)) ? (val > other) : (val < other));
+                        if (swap_cond) {
+                            val = other;
+                        }
+                    }
+                }
+            }
+            if (rank < len) {
+                arr[rank] = val;
+            }
+            g.sync();
+        } else {
+            for (unsigned stride = 1; stride < len; stride <<= 1) {
+                for (unsigned step = stride; step > 0; step >>= 1) {
+                    for (unsigned k = rank; k < len / 2; k += size) {
+                        unsigned a = 2 * step * (k / step);
+                        unsigned b = k % step;
+                        unsigned u = ((step == stride) ? (a + step - 1 - b) : (a + b));
+                        unsigned d = a + b + step;
+                        if (d < len && arr[u] > arr[d]) {
+                            swap(arr[u], arr[d]);
+                        }
+                    }
+                    g.sync();
+                }
+            }
+        }
+    }
+
+    template<typename Group, typename T1, typename T2>
+    __device__ void bitonic_sort_group(unsigned len, T1 *arr1, T2 *arr2, Group g) {
+        unsigned size = g.size();
+        unsigned rank = g.thread_rank();
+        if (len <= size && is_pow2(size) && size <= 32) {
+            g.sync();
+            T1 k1;
+            T2 v2;
+            if (rank < len) {
+                k1 = arr1[rank];
+                v2 = arr2[rank];
+            } else {
+                k1 = std::numeric_limits<T1>::max();
+                v2 = std::numeric_limits<T2>::max();
+            }
+            for (unsigned s = 1; s < size; s <<= 1) {
+                bool asc = ((rank & (s * 2)) == 0);
+                for (unsigned d = s; d > 0; d >>= 1) {
+                    unsigned peer = rank ^ d;
+                    if (peer < size) {
+                        T1 ok1 = cg::shfl(g, k1, peer);
+                        T2 ov2 = cg::shfl(g, v2, peer);
+                        bool swap_cond = ((asc != ((rank & d) != 0)) ? (k1 > ok1) : (k1 < ok1));
+                        if (swap_cond) {
+                            k1 = ok1;
+                            v2 = ov2;
+                        }
+                    }
+                }
+            }
+            if (rank < len) {
+                arr1[rank] = k1;
+                arr2[rank] = v2;
+            }
+            g.sync();
+        } else {
+            for (unsigned stride = 1; stride < len; stride <<= 1) {
+                for (unsigned step = stride; step > 0; step >>= 1) {
+                    for (unsigned k = rank; k < len / 2; k += size) {
+                        unsigned a = 2 * step * (k / step);
+                        unsigned b = k % step;
+                        unsigned u = ((step == stride) ? (a + step - 1 - b) : (a + b));
+                        unsigned d = a + b + step;
+                        if (d < len && arr1[u] > arr1[d]) {
+                            swap(arr1[u], arr1[d]);
+                            swap(arr2[u], arr2[d]);
+                        }
+                    }
+                    g.sync();
+                }
+            }
+        }
+    }
+
+    template<typename Group, typename T1, typename T2, typename T3>
+    __device__ void bitonic_sort_group(unsigned len, T1 *arr1, T2 *arr2, T3 *arr3, Group g) {
+        unsigned size = g.size();
+        unsigned rank = g.thread_rank();
+        if (len <= size && is_pow2(size) && size <= 32) {
+            g.sync();
+            T1 k1;
+            T2 v2;
+            T3 v3;
+            if (rank < len) {
+                k1 = arr1[rank];
+                v2 = arr2[rank];
+                v3 = arr3[rank];
+            } else {
+                k1 = std::numeric_limits<T1>::max();
+                v2 = std::numeric_limits<T2>::max();
+                v3 = std::numeric_limits<T3>::max();
+            }
+            for (unsigned s = 1; s < size; s <<= 1) {
+                bool asc = ((rank & (s * 2)) == 0);
+                for (unsigned d = s; d > 0; d >>= 1) {
+                    unsigned peer = rank ^ d;
+                    if (peer < size) {
+                        T1 ok1 = cg::shfl(g, k1, peer);
+                        T2 ov2 = cg::shfl(g, v2, peer);
+                        T3 ov3 = cg::shfl(g, v3, peer);
+                        bool swap_cond = ((asc != ((rank & d) != 0)) ? (k1 > ok1) : (k1 < ok1));
+                        if (swap_cond) {
+                            k1 = ok1;
+                            v2 = ov2;
+                            v3 = ov3;
+                        }
+                    }
+                }
+            }
+            if (rank < len) {
+                arr1[rank] = k1;
+                arr2[rank] = v2;
+                arr3[rank] = v3;
+            }
+            g.sync();
+        } else {
+            for (unsigned stride = 1; stride < len; stride <<= 1) {
+                for (unsigned step = stride; step > 0; step >>= 1) {
+                    for (unsigned k = rank; k < len / 2; k += size) {
+                        unsigned a = 2 * step * (k / step);
+                        unsigned b = k % step;
+                        unsigned u = ((step == stride) ? (a + step - 1 - b) : (a + b));
+                        unsigned d = a + b + step;
+                        if (d < len && arr1[u] > arr1[d]) {
+                            swap(arr1[u], arr1[d]);
+                            swap(arr2[u], arr2[d]);
+                            swap(arr3[u], arr3[d]);
+                        }
+                    }
+                    g.sync();
                 }
             }
         }
@@ -359,6 +530,8 @@ namespace gnn_descent {
         // }
         // __syncthreads();
     }
+*/
+
 
 // Initialize the neighbor lists in graph index using the GPU
     __device__ inline unsigned cinn_nvgpu_uniform_random(unsigned long long seed, unsigned node_num) {
@@ -1212,16 +1385,17 @@ General process:
     nn_descent_opt_merge(unsigned *graph, const unsigned *__restrict__ reverse_graph, float *nei_distance,
                          const float *__restrict__ reverse_distance, uint8_t *nei_visit,
                          const unsigned *__restrict__ reverse_num, unsigned K) {
-        unsigned bid = blockIdx.x, laneid = threadIdx.x, tid = threadIdx.x + threadIdx.y * blockDim.x;
         __shared__ unsigned new_list_shared[N_REV], new_list2[N_REV], nei_list_shared[MAX_K];
         __shared__ float new_dist_shared[N_REV], nei_dist_shared[MAX_K];
         __shared__ bool nei_visit_shared[MAX_K], new_nei_visit_shared[MAX_K];
+        auto block = cg::this_thread_block();
+        unsigned bid = blockIdx.x, laneid = threadIdx.x, tid = block.thread_rank();
         float min_ele = nei_distance[bid * K + K - 1];
         __shared__ unsigned dup_num;
         if (tid == 0) dup_num = 0;
         __syncthreads();
         unsigned new_num = min(N_REV, reverse_num[bid]);
-        for (unsigned i = tid; i < new_num; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < new_num; i += block.size()) {
             if (reverse_distance[bid * N_REV + i] < min_ele) {
                 unsigned mask = __activemask();
                 unsigned id_tmp = __popc(mask << (31 - laneid)) - 1;
@@ -1241,19 +1415,18 @@ General process:
                 new_nei_visit_shared[i * 8 + j] = nei_visit_shared[i * 8 + j] = val & (1 << j);
             }
         }
-        for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < K; i += block.size()) {
             nei_dist_shared[i] = nei_distance[bid * K + i];
             nei_list_shared[i] = graph[bid * K + i];
         }
 
-        for (unsigned i = tid; i < N_REV; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < N_REV; i += block.size()) {
             new_list2[i] = 0;
         }
 
         __syncthreads();
-        bitonic_sort(dup_num, tid, new_list_shared, new_dist_shared);
-//        bitonic_sort_by_id(new_dist_shared, new_list_shared, dup_num);
-        for (unsigned i = tid + 1; i < dup_num; i += blockDim.x * blockDim.y) {
+        bitonic_sort(dup_num, new_list_shared, new_dist_shared, block);
+        for (unsigned i = tid + 1; i < dup_num; i += block.size()) {
             if (new_list_shared[i] == new_list_shared[i - 1] || new_list_shared[i] == bid) {
                 new_list2[i] = K;
                 new_dist_shared[i] = INF_DIS;
@@ -1267,7 +1440,7 @@ General process:
 
         // if(bid == 0 && tid == 0) printf("Dup: %d %d\n", dup_num, it);
 
-        for (unsigned i = tid; i < dup_num; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < dup_num; i += block.size()) {
             if (new_list2[i] == K) {
                 continue;
             }
@@ -1331,7 +1504,7 @@ General process:
                     new_nei_visit_shared[res_id] = visit_reg;
                 }
             }
-            for (unsigned i = tid; i < NUM_ITER(K, 8); i += blockDim.x * blockDim.y) {
+            for (unsigned i = tid; i < NUM_ITER(K, 8); i += block.size()) {
                 uint8_t val = 0;
 #pragma unroll
                 for (unsigned j = 0; j < 8; ++j) {
@@ -1385,9 +1558,11 @@ The main processes are as follows:
     __global__ void
     sample_kernel6(unsigned *graph, unsigned *reverse_graph, const half *__restrict__ values, float *nei_distance,
                    float *reverse_distance, uint8_t *nei_visit, unsigned *reverse_num, unsigned DIM, unsigned K) {
+        auto block = cg::this_thread_block();
+        cg::thread_block_tile<MAX_P / 2> tile = cg::tiled_partition<MAX_P/2>(block);
+        unsigned bid = (REVERSE_ORDER ? (gridDim.x - blockIdx.x - 1)
+                                      : blockIdx.x), laneid = threadIdx.x, tid = block.thread_rank();
         unsigned tmp_it = threadIdx.y / 4;
-        unsigned bid = (REVERSE_ORDER ? (gridDim.x - blockIdx.x - 1) : blockIdx.x), laneid = threadIdx.x, tid =
-                threadIdx.x + threadIdx.y * blockDim.x;
         __shared__ unsigned fetch_ids[4];
         __shared__ int lock;
         __shared__ unsigned new_list_shared[MAX_P], nei_list_shared[MAX_K], new_list2[MAX_P];
@@ -1395,7 +1570,7 @@ The main processes are as follows:
         __shared__ bool nei_visit_shared[MAX_K], new_nei_visit_shared[MAX_K];
         __shared__ half4 tmp_val_sha[MAX_DIM / 4];
         if (tid == 0) lock = 1;
-        for (unsigned i = tid; i < NUM_ITER(K, 8); i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < NUM_ITER(K, 8); i += block.size()) {
             auto val = nei_visit[bid * NUM_ITER(K, 8) + i];
 #pragma unroll
             for (unsigned j = 0; j < 8; ++j) {
@@ -1452,15 +1627,16 @@ The main processes are as follows:
 
         // sort (and remove duplicates)
 
-        for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < K; i += block.size()) {
             new_list2[i] = graph[bid * K + i];
         }
         __syncthreads();
         // remove duplicate candidates
-        bitonic_sort(MAX_P, tid, new_list_shared);
-        bitonic_sort(K, tid, new_list2); // 已有的邻居
+        bitonic_sort(MAX_P, new_list_shared, block);
+        bitonic_sort(K, new_list2, block); // 已有的邻居
+        __syncthreads();
 
-        for (unsigned i = tid + 1; i < MAX_P; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid + 1; i < MAX_P; i += block.size()) {
             new_dist_shared[i] = (new_list_shared[i] == new_list_shared[i - 1] ? INF_DIS : (new_list_shared[i] == bid
                                                                                             ? INF_DIS : 0));
         }
@@ -1468,7 +1644,7 @@ The main processes are as follows:
             new_dist_shared[0] = (new_list_shared[0] != bid) ? 0 : INF_DIS;
         }
         __syncthreads();
-        for (unsigned i = tid; i < MAX_P; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < MAX_P; i += block.size()) {
             if (new_dist_shared[i] > 1.0f) continue;
             unsigned tmp = K, res_id = 0;
             unsigned val = new_list_shared[i];
@@ -1487,7 +1663,7 @@ The main processes are as follows:
         __syncthreads();
 
         // calculate distances
-        for (unsigned i = tid; i < (DIM / 4); i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < (DIM / 4); i += block.size()) {
             tmp_val_sha[i] = Load(&values[bid * DIM + 4 * i]);
         }
         __syncthreads();
@@ -1515,7 +1691,7 @@ The main processes are as follows:
             }
         }
         __syncthreads();
-        for (unsigned i = tid; i < MAX_P; i += blockDim.x * blockDim.y) { // 暂存在new_list2，原本graph中的数据失效
+        for (unsigned i = tid; i < MAX_P; i += block.size()) { // 暂存在new_list2，原本graph中的数据失效
             new_list2[i] = new_list_shared[i];
             new_dist2[i] = new_dist_shared[i];
         }
@@ -1528,7 +1704,7 @@ The main processes are as follows:
         if (tid == 0) dup_num = 0;
         __syncthreads();
 
-        for (unsigned i = tid; i < MAX_P; i += blockDim.x * blockDim.y) { // 数据拷贝回new_list_shared 但是致密排列
+        for (unsigned i = tid; i < MAX_P; i += block.size()) { // 数据拷贝回new_list_shared 但是致密排列
             if (new_dist2[i] < min_ele) {
                 unsigned mask = __activemask();
                 unsigned id_tmp = __popc(mask << (31 - laneid)) - 1;
@@ -1542,14 +1718,14 @@ The main processes are as follows:
             }
         }
 
-        for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) { // 加载graph
+        for (unsigned i = tid; i < K; i += block.size()) { // 加载graph
             nei_dist_shared[i] = nei_distance[bid * K + i];
             nei_list_shared[i] = graph[bid * K + i];
             new_nei_visit_shared[i] = 0;
         }
         __syncthreads();
 
-        for (unsigned i = tid; i < dup_num; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < dup_num; i += block.size()) {
             float val = new_dist_shared[i]; // 待插入的元素的距离
             // binary search
             unsigned tmp = K, res_id = 0;
@@ -1620,7 +1796,7 @@ The main processes are as follows:
                     }
                 }
             }
-            for (unsigned i = tid; i < NUM_ITER(K, 8); i += blockDim.x * blockDim.y) {
+            for (unsigned i = tid; i < NUM_ITER(K, 8); i += block.size()) {
                 uint8_t val = 0;
 #pragma unroll
                 for (unsigned j = 0; j < 8; ++j) {
@@ -1644,9 +1820,10 @@ The main steps are as follows:
     __global__ void
     merge_reverse_plus(unsigned *graph, const unsigned *__restrict__ reverse_graph, float *nei_distance,
                        const float *__restrict__ reverse_distance, unsigned *reverse_num, unsigned K) {
-        unsigned bid = blockIdx.x, laneid = threadIdx.x, tid = threadIdx.x + threadIdx.y * blockDim.x;
         __shared__ unsigned graph_nei[MAX_K], reverse_nei[MAX_K], new_list2[MAX_K];
         __shared__ float graph_nei_dist[MAX_K], reverse_nei_dist[MAX_K];
+        auto block = cg::this_thread_block();
+        unsigned bid = blockIdx.x, laneid = threadIdx.x, tid = block.thread_rank();
         unsigned reverse_act_num = min(K, reverse_num[bid]);
         for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
             graph_nei[i] = graph[bid * K + i];
@@ -1657,7 +1834,7 @@ The main steps are as follows:
             reverse_nei_dist[i] = reverse_distance[bid * RESERVENUM + i];
         }
         __syncthreads();
-        bitonic_sort(reverse_act_num, tid, reverse_nei, reverse_nei_dist);
+        bitonic_sort(reverse_act_num, reverse_nei, reverse_nei_dist, block);
 //        bitonic_sort_by_id(reverse_nei_dist, reverse_nei, reverse_act_num);
         for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
             unsigned val = graph_nei[i];
@@ -1676,7 +1853,7 @@ The main steps are as follows:
             }
         }
         __syncthreads();
-        for (unsigned i = tid; i < reverse_act_num; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < reverse_act_num; i += block.size()) {
             float val = reverse_nei_dist[i];
             // binary search
             unsigned tmp = K, res_id = 0;
@@ -1700,7 +1877,6 @@ The main steps are as follows:
         }
         __syncthreads();
         bitonic_sort(reverse_act_num, tid, reverse_nei_dist, reverse_nei, new_list2);
-//        bitonic_sort_new2(reverse_nei_dist, reverse_nei, new_list2, reverse_act_num);
 
         if (reverse_act_num > 0) {
             for (unsigned i = threadIdx.y; i < (K + reverse_act_num + blockDim.x - 1) / blockDim.x; i += blockDim.y) {
@@ -2012,9 +2188,10 @@ The main steps are as follows:
         __shared__ bool skip_shared;
         __shared__ float min_new_dist_shared;
         __shared__ unsigned preSaved;
+        auto block = cg::this_thread_block();
         unsigned new_nei_num = min(RESERVENUM, reverse_num[blockIdx.x]);
         if (new_nei_num == 0) { return; }
-        unsigned tid = threadIdx.x + threadIdx.y * blockDim.x;
+        unsigned tid = block.thread_rank();
         if (tid == 0) {
             old_cnt_shared = K;
             new_cnt_shared = 0;
@@ -2026,7 +2203,7 @@ The main steps are as follows:
         }
         if constexpr (true) {
             float d = FLT_MAX;
-            for (unsigned i = tid; i < new_nei_num; i += blockDim.x * blockDim.y) {
+            for (unsigned i = tid; i < new_nei_num; i += block.size()) {
                 id_shared_2[i] = reverse_id[blockIdx.x * RESERVENUM + i];
                 float t = reverse_dist[blockIdx.x * RESERVENUM + i];
                 dist_shared_2[i] = t;
@@ -2048,7 +2225,7 @@ The main steps are as follows:
             }
         }
         __syncthreads();
-        for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < K; i += block.size()) {
             unsigned id = graph[blockIdx.x * K + i];
             if (id >= gridDim.x) {
                 atomicMin(&old_cnt_shared, i);
@@ -2064,7 +2241,7 @@ The main steps are as follows:
                     preSaved = old_cnt_shared;
                 }
             } else {
-                for (unsigned i = tid; i < old_cnt_shared - 1; i += blockDim.x * blockDim.y) {
+                for (unsigned i = tid; i < old_cnt_shared - 1; i += block.size()) {
                     if (dist_shared[i] < min_new_dist_shared && dist_shared[i + 1] >= min_new_dist_shared) {
                         preSaved = i + 1;
                     }
@@ -2074,10 +2251,10 @@ The main steps are as follows:
         // 现在old_nei_numt装的是graph中原本的邻居数目，也就是此时id_shared中的有效元素数目
         unsigned old_nei_num = old_cnt_shared;
         // old 按照id升序排列
-        bitonic_sort(old_nei_num, tid, id_shared, dist_shared);
-        bitonic_sort(new_nei_num, tid, id_shared_2, dist_shared_2);
+        bitonic_sort(old_nei_num, id_shared, dist_shared, block);
+        bitonic_sort(new_nei_num, id_shared_2, dist_shared_2, block);
         // 遍历所有新插入的节点，去重
-        for (unsigned i = tid; i < new_nei_num; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < new_nei_num; i += block.size()) {
             unsigned nb = id_shared_2[i];
             assert(nb < gridDim.x);
             if (nb != blockIdx.x && (i == 0 || id_shared_2[i - 1] != nb)) {
@@ -2112,11 +2289,11 @@ The main steps are as follows:
         old_nei_num += new_cnt_shared;
         if constexpr (true) {
             new_nei_num = max(1, preSaved);
-            for (unsigned i = tid; i < pivot; i += blockDim.x * blockDim.y) {
+            for (unsigned i = tid; i < pivot; i += block.size()) {
                 id_shared[i] = ~id_shared[i];
             }
-            bitonic_sort(old_nei_num, tid, dist_shared, id_shared);
-            for (unsigned i = tid; i < new_nei_num; i += blockDim.x * blockDim.y) {
+            bitonic_sort(old_nei_num, dist_shared, id_shared, block);
+            for (unsigned i = tid; i < new_nei_num; i += block.size()) {
                 id_shared_2[i] = id_shared[i];
                 dist_shared_2[i] = dist_shared[i];
             }
@@ -2127,7 +2304,7 @@ The main steps are as follows:
             unsigned to_ins = id_shared[i];
             unsigned to_ins_val = min(to_ins, ~to_ins);
             float to_ins_power = data_power[to_ins_val];
-            for (unsigned j = tid; j < dim; j += blockDim.x * blockDim.y) {
+            for (unsigned j = tid; j < dim; j += block.size()) {
                 vec_shared[j] = data[to_ins_val * dim + j];
             }
             __syncthreads();
@@ -2167,7 +2344,7 @@ The main steps are as follows:
             }
             __syncthreads();
         }
-        for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < K; i += block.size()) {
             if constexpr (true) {
                 graph[blockIdx.x * K + i] = (i < new_nei_num) ? min(id_shared_2[i], ~id_shared_2[i]) : 0xffff'ffff;
             }
@@ -2191,20 +2368,21 @@ The main steps are as follows:
         __shared__ bool skip_shared;
         __shared__ float min_new_dist_shared;
         __shared__ unsigned preSaved;
+        auto block = cg::this_thread_block();
         unsigned new_nei_num = min(RESERVENUM, reverse_num[blockIdx.x]);
         if (new_nei_num == 0) { return; }
-        unsigned tid = threadIdx.x + threadIdx.y * blockDim.x;
+        unsigned tid = block.thread_rank();
         if (tid == 0) {
             old_cnt_shared = K;
             new_cnt_shared = 0;
             skip_shared = false;
         }
-        for (unsigned i = tid; i < new_nei_num; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < new_nei_num; i += block.size()) {
             id_shared_2[i] = reverse_id[blockIdx.x * RESERVENUM + i];
             dist_shared_2[i] = reverse_dist[blockIdx.x * RESERVENUM + i];
         }
         __syncthreads();
-        for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < K; i += block.size()) {
             unsigned id = graph[blockIdx.x * K + i];
             if (id >= gridDim.x) {
                 atomicMin(&old_cnt_shared, i);
@@ -2217,10 +2395,10 @@ The main steps are as follows:
         // 现在old_nei_numt装的是graph中原本的邻居数目，也就是此时id_shared中的有效元素数目
         unsigned old_nei_num = old_cnt_shared;
         // old 按照id升序排列
-        bitonic_sort(old_nei_num, tid, id_shared, dist_shared);
-        bitonic_sort(new_nei_num, tid, id_shared_2, dist_shared_2);
+        bitonic_sort(old_nei_num, id_shared, dist_shared, block);
+        bitonic_sort(new_nei_num, id_shared_2, dist_shared_2, block);
         // 遍历所有新插入的节点，去重
-        for (unsigned i = tid; i < new_nei_num; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < new_nei_num; i += block.size()) {
             unsigned nb = id_shared_2[i];
             assert(nb < gridDim.x);
             if (nb != blockIdx.x && (i == 0 || id_shared_2[i - 1] != nb)) {
@@ -2253,7 +2431,7 @@ The main steps are as follows:
         if (new_cnt_shared == 0) { return; }
         unsigned pivot = old_nei_num;
         old_nei_num += new_cnt_shared;
-        bitonic_sort(old_nei_num, tid, dist_shared, id_shared);
+        bitonic_sort(old_nei_num, dist_shared, id_shared, block);
         // 下面把final结果装入id_shared2中
         new_nei_num = 1;
         if (tid == 0) {
@@ -2267,7 +2445,7 @@ The main steps are as follows:
             unsigned to_ins = id_shared[i];
             unsigned to_ins_val = min(to_ins, ~to_ins);
             float to_ins_power = data_power[to_ins_val];
-            for (unsigned j = tid; j < dim; j += blockDim.x * blockDim.y) {
+            for (unsigned j = tid; j < dim; j += block.size()) {
                 vec_shared[j] = data[to_ins_val * dim + j];
             }
             __syncthreads();
@@ -2301,7 +2479,7 @@ The main steps are as follows:
             }
             __syncthreads();
         }
-        for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < K; i += block.size()) {
             graph[blockIdx.x * K + i] = (i < new_nei_num) ? id_shared_2[i] : 0xffff'ffff;
             nei_dist[blockIdx.x * K + i] = (i < new_nei_num) ? dist_shared_2[i] : FLT_MAX;
         }
@@ -2322,19 +2500,20 @@ The main steps are as follows:
         __shared__ unsigned old_cnt_shared;
         __shared__ unsigned new_cnt_shared;
         __shared__ bool skip_shared;
+        auto block = cg::this_thread_block();
         unsigned new_nei_num = min(RESERVENUM, reverse_num[blockIdx.x]);
         if (new_nei_num == 0) { return; }
-        unsigned tid = threadIdx.x + threadIdx.y * blockDim.x;
+        unsigned tid = block.thread_rank();
         if (tid == 0) {
             old_cnt_shared = K;
             new_cnt_shared = 0;
         }
-        for (unsigned i = tid; i < new_nei_num; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < new_nei_num; i += block.size()) {
             id_shared_2[i] = reverse_id[blockIdx.x * RESERVENUM + i];
             dist_shared_2[i] = reverse_dist[blockIdx.x * RESERVENUM + i];
         }
         __syncthreads();
-        for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < K; i += block.size()) {
             unsigned id = graph[blockIdx.x * K + i];
             if (id >= gridDim.x) {
                 atomicMin(&old_cnt_shared, i);
@@ -2347,10 +2526,10 @@ The main steps are as follows:
         // 现在old_nei_numt装的是graph中原本的邻居数目，也就是此时id_shared中的有效元素数目
         unsigned old_nei_num = old_cnt_shared;
         // old 按照id升序排列
-        bitonic_sort(old_nei_num, tid, id_shared, dist_shared);
-        bitonic_sort(new_nei_num, tid, id_shared_2, dist_shared_2);
+        bitonic_sort(old_nei_num, id_shared, dist_shared, block);
+        bitonic_sort(new_nei_num, id_shared_2, dist_shared_2, block);
         // 遍历所有新插入的节点，去重
-        for (unsigned i = tid; i < new_nei_num; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < new_nei_num; i += block.size()) {
             unsigned nb = id_shared_2[i];
             assert(nb < gridDim.x);
             if (nb != blockIdx.x && (i == 0 || id_shared_2[i - 1] != nb)) {
@@ -2384,7 +2563,7 @@ The main steps are as follows:
         new_nei_num = new_cnt_shared;
         if (new_nei_num == 0) { return; }
         old_nei_num += new_nei_num;
-        bitonic_sort(old_nei_num, tid, dist_shared, id_shared);
+        bitonic_sort(old_nei_num, dist_shared, id_shared, block);
         // 下面把final结果装入id_shared2中
         if (tid == 0) {
             id_shared_2[0] = id_shared[0];
@@ -2433,7 +2612,7 @@ The main steps are as follows:
             }
             __syncthreads();
         }
-        for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < K; i += block.size()) {
             graph[blockIdx.x * K + i] = (i < new_nei_num) ? id_shared_2[i] : 0xffff'ffff;
             nei_dist[blockIdx.x * K + i] = (i < new_nei_num) ? dist_shared_2[i] : FLT_MAX;
         }
@@ -2505,6 +2684,7 @@ The main steps are as follows:
     __global__ void
     reorderGraph(unsigned n, unsigned out_degree, const unsigned *graph, unsigned *newGraph,
                  const unsigned *old_to_new) {
+        auto block = cg::this_thread_block();
         __shared__ unsigned nbs[MAX_K];
         for (unsigned id = blockIdx.x * 32; id < min(n, blockIdx.x * 32 + 32); ++id) {
             unsigned to = old_to_new[id];
@@ -2513,7 +2693,7 @@ The main steps are as follows:
 //                newGraph[to * out_degree + i] = (vOld < n) ? old_to_new[vOld] : (~0u);
                 nbs[i] = (vOld < n) ? old_to_new[vOld] : (~0u);
             }
-            bitonic_sort(out_degree, threadIdx.x, nbs);
+            bitonic_sort(out_degree, nbs, block);
             for (unsigned i = threadIdx.x; i < out_degree; i += 32) {
                 newGraph[to * out_degree + i] = nbs[i];
             }
@@ -2615,16 +2795,17 @@ The main steps are as follows:
         __shared__ unsigned sh_nb_ext[MAX_K];
         __shared__ float sh_dist_ext[MAX_K];
         __shared__ unsigned n_ext;
-        unsigned tid = threadIdx.x + threadIdx.y * blockDim.x;
-        for (unsigned i = tid; i < out_degree; i += blockDim.x * blockDim.y) {
+        auto block = cg::this_thread_block();
+        unsigned tid = block.thread_rank();
+        for (unsigned i = tid; i < out_degree; i += block.size()) {
             auto t = graph[blockIdx.x * out_degree + i];
             sh_nb[i] = (t < gridDim.x) ? t : (~0u);
         }
         if (tid == 0) { n_ext = 0; }
         __syncthreads();
-        bitonic_sort(out_degree, tid, sh_nb);
+        bitonic_sort(out_degree, sh_nb, block);
         __syncthreads();
-        for (unsigned i = tid; i < out_degree; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < out_degree; i += block.size()) {
             unsigned v = ext_graph[blockIdx.x * out_degree + i];
             bool keep = v < gridDim.x;
             if (keep) {
@@ -2645,9 +2826,9 @@ The main steps are as follows:
             }
         }
         __syncthreads();
-        bitonic_sort(n_ext, tid, sh_dist_ext, sh_nb_ext);
+        bitonic_sort(n_ext, sh_dist_ext, sh_nb_ext, block);
         auto t = n_ext;
-        for (unsigned i = tid; i < out_degree; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < out_degree; i += block.size()) {
             if (i < t) {
                 ext_graph[blockIdx.x * out_degree + i] = sh_nb_ext[i];
                 ext_distance[blockIdx.x * out_degree + i] = sh_dist_ext[i];
@@ -2967,7 +3148,7 @@ The main steps are as follows:
         unsigned *hybrid_list;
         CHECK_CUDA_RETURN_CODE(cudaMalloc((void **) &hybrid_list, points_num * SAMPLE * 4 * sizeof(unsigned)));
         dim3 grid(points_num, 1, 1);
-        dim3 block(32, MAX_P / 32, 1);
+        dim3 block1(32, MAX_P / 32, 1);
         dim3 block2(32, 16, 1);
         dim3 block3(32, 3, 1);
         dim3 block4(32, 3, 1);
@@ -3035,19 +3216,21 @@ The main steps are as follows:
         reset_visit_reversenum<<<points_num, 32, 0, stream>>>(reverse_graph_dev, nei_visit_dev, reverse_num,
                                                               out_degree);
 
+        CUDA_SYNC_STREAM(stream);
         // Phase 2
         for (unsigned it = 0; it < all_it2; it++) {
             if (it % 2) {
-                sample_kernel6<true><<<grid, block, 0, stream>>>(graph_dev, reverse_graph_dev, data_dev,
-                                                                 nei_distance_dev,
-                                                                 reverse_distance, nei_visit_dev, reverse_num, dim,
-                                                                 out_degree);
-            } else {
-                sample_kernel6<false><<<grid, block, 0, stream>>>(graph_dev, reverse_graph_dev, data_dev,
+                sample_kernel6<true><<<grid, block1, 0, stream>>>(graph_dev, reverse_graph_dev, data_dev,
                                                                   nei_distance_dev,
                                                                   reverse_distance, nei_visit_dev, reverse_num, dim,
                                                                   out_degree);
+            } else {
+                sample_kernel6<false><<<grid, block1, 0, stream>>>(graph_dev, reverse_graph_dev, data_dev,
+                                                                   nei_distance_dev,
+                                                                   reverse_distance, nei_visit_dev, reverse_num, dim,
+                                                                   out_degree);
             }
+            CUDA_SYNC_STREAM(stream);
             if (it < all_it2 - 1 && it % 2) {
                 CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(reverse_num, 0, sizeof(unsigned) * points_num, stream));
             }
