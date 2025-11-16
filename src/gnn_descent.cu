@@ -148,7 +148,7 @@ namespace gnn_descent {
 
     // block-level bitonic sort按照第一个排序，并随之调整之后的数组
     template<typename Group, typename T>
-    __device__ void bitonic_sort(unsigned len, T *shared_arr,const Group &g) {
+    __device__ void bitonic_sort(unsigned len, T *shared_arr, const Group &g) {
         static_assert(!std::is_same_v<Group, cg::grid_group> && !std::is_same_v<Group, cg::multi_grid_group>);
         unsigned rank = g.thread_rank();
         g.sync();
@@ -180,11 +180,11 @@ namespace gnn_descent {
                         unsigned b = k % step;
                         unsigned u = ((step == stride) ? (a + step - 1 - b) : (a + b));
                         unsigned d = a + b + step;
-                        auto x=shared_arr[u];
-                        auto y=shared_arr[d];
-                        if (d < len && x>y) {
-                            shared_arr[d]=x;
-                            shared_arr[u]=y;
+                        auto x = shared_arr[u];
+                        auto y = shared_arr[d];
+                        if (d < len && x > y) {
+                            shared_arr[d] = x;
+                            shared_arr[u] = y;
                         }
                     }
                     g.sync();
@@ -238,11 +238,11 @@ namespace gnn_descent {
                         unsigned b = k % step;
                         unsigned u = ((step == stride) ? (a + step - 1 - b) : (a + b));
                         unsigned d = a + b + step;
-                        auto x=shared_arr[u];
-                        auto y=shared_arr[d];
-                        if (d < len && x>y) {
-                            shared_arr[u]=y;
-                            shared_arr[d]=x;
+                        auto x = shared_arr[u];
+                        auto y = shared_arr[d];
+                        if (d < len && x > y) {
+                            shared_arr[u] = y;
+                            shared_arr[d] = x;
                             swap(arr2[u], arr2[d]);
                         }
                     }
@@ -1640,8 +1640,9 @@ The main processes are as follows:
         bitonic_sort(K, new_list2, block);
 
         for (unsigned i = tid + 1; i < MAX_P; i += block.size()) {
-            new_dist_shared[i] = ((new_list_shared[i] == new_list_shared[i - 1]) ? INF_DIS : ((new_list_shared[i] == bid)
-                                                                                            ? INF_DIS : 0.0f));
+            new_dist_shared[i] = ((new_list_shared[i] == new_list_shared[i - 1]) ? INF_DIS : ((new_list_shared[i] ==
+                                                                                               bid)
+                                                                                              ? INF_DIS : 0.0f));
         }
         if (tid == 0) {
             new_dist_shared[0] = (new_list_shared[0] != bid) ? 0 : INF_DIS;
@@ -2171,16 +2172,12 @@ The main steps are as follows:
 
     // reverse 每行NUMRESERVE，graph每行K !!! 要求graph必须按照距离升序排列
     //blockDim (32,x)
-    template<bool ALREADY_RNG>
-    __global__ void
-    rng_update(unsigned K, unsigned dim, unsigned *graph, float *nei_dist, unsigned *reverse_id, float *reverse_dist,
-               unsigned *reverse_num, const half *__restrict__ data, const float *__restrict__ data_power);
 
-    template<>
     __global__ void
-    rng_update<true>(unsigned K, unsigned dim, unsigned *graph, float *nei_dist, unsigned *reverse_id,
-                     float *reverse_dist,
-                     unsigned *reverse_num, const half *__restrict__ data, const float *__restrict__ data_power) {
+    rng_update_increamental(unsigned K, unsigned dim, unsigned *graph, float *nei_dist, unsigned *reverse_id,
+                            float *reverse_dist,
+                            unsigned *reverse_num, const half *__restrict__ data,
+                            const float *__restrict__ data_power) {
         __shared__ half vec_shared[MAX_DIM];
         __shared__ unsigned id_shared[MAX_K + RESERVENUM];
         __shared__ float dist_shared[MAX_K + RESERVENUM];
@@ -2356,11 +2353,10 @@ The main steps are as follows:
     }
 
     // blockDim(32,2)
-    template<>
     __global__ void
-    rng_update<false>(unsigned K, unsigned dim, unsigned *graph, float *nei_dist, unsigned *reverse_id,
-                      float *reverse_dist,
-                      unsigned *reverse_num, const half *__restrict__ data, const float *__restrict__ data_power) {
+    rng_update_from_scratch(unsigned K, unsigned dim, unsigned *graph, float *nei_dist, unsigned *reverse_id,
+                            float *reverse_dist, unsigned *reverse_num, const half *__restrict__ data,
+                            const float *__restrict__ data_power) {
         __shared__ half vec_shared[MAX_DIM];
         __shared__ unsigned id_shared[MAX_K + RESERVENUM];
         __shared__ float dist_shared[MAX_K + RESERVENUM];
@@ -3305,10 +3301,12 @@ The main steps are as follows:
                                                                reverse_distance_dev, reverse_num_dev, data_dev,
                                                                data_power_dev, alphas_dev);
         } else {
-            rng_update<false><<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
-                                                                      reverse_id_dev,
-                                                                      reverse_distance_dev, reverse_num_dev, data_dev,
-                                                                      data_power_dev);
+            rng_update_from_scratch<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev,
+                                                                            nei_distance_dev,
+                                                                            reverse_id_dev,
+                                                                            reverse_distance_dev, reverse_num_dev,
+                                                                            data_dev,
+                                                                            data_power_dev);
         }
 
         sample_2hop<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, reverse_id_dev, reverse_num_dev,
@@ -3319,10 +3317,12 @@ The main steps are as follows:
                                                                reverse_distance_dev, reverse_num_dev, data_dev,
                                                                data_power_dev, alphas_dev);
         } else {
-            rng_update<true><<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
-                                                                     reverse_id_dev,
-                                                                     reverse_distance_dev, reverse_num_dev, data_dev,
-                                                                     data_power_dev);
+            rng_update_increamental<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev,
+                                                                            nei_distance_dev,
+                                                                            reverse_id_dev,
+                                                                            reverse_distance_dev, reverse_num_dev,
+                                                                            data_dev,
+                                                                            data_power_dev);
         }
 
         CHECK_CUDA_RETURN_CODE(
@@ -3348,10 +3348,11 @@ The main steps are as follows:
                                                                    reverse_num_dev,
                                                                    data_dev, data_power_dev, alphas_dev);
             } else {
-                rng_update<true><<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
-                                                                         reverse_id_dev, reverse_distance_dev,
-                                                                         reverse_num_dev,
-                                                                         data_dev, data_power_dev);
+                rng_update_increamental<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev,
+                                                                                nei_distance_dev,
+                                                                                reverse_id_dev, reverse_distance_dev,
+                                                                                reverse_num_dev,
+                                                                                data_dev, data_power_dev);
             }
         }
         if (is_make_ext) {
@@ -3422,10 +3423,10 @@ The main steps are as follows:
         cudaMemsetAsync(reverse_num_dev, 0, sizeof(unsigned) * points_num, stream);
         sampleReverse<<<points_num, out_degree, 0, stream>>>(graph_dev, nei_distance_dev, reverse_num_dev,
                                                              reverse_id_dev, reverse_distance_dev);
-        rng_update<false><<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
-                                                                  reverse_id_dev,
-                                                                  reverse_distance_dev, reverse_num_dev, data_dev,
-                                                                  data_power_dev);
+        rng_update_from_scratch<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev, nei_distance_dev,
+                                                                        reverse_id_dev,
+                                                                        reverse_distance_dev, reverse_num_dev, data_dev,
+                                                                        data_power_dev);
         CUDA_SYNC_STREAM(stream);
         CHECK_CUDA_RETURN_CODE(cudaGetLastError());
         CUDA_FREE_ALL(reverse_distance_dev, reverse_num_dev, reverse_id_dev);

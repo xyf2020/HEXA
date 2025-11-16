@@ -73,29 +73,30 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
         std::cout << "load query file done: " << queryFilename << ", gtFilename: " << gtFilename << ", nq: " << nq
                   << ", dim: " << dim << std::endl;
     }
+    omp_set_dynamic(0);
     final_ns::IndexSearcher<vec_t, res_t, distType> indexSearcher(dataFilename, indexFilename);
     RecallEvaluator evaluator(gtFilename);
     for (const auto &t: triples) {
         unsigned K = std::get<0>(t);
         unsigned efSearch = std::get<1>(t);
         unsigned glook = std::get<2>(t);
-        {
-            vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
-                    nq);
-            for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
-#pragma omp parallel for
-            for (int iq = 0; iq < nq; ++iq) {
-                __builtin_prefetch(queryVecs + iq * dim, 0, 3);
-                indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq]);
-            }
-        }
+//        {
+//            vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
+//                    nq);
+//            for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
+//#pragma omp parallel for
+//            for (int iq = 0; iq < nq; ++iq) {
+//                __builtin_prefetch(queryVecs + iq * dim, 0, 3);
+//                indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq]);
+//            }
+//        }
         {
             vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
                     nq);
             for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
             Timer timer;
             timer.start();
-#pragma omp parallel for
+#pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
             for (int iq = 0; iq < nq; ++iq) {
                 __builtin_prefetch(queryVecs + iq * dim, 0, 3);
                 indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq]);
@@ -123,7 +124,7 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
             auto plook = glook * 5;
             Timer timer;
             timer.start();
-#pragma omp parallel for
+#pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
             for (int iq = 0; iq < nq; ++iq) {
                 __builtin_prefetch(queryVecs + iq * dim, 0, 3);
                 indexSearcher.postlistGraphSearch(queryVecs + iq * dim, K, glook, plook, efSearch, res_list[iq]);
@@ -174,6 +175,11 @@ int main(int argc, char *argv[]) {
             ("dist-type", po::value<string>()->required(), "distance type: ('l2' and 'cosine')")
             ("triple", po::value<vector<string>>()->required(),
              "Search triple (K,efSearch,glook), can specify multiple times");
+    po::options_description compress_desc("Compress options");
+    compress_desc.add_options()
+            ("index", po::value<string>()->required(), "Path to index file")
+            ("out", po::value<string>()->required(), "Path to compressed file")
+            ("dev-list", po::value<string>()->default_value("0,1,2,3"), "Comma-separated list of device indices");
 
     // 全局帮助
     if (argc == 1 || (argc == 2 && (string(argv[1]) == "--help" || string(argv[1]) == "-h"))) {
@@ -182,6 +188,8 @@ int main(int argc, char *argv[]) {
         std::cout << build_desc << "\n";
         std::cout << "  " << argv[0] << " search [options]\n";
         std::cout << search_desc << "\n";
+        std::cout << "  " << argv[0] << " compress [options]\n";
+        std::cout << compress_desc << "\n";
         return 0;
     }
 
@@ -228,7 +236,7 @@ int main(int argc, char *argv[]) {
         if(vec_type==name){                           \
             Timer timer;                              \
             timer.start();\
-            final_ns::IndexBuilder<vec_t> indexBuilder(dataFilename, n_graph, ele_per_postlist, out_degree, dev_list, maxAlpha,0);\
+            final_ns::IndexBuilder<vec_t> indexBuilder(dataFilename, n_graph, ele_per_postlist, out_degree, dev_list, maxAlpha);\
             timer.stop();                             \
             std::cout << "build index took: " << timer.formatted_time() << std::endl;                                             \
             timer.start();                                          \
@@ -287,11 +295,26 @@ int main(int argc, char *argv[]) {
             std::cerr << "Error! wrong parameter base_vector_type" << std::endl;
             return 1;
         }
-
-
+    } else if (subcommand == "compress") {
+        po::positional_options_description pos;
+        pos.add("index", 1).add("out", 1);
+        po::store(po::command_line_parser(subargs).options(compress_desc).positional(pos).run(), vm);
+        po::notify(vm);
+        string indexFilename = vm["index"].as<string>();
+        string compressedFilename = vm["out"].as<string>();
+        string dev_list_str = vm["dev-list"].as<string>();
+        vector<unsigned> dev_list;
+        try {
+            dev_list = parse_dev_list(dev_list_str);
+        } catch (const std::invalid_argument &e) {
+            std::cerr << "Error parsing device list: " << e.what() << "\n";
+            return 1;
+        }
+        final_ns::Compressor compressor(indexFilename, dev_list);
+        compressor.saveIndex(compressedFilename);
     } else {
         std::cerr << "Error: Unknown subcommand: " << subcommand << "\n";
-        std::cerr << "Use 'build' or 'search'\n";
+        std::cerr << "Use 'build' or 'search' or 'compress'\n";
         return 1;
     }
 

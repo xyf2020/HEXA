@@ -17,7 +17,7 @@
 #include "random_utils.h"
 
 namespace final_ns {
-    constexpr unsigned REACH_LIMIT=4;
+    constexpr unsigned REACH_LIMIT = 4;
 
     using std::tuple;
 
@@ -38,7 +38,11 @@ namespace final_ns {
             read(dim);
             read(out_degree);
             read(n_total_postlist);
-            read(ext_degree);
+            read(is_compressed);
+            if (is_compressed != 0) {
+                std::cerr << "Err!" << std::endl;
+                std::terminate();
+            }
             graph_to_node_offset.resize(nGraph + 1);
             graph_to_node_offset[0] = 0;
             for (unsigned i = 0; i < nGraph; ++i) {
@@ -81,13 +85,6 @@ namespace final_ns {
             read(t);
             eps_by_sec_graph_pst_linear.resize(t);
             in.read((char *) eps_by_sec_graph_pst_linear.data(), sizeof(unsigned) * t);
-            if (ext_degree) {
-                extAdj.resize((size_t) n * ext_degree);
-                in.read((char *) extAdj.data(), sizeof(unsigned) * extAdj.size());
-                std::cout << "#extended edge: " << extAdj.size() - std::count(extAdj.begin(), extAdj.end(), ~0u)
-                          << std::endl;
-            }
-
             in.read((char *) &t, 1);
             if (!in.eof()) {
                 throw std::runtime_error("this should end here");
@@ -143,9 +140,9 @@ namespace final_ns {
         for (unsigned i = 0; i < nGraph; ++i) {
             maxGraph = std::max(maxGraph, graph_to_node_offset[i + 1] - graph_to_node_offset[i]);
         }
-        visitedTables = (VisitedTableUM *) malloc(sizeof(VisitedTableUM) * omp_get_max_threads());
+        visitedTables = (VisitedTableNUM *) malloc(sizeof(VisitedTableNUM) * omp_get_num_procs());
         for (unsigned i = 0; i < omp_get_max_threads(); ++i) {
-            new(visitedTables + i) VisitedTableUM(n); // 这里是n
+            new(visitedTables + i) VisitedTableNUM(n, numa_node_of_cpu(i)); // 这里是n
         }
         timer.stop();
         std::cout << "load done, time: " << timer.formatted_time() << std::endl;
@@ -171,7 +168,7 @@ namespace final_ns {
             fQuery = const_cast<float *>(query);
         }
         __builtin_prefetch(graphCentroidsPower.data(), 0, 3);
-        auto &visitedTable = visitedTables[omp_get_thread_num()];
+        auto &visitedTable = visitedTables[sched_getcpu()];
         vector<pair<float, unsigned >> topDist(nGraph);
         for (unsigned i = 0; i < nGraph; ++i) {
             __m128 r = _mm_setzero_ps();
@@ -504,7 +501,7 @@ namespace final_ns {
         }
         auto fstGraph = topDist.front().second;
         auto scdGraph = topDist[1].second;
-        auto &visitedTable = visitedTables[omp_get_thread_num()];
+        auto &visitedTable = visitedTables[sched_getcpu()];
         vector<vector<pair<res_t, int>>> works(topDist.size());
         vector<unsigned> tmp_vec2;
         tmp_vec2.reserve(out_degree);

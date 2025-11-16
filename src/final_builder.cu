@@ -19,10 +19,9 @@
 namespace final_ns {
     template<typename vec_t>
     IndexBuilder<vec_t>::IndexBuilder(const string &dataFilename, unsigned nGraph, unsigned elePerPostList,
-                                      unsigned out_degree, const vector<unsigned> &dev_list, float maxAlpha,
-                                      unsigned ext_degree): dataFilename(dataFilename), nGraph(nGraph),
-                                                            elePerPostList(elePerPostList), dev_list(dev_list),
-                                                            out_degree(out_degree), ext_degree(ext_degree) {
+                                      unsigned out_degree, const vector<unsigned> &dev_list, float maxAlpha)
+            : dataFilename(dataFilename), nGraph(nGraph), elePerPostList(elePerPostList), dev_list(dev_list),
+              out_degree(out_degree) {
         FileVectorReader<vec_t> reader(dataFilename);
         dim = reader.getDim();
         n = reader.getN();
@@ -125,9 +124,6 @@ namespace final_ns {
         timer.start();
         adjValues.resize(nGraph);
         adjOffsets.resize(nGraph);
-        if (ext_degree) {
-            extAdj.resize(nGraph);
-        }
         eps_by_sec_graph.resize(nGraph);
         n_postlist_per_graph.resize(nGraph);
 #pragma omp parallel for
@@ -253,7 +249,7 @@ namespace final_ns {
                 for (unsigned i = 0; i < n_postlist; ++i) {
                     eps.resize(new_postlist_to_local_node_offset[i + 1], i);
                 }
-                gnnDescent.nsgPruning(eps.data(), 2, true, ext_degree > 0 && ext_degree < out_degree / 2);
+                gnnDescent.nsgPruning(eps.data(), 2, true, false);
                 {
                     // 之前计算得到的secNearGraph数组按照原始顺序，下面将其中的元素提取出来，按照当前graph的local顺序排列，得到当前local中的secNearGraph
                     vector<vector<unsigned>> sec_near_of_graph_local(nGraph);
@@ -352,10 +348,6 @@ namespace final_ns {
                 adjOffsets[g].resize(nodes.size() + 1);
                 gnnDescent.nsgPruningSync();
                 gnnDescent.getOffsetIndexedGraph(adjValues[g], adjOffsets[g].data(), n_postlist);
-                if (ext_degree) {
-                    extAdj[g].resize(ext_degree * nodes.size());
-                    gnnDescent.getExtGraph(ext_degree, extAdj[g].data());
-                }
                 vector<unsigned> new_to_old(nodes.size(), ~0u), old_to_new(nodes.size(), ~0u);
                 unsigned p1 = 0, p2 = n_postlist;
                 std::iota(new_to_old.data(), new_to_old.data() + n_postlist, 0);
@@ -458,7 +450,7 @@ namespace final_ns {
         write(dim);
         write(out_degree);
         write(n_total_postlist);
-        write(ext_degree);
+        write((int)0); // 表示这个是没有经过压缩的
         auto p1 = out.tellp();
         // 下面写入nGraph个数字，表示每个图有多少个node
         for (unsigned i = 0; i < nGraph; ++i) {
@@ -505,11 +497,6 @@ namespace final_ns {
         write((unsigned) eps_by_sec_graph_pst_linear.size());
         out.write((const char *) eps_by_sec_graph_pst_linear.data(),
                   sizeof(unsigned) * eps_by_sec_graph_pst_linear.size());
-        if (ext_degree) {
-            for (const auto &x: extAdj) {
-                out.write((const char *) x.data(), sizeof(unsigned) * x.size());
-            }
-        }
         out.flush();
         out.seekp(0, out.end);
         std::cout << "save index done, file size: " << (double) (out.tellp() / 1024) / 1024 / 1024 << "GB" << std::endl;
