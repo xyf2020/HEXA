@@ -545,7 +545,7 @@ namespace gnn_descent {
         curandStatePhilox4_32_10_t state;
         int idx = threadIdx.x + threadIdx.y * blockDim.x + blockIdx.x * blockDim.x * blockDim.y;
         curand_init(seed, idx, 1, &state);
-        return (unsigned) (((float) node_num) * curand_uniform(&state)) % node_num;
+        return ((unsigned) (((float) node_num) * curand_uniform(&state)) % node_num);
     }
 
 // Initialize the graph index using the GPU
@@ -556,19 +556,49 @@ namespace gnn_descent {
         __shared__ half shared_vec[MAX_DIM];
         __shared__ unsigned shared_nei[MAX_K];
         __shared__ float shared_dist[MAX_K];
+        curandStatePhilox4_32_10_t state;
         unsigned bid = blockIdx.x, laneid = threadIdx.x, tid = threadIdx.x + threadIdx.y * blockDim.x;
         for (unsigned i = tid; i < dim; i += blockDim.x * blockDim.y) {
             shared_vec[i] = data[bid * dim + i];
         }
         float pw = data_power[bid];
+        uint64_t seed = clock() * (unsigned long long) (bid + 1)*(tid+1);
+        curand_init(seed, tid, 1, &state);
         for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
-            unsigned nb = cinn_nvgpu_uniform_random(clock() * (unsigned long long) bid,
-                                                    node_num - 1); // (K = 32 * n, is this assumption correct?)
+            unsigned nb = ((unsigned) (((float) (node_num-1)) * curand_uniform(&state)) % (node_num-1)); // (K = 32 * n, is this assumption correct?)
             nb += nb >= bid;
-            graph[bid * K + i] = nb;
             shared_nei[i] = nb;
             if (i < NUM_ITER(K, 8)) {
                 nei_visit[bid * NUM_ITER(K, 8) + i] = 0;
+            }
+        }
+        __syncthreads();
+        if (threadIdx.y == 0) {
+            unsigned r_data[NUM_ITER(MAX_K, 32)];
+            for (unsigned i = laneid; i < K; i += 32) {
+                r_data[i / 32] = shared_nei[i];
+            }
+            for (unsigned i = 1; i < K; ++i) {
+                while (true) {
+                    unsigned val = __shfl_sync(~0u, r_data[i / 32], i % 32, 32);
+                    bool flag = false;
+                    for (unsigned j = laneid; j < i; j += 32) {
+                        if (r_data[j / 32] == val) {
+                            flag = true;
+                        }
+                    }
+                    if (__any_sync(~0u, flag)) {
+                        if (laneid == i % 32) {
+                            r_data[i / 32] = ((unsigned) (((float) (node_num-1)) * curand_uniform(&state)) % (node_num-1));
+                            r_data[i / 32] += r_data[i / 32] >= bid;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+            }
+            for (unsigned i = laneid; i < K; i += 32) {
+                shared_nei[i] = r_data[i / 32];
             }
         }
         __syncthreads();
@@ -590,6 +620,7 @@ namespace gnn_descent {
         __syncthreads();
         for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
             nei_distance[bid * K + i] = shared_dist[i];
+            graph[bid * K + i] = shared_nei[i];
         }
     }
 
@@ -1434,12 +1465,13 @@ General process:
         __syncthreads();
         bitonic_sort(dup_num, new_list_shared, new_dist_shared, block);
         for (unsigned i = tid + 1; i < dup_num; i += block.size()) {
-            if (new_list_shared[i] == new_list_shared[i - 1] || new_list_shared[i] == bid) {
+            if (new_list_shared[i] == new_list_shared[i - 1] || new_list_shared[i] == bid ||
+                new_list_shared[i] >= gridDim.x) {
                 new_list2[i] = K;
                 new_dist_shared[i] = INF_DIS;
             }
         }
-        if (tid == 0 && new_list_shared[0] == bid) {
+        if (tid == 0 && (new_list_shared[0] == bid || new_list_shared[0] >= gridDim.x)) {
             new_list2[0] = K;
             new_dist_shared[0] = INF_DIS;
         }
@@ -1624,9 +1656,11 @@ The main processes are as follows:
 
         unsigned samp_id = graph[bid * K + tmp_it];
         if (threadIdx.y % 4 < 2) { //0 1 4 5 7 8 12 13
-            new_list_shared[tid] = graph[samp_id * K + laneid + (threadIdx.y % 4) * 32];
+            new_list_shared[tid] = (laneid + (threadIdx.y % 4) * 32 < K) ? graph[samp_id * K + laneid +
+                                                                                 (threadIdx.y % 4) * 32] : ~0u;
         } else {
-            new_list_shared[tid] = reverse_graph[samp_id * K + cinn_nvgpu_uniform_random(clock(), K)];
+            new_list_shared[tid] = (laneid + (threadIdx.y % 4 - 2) * 32 < min(K, reverse_num[samp_id])) ? reverse_graph[
+                    samp_id * K + laneid + (threadIdx.y % 4 - 2) * 32] : ~0u;
         }
 
         // sort (and remove duplicates)
@@ -1640,12 +1674,11 @@ The main processes are as follows:
         bitonic_sort(K, new_list2, block);
 
         for (unsigned i = tid + 1; i < MAX_P; i += block.size()) {
-            new_dist_shared[i] = ((new_list_shared[i] == new_list_shared[i - 1]) ? INF_DIS : ((new_list_shared[i] ==
-                                                                                               bid)
-                                                                                              ? INF_DIS : 0.0f));
+            new_dist_shared[i] = (new_list_shared[i] == new_list_shared[i - 1] || new_list_shared[i] == bid ||
+                                  new_list_shared[i] >= gridDim.x) ? INF_DIS : 0.0f;
         }
         if (tid == 0) {
-            new_dist_shared[0] = (new_list_shared[0] != bid) ? 0 : INF_DIS;
+            new_dist_shared[0] = (new_list_shared[0] == bid || new_list_shared[0] >= gridDim.x) ? INF_DIS : 0.0f;
         }
         __syncthreads();
         for (unsigned i = tid; i < MAX_P; i += block.size()) {
