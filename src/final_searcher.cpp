@@ -39,10 +39,7 @@ namespace final_ns {
             read(out_degree);
             read(n_total_postlist);
             read(is_compressed);
-            if (is_compressed != 0) {
-                std::cerr << "Err!" << std::endl;
-                std::terminate();
-            }
+            std::cout << "is_compressed: " << is_compressed << std::endl;
             graph_to_node_offset.resize(nGraph + 1);
             graph_to_node_offset[0] = 0;
             for (unsigned i = 0; i < nGraph; ++i) {
@@ -65,11 +62,14 @@ namespace final_ns {
             for (unsigned i = 0; i < nGraph; ++i) {
                 adjOffsets[i].resize(graph_to_node_offset[i + 1] - graph_to_node_offset[i] + 1);
                 in.read((char *) adjOffsets[i].data(), sizeof(unsigned) * adjOffsets[i].size());
+                adjValues[i].reserve(adjOffsets[i].back()+8);
                 adjValues[i].resize(adjOffsets[i].back());
                 in.read((char *) adjValues[i].data(), adjValues[i].size() * sizeof(unsigned));
                 tmp_c += adjOffsets[i].back();
             }
-            std::cout << "average out degree: " << tmp_c / n << std::endl;
+            if(!is_compressed) {
+                std::cout << "average out degree: " << tmp_c / n << std::endl;
+            }
             graphCentroidsPower.resize(nGraph);
 #pragma omp parallel for
             for (unsigned i = 0; i < nGraph; ++i) {
@@ -85,8 +85,17 @@ namespace final_ns {
             read(t);
             eps_by_sec_graph_pst_linear.resize(t);
             in.read((char *) eps_by_sec_graph_pst_linear.data(), sizeof(unsigned) * t);
+            if (is_compressed) {
+                read(t);
+                directs.resize(t);
+                in.read((char *) directs.data(), sizeof(HufDirectNode) * t);
+                read(t);
+                hufNodes.resize(t);
+                in.read((char *) hufNodes.data(), sizeof(HufNode) * t);
+            }
             in.read((char *) &t, 1);
             if (!in.eof()) {
+                std::cerr<<"this should end here"<<std::endl;
                 throw std::runtime_error("this should end here");
             }
         }
@@ -153,6 +162,32 @@ namespace final_ns {
     IndexSearcher<vec_t, res_t, distanceType>::postlistGraphSearch(const vec_t *query, unsigned int K, unsigned gLook,
                                                                    unsigned pLook, unsigned efSearch,
                                                                    std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans) {
+        if (is_compressed) {
+            _postlistGraphSearch<true>(query, K, gLook, pLook, efSearch, ans);
+        } else {
+            _postlistGraphSearch<false>(query, K, gLook, pLook, efSearch, ans);
+        }
+    }
+
+
+    template<typename vec_t, typename res_t, DistanceType distanceType>
+    void IndexSearcher<vec_t, res_t, distanceType>::graphSearch(const vec_t *query, unsigned int K, unsigned efSearch,
+                                                                unsigned gLook,
+                                                                std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans) {
+        if (is_compressed) {
+            _graphSearch<true>(query, K, efSearch, gLook, ans);
+        } else {
+            _graphSearch<false>(query, K, efSearch, gLook, ans);
+        }
+    }
+
+
+    template<typename vec_t, typename res_t, DistanceType distanceType>
+    template<bool IS_COMPRESSED>
+    void
+    IndexSearcher<vec_t, res_t, distanceType>::_postlistGraphSearch(const vec_t *query, unsigned int K, unsigned gLook,
+                                                                    unsigned pLook, unsigned efSearch,
+                                                                    std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans) {
         __builtin_prefetch(graphCentroids, 0, 3);
         float *fQuery;
         if constexpr (!std::is_same_v<vec_t, float>) {
@@ -276,12 +311,12 @@ namespace final_ns {
         std::priority_queue<tuple<res_t, int, int>, vector<tuple<res_t, int, int>>, std::greater<tuple<res_t, int, int>>> glb_work; // 小顶堆
         PRIORITY_QUEUE_RESERVE(glb_work, efSearch);
         vector<unsigned> tmp_vec2;
-        tmp_vec2.reserve(out_degree);
+        tmp_vec2.reserve(out_degree + 1);
         vector<const vec_t *> gDatas;
         gDatas.reserve(topDist.size());
         for (unsigned i = 0; i < topDist.size(); ++i) {
             auto g = topDist[i].second;
-            auto gData = data + (size_t) dim * graph_to_node_offset[g];
+            const auto *gData = data + (size_t) dim * graph_to_node_offset[g];
             gDatas.emplace_back(gData);
             auto &work = works[i];
             const auto adjVal = adjValues[g].data();
@@ -332,21 +367,48 @@ namespace final_ns {
                         *it = work.back();
                     }
                 }
-                auto t0 = adjOff[e.second];
-                auto t1 = adjOff[e.second + 1];
-                __builtin_prefetch(gData + (size_t) dim * adjVal[t0 + 1]);
                 work.pop_back();
-                for (unsigned j = t0; j < t1; ++j) {
-                    auto nb = adjVal[j];
-                    if (j + 2 < t1) {
-                        __builtin_prefetch(gData + (size_t) dim * adjVal[j + 2]);
+                if constexpr (IS_COMPRESSED) {
+                    __builtin_prefetch((const char *) tmp_vec2.data(), 1, 3);
+                    const auto *p = adjVal + adjOff[e.second];
+                    unsigned n_nb = p[0];
+                    unsigned n0 = n_nb & ((1u << 25) - 1);
+                    n_nb >>= 25u;
+                    ++p;
+                    tmp_vec2.clear();
+                    if (!visitedTable.checkAndSet(n0 + s)) {
+                        tmp_vec2.emplace_back(n0);
+                        __builtin_prefetch(gData + (size_t) dim * n0);
                     }
-                    if (!visitedTable.checkAndSet(nb + s)) {
+                    decode(n0, p, n_nb, tmp_vec2, visitedTable, s, gData);
+                    for (unsigned j = 0; j < tmp_vec2.size(); ++j) {
+                        auto nb = tmp_vec2[j];
+                        if (j + 2 < tmp_vec2.size()) {
+                            __builtin_prefetch(gData + (size_t) dim * tmp_vec2[j + 2]);
+                        }
                         res_t dst = querier(gData + (size_t) nb * dim);
                         work.emplace_back(dst, nb);
                         if (dst < bestDist) {
                             bestDist = dst;
                             reachBest = 0;
+                        }
+                    }
+                } else {
+                    auto t0 = adjOff[e.second];
+                    auto t1 = adjOff[e.second + 1];
+                    __builtin_prefetch(gData + (size_t) dim * adjVal[t0 + 1]);
+                    for (unsigned j = t0; j < t1; ++j) {
+                        auto nb = adjVal[j];
+                        if (j + 2 < t1) {
+                            __builtin_prefetch(gData + (size_t) dim * adjVal[j + 2]);
+                        }
+                        if (!visitedTable.checkAndSet(nb + s)) {
+                            res_t dst = querier(gData + (size_t) nb * dim);
+                            work.emplace_back(dst, nb);
+                            if (dst < bestDist) {
+                                bestDist = dst;
+                                reachBest = 0;
+                            }
                         }
                     }
                 }
@@ -383,24 +445,38 @@ namespace final_ns {
             unsigned g = topDist[l].second;
             unsigned s = graph_to_node_offset[g];
             const auto adjVal = adjValues[g].data();
-            unsigned t0 = adjOffsets[g][std::get<2>(e)];
-            unsigned t1 = adjOffsets[g][std::get<2>(e) + 1];
-
             tmp_vec2.clear();
             __builtin_prefetch((const char *) tmp_vec2.data(), 1, 3);
-            for (unsigned j = t0; j < t1; ++j) {
-                auto nb = adjVal[j];
-                if (!visitedTable.checkAndSet(nb + s)) {
-                    tmp_vec2.emplace_back(nb);
-                    if (tmp_vec2.size() <= 2) {
-                        __builtin_prefetch(gDatas[l] + (size_t) nb * dim, 0, 3);
+            if constexpr (IS_COMPRESSED) {
+                const auto adjOff = adjOffsets[g].data();
+                const unsigned row = std::get<2>(e);
+                const unsigned *p = adjVal + adjOff[row];
+                unsigned header = p[0];
+                unsigned nb0 = header & ((1u << 25u) - 1u);
+                unsigned n_follow = header >> 25u;
+                ++p;
+                if (!visitedTable.checkAndSet(nb0 + s)) {
+                    __builtin_prefetch(gDatas[l] + (size_t) nb0 * dim, 0, 3);
+                    tmp_vec2.emplace_back(nb0);
+                }
+                decode(nb0, p, n_follow, tmp_vec2, visitedTable, s, gDatas[l]);
+            } else {
+                unsigned t0 = adjOffsets[g][std::get<2>(e)];
+                unsigned t1 = adjOffsets[g][std::get<2>(e) + 1];
+                for (unsigned j = t0; j < t1; ++j) {
+                    auto nb = adjVal[j];
+                    if (!visitedTable.checkAndSet(nb + s)) {
+                        tmp_vec2.emplace_back(nb);
+                        if (tmp_vec2.size() <= 2) {
+                            __builtin_prefetch(gDatas[l] + (size_t) nb * dim, 0, 3);
+                        }
                     }
                 }
             }
             for (unsigned j = 0; j < tmp_vec2.size(); ++j) {
                 auto nb = tmp_vec2[j];
                 if (j + 2 < tmp_vec2.size()) {
-                    __builtin_prefetch(gDatas[j] + (size_t) dim * tmp_vec2[j + 2], 0, 3);
+                    __builtin_prefetch(gDatas[l] + (size_t) dim * tmp_vec2[j + 2], 0, 3);
                 }
                 res_t dst = querier(gDatas[l] + (size_t) nb * dim);
                 if (dst < glb_cdd.top().first) {
@@ -435,10 +511,11 @@ namespace final_ns {
     }
 
     template<typename vec_t, typename res_t, DistanceType distanceType>
+    template<bool IS_COMPRESSED>
     void
-    IndexSearcher<vec_t, res_t, distanceType>::graphSearch(const vec_t *query, unsigned int K, unsigned int efSearch,
-                                                           unsigned int gLook,
-                                                           std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans) {
+    IndexSearcher<vec_t, res_t, distanceType>::_graphSearch(const vec_t *query, unsigned int K, unsigned int efSearch,
+                                                            unsigned int gLook,
+                                                            std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans) {
         __builtin_prefetch(graphCentroids, 0, 3);
         float *fQuery;
         if constexpr (!std::is_same_v<vec_t, float>) {
@@ -561,20 +638,33 @@ namespace final_ns {
                     *it = work.back();
                 }
                 work.pop_back();
-
-                tmp_vec2.clear();
                 __builtin_prefetch((const char *) tmp_vec2.data(), 1, 3);
-                for (unsigned j = adjOff[e.second]; j < adjOff[e.second + 1]; ++j) {
-                    auto nb = adjVal[j];
-                    if (!visitedTable.checkAndSet(nb + s)) {
-                        tmp_vec2.emplace_back(nb);
-                        if (tmp_vec2.size() <= 2) {
-                            __builtin_prefetch((const char *) (gData + (size_t) nb * dim), 0, 3);
+                tmp_vec2.clear();
+                if constexpr (IS_COMPRESSED) {
+                    const unsigned *p = adjVal + adjOff[e.second];
+                    unsigned header = p[0];
+                    unsigned nb0 = header & ((1u << 25u) - 1u);
+                    unsigned n_follow = header >> 25u;
+                    ++p;
+                    if (!visitedTable.checkAndSet(nb0 + s)) {
+                        tmp_vec2.emplace_back(nb0);
+                        __builtin_prefetch((const char *) (gData + (size_t) nb0 * dim), 0, 3);
+                    }
+                    decode(nb0, p, n_follow, tmp_vec2, visitedTable, s, gData);
+                } else {
+                    for (unsigned j = adjOff[e.second]; j < adjOff[e.second + 1]; ++j) {
+                        auto nb = adjVal[j];
+                        if (!visitedTable.checkAndSet(nb + s)) {
+                            tmp_vec2.emplace_back(nb);
+                            if (tmp_vec2.size() <= 2) {
+                                __builtin_prefetch((const char *) (gData + (size_t) nb * dim), 0, 3);
+                            }
                         }
                     }
                 }
                 for (auto j = 0; j < tmp_vec2.size(); ++j) {
                     const auto nb = tmp_vec2[j];
+                    assert(nb + s < graph_to_node_offset[g + 1]);
                     if (j + 2 < tmp_vec2.size()) {
                         __builtin_prefetch((const char *) (gData + (size_t) tmp_vec2[j + 2] * dim), 0, 3);
                     }
@@ -619,16 +709,30 @@ namespace final_ns {
             unsigned g = topDist[l].second;
             unsigned s = graph_to_node_offset[g];
             const auto adjVal = adjValues[g].data();
-            unsigned t1 = adjOffsets[g][std::get<2>(e) + 1];
 
-            tmp_vec2.clear();
             __builtin_prefetch(tmp_vec2.data(), 1, 3);
-            for (unsigned j = adjOffsets[g][std::get<2>(e)]; j < t1; ++j) {
-                auto nb = adjVal[j];
-                if (!visitedTable.checkAndSet(nb + s)) {
-                    tmp_vec2.emplace_back(nb);
-                    if (tmp_vec2.size() <= 2) {
-                        __builtin_prefetch(gDatas[l] + (size_t) nb * dim, 0, 3);
+            tmp_vec2.clear();
+            if constexpr (IS_COMPRESSED) {
+                const unsigned row = std::get<2>(e);
+                const unsigned *p = adjVal + adjOffsets[g][row];
+                unsigned header = p[0];
+                unsigned nb0 = header & ((1u << 25u) - 1u);
+                unsigned n_follow = header >> 25u;
+                ++p;
+                if (!visitedTable.checkAndSet(nb0 + s)) {
+                    tmp_vec2.emplace_back(nb0);
+                    __builtin_prefetch(gDatas[l] + (size_t) nb0 * dim, 0, 3);
+                }
+                decode(nb0, p, n_follow, tmp_vec2, visitedTable, s, gDatas[l]);
+            } else {
+                unsigned t1 = adjOffsets[g][std::get<2>(e) + 1];
+                for (unsigned j = adjOffsets[g][std::get<2>(e)]; j < t1; ++j) {
+                    auto nb = adjVal[j];
+                    if (!visitedTable.checkAndSet(nb + s)) {
+                        tmp_vec2.emplace_back(nb);
+                        if (tmp_vec2.size() <= 2) {
+                            __builtin_prefetch(gDatas[l] + (size_t) nb * dim, 0, 3);
+                        }
                     }
                 }
             }
@@ -669,7 +773,12 @@ namespace final_ns {
         visitedTable.reset();
     }
 
-#define VECTOR_TYPE_RES_TYPE_DIST_TYPE_FUNC(name, vec_t, res_t, distType) template class IndexSearcher<vec_t,res_t,distType>;
+#define VECTOR_TYPE_RES_TYPE_DIST_TYPE_FUNC(name, vec_t, res_t, distType) \
+    template class IndexSearcher<vec_t,res_t,distType>;                   \
+    template void  IndexSearcher<vec_t,res_t,distType>::_graphSearch<true>(const vec_t *query, unsigned int K, unsigned int efSearch, unsigned int gLook, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans);\
+    template void  IndexSearcher<vec_t,res_t,distType>::_graphSearch<false>(const vec_t *query, unsigned int K, unsigned int efSearch, unsigned int gLook, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans); \
+    template void  IndexSearcher<vec_t,res_t,distType>::_postlistGraphSearch<true>(const vec_t *query, unsigned int K, unsigned int gLook, unsigned int pLook, unsigned int efSearch, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans); \
+    template void IndexSearcher<vec_t,res_t,distType>::_postlistGraphSearch<false>(const vec_t *query, unsigned int K, unsigned int gLook, unsigned int pLook, unsigned int efSearch, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans);
 
 #include "definition_list.h"
 

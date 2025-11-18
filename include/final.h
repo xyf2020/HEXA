@@ -16,31 +16,31 @@
 namespace final_ns {
     using std::string, std::vector;
     constexpr unsigned N_DIRECT_MAP = 10;
-    static_assert(N_DIRECT_MAP <= 32);
+    static_assert(N_DIRECT_MAP <= 16);
 // 如果当前HufNode不在直接映射数组中：
     // 如果is_leaf为1，表示已经走到了叶子节点，那么value就是实际的差分
     // 如果is_leaf为0，表示当前节点不是叶子，需要继续向下走。下一个bit如果是0，就走左孩子，反之走右孩子。左孩子就在当前节点的下一个
     struct HufNode {
         uint32_t is_leaf: 1;
-        union{
-            struct{
-                uint32_t value:31;
-            }leaf;
-            struct{
-                uint32_t right:31;
-            }non_leaf;
+        union {
+            struct {
+                uint32_t value: 31;
+            } leaf;
+            struct {
+                uint32_t right: 31;
+            } non_leaf;
         };
     };
     struct HufDirectNode {
         uint64_t is_leaf: 1;
         union {
             struct {
-                uint64_t left: 31;
-                uint64_t right: 32;
-            } leaf;
-            struct {
                 uint64_t go_back: 31;
                 uint64_t value: 32;
+            } leaf;
+            struct {
+                uint64_t left: 31;
+                uint64_t right: 32;
             } non_leaf;
         };
     };
@@ -167,6 +167,8 @@ namespace final_ns {
         VisitedTableNUM *visitedTables = 0;
         vector<unsigned> eps_by_sec_graph; // 尺寸nGraph*nGraph, 每个graph内，如果距离每个graph第二近，推荐的entrypoint。注意这里是graph内的local id
         vector<unsigned> eps_by_sec_graph_pst_linear;
+        vector<HufDirectNode> directs;
+        vector<HufNode> hufNodes;
     private:
         // 步骤1：定义判断是否为std::tuple的traits
         template<typename T>
@@ -184,6 +186,73 @@ namespace final_ns {
                 return std::get<0>(a) > std::get<0>(b);
             }
         };
+
+        template<bool is_compressed>
+        void _postlistGraphSearch(const vec_t *query, unsigned int K, unsigned gLook, unsigned pLook, unsigned efSearch,
+                                  std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans);
+
+        template<bool is_compressed>
+        void _graphSearch(const vec_t *query, unsigned int K, unsigned efSearch, unsigned gLook,
+                          std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans);
+
+        // 调用的时候首先在函数外部解析第一个邻居，然后把剩下的编码传入
+        inline void decode(unsigned start, const unsigned *codes, unsigned n_nb, vector<unsigned> &nb_list,
+                           VisitedTableNUM &visited, unsigned graph_offset, const vec_t *gdata) {
+            uint64_t cur_word = (reinterpret_cast<uintptr_t>(codes) % 2) ? ((uint64_t) codes[0] |
+                                                                            (((uint64_t) codes[1]) << 32u))
+                                                                         : (*((uint64_t *) codes));
+            unsigned cur_valid_bits = 64;
+            unsigned next_word = 2;
+            auto next_bit = [&]() {
+                uint8_t ans = cur_word & 1;
+                cur_word >>= 1;
+                if ((--cur_valid_bits) <= 32) [[unlikely]] {
+                    cur_word |= ((uint64_t) (codes[next_word++])) << cur_valid_bits;
+                    cur_valid_bits += 32;
+                }
+                return ans;
+            };
+            for (unsigned i = 0; i < n_nb; ++i) {
+                unsigned nb;
+                auto dNode = directs[cur_word & ((1 << N_DIRECT_MAP) - 1u)];
+                if (dNode.is_leaf) [[likely]]{
+                    cur_word = cur_word >> (N_DIRECT_MAP - dNode.leaf.go_back);
+                    cur_valid_bits -= (N_DIRECT_MAP - dNode.leaf.go_back);
+                    if (cur_valid_bits <= 32)  {
+                        cur_word |= ((uint64_t) (codes[next_word++])) << cur_valid_bits;
+                        cur_valid_bits += 32;
+                    }
+                    nb = dNode.leaf.value;
+                } else {
+                    cur_word = cur_word >> N_DIRECT_MAP;
+                    cur_valid_bits -= N_DIRECT_MAP;
+                    if (cur_valid_bits <= 32) {
+                        cur_word |= ((uint64_t) (codes[next_word++])) << cur_valid_bits;
+                        cur_valid_bits += 32;
+                    }
+                    unsigned node_idx;
+                    if (next_bit()) {
+                        node_idx = dNode.non_leaf.right;
+                    } else {
+                        node_idx = dNode.non_leaf.left;
+                    }
+                    auto hNode = hufNodes[node_idx];
+                    while (!hNode.is_leaf) {
+                        node_idx = next_bit() ?hNode.non_leaf.right : node_idx+1;
+                        hNode = hufNodes[node_idx];
+                    }
+                    nb = hNode.leaf.value;
+                }
+                nb += start;;
+                start = nb;
+                if (!visited.checkAndSet(nb + graph_offset)) {
+                    nb_list.push_back(nb);
+                    if (nb_list.size() < 2)[[unlikely]]{
+                        __builtin_prefetch(gdata + (size_t) dim * nb);
+                    }
+                }
+            }
+        }
     };
 }
 

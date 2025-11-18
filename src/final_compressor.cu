@@ -29,7 +29,11 @@ namespace final_ns {
         for (unsigned i = gid; i < n; i += gridDim.x * blockDim.x * blockDim.y) {
             unsigned st = offsets[i] + 1, ed = offsets[i + 1];
             for (unsigned j = st; j < ed; ++j) {
+                if(values[j]<=values[j-1] || values[j]>=n){
+                    printf("ERR! %d: %d, %d\n",i,values[j-1],values[j]);
+                }
                 unsigned gap = values[j] - values[j - 1];
+                if (gap == 0) {printf("!"); continue; }
                 if (gap <= MAX_LOCAL) {
                     if (lc_cnt[gap - 1] < 255) {
                         ++lc_cnt[gap - 1];
@@ -113,7 +117,8 @@ namespace final_ns {
             CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_cnt_list[i], sizeof(size_t) * (maxGraphSize + 100)));
             CHECK_CUDA_RETURN_CODE(
                     cudaMemsetAsync(dev_cnt_list[i], 0, sizeof(size_t) * (maxGraphSize + 100), streams[i]));
-            CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_adj_values_list[i], sizeof(unsigned) * (maxGraphSize + 100) * out_degree));
+            CHECK_CUDA_RETURN_CODE(
+                    cudaMalloc(&dev_adj_values_list[i], sizeof(unsigned) * (maxGraphSize + 100) * out_degree));
             CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_adj_offsets_list[i], sizeof(unsigned) * (maxGraphSize + 100)));
             cudaDeviceProp prop;
             cudaGetDeviceProperties(&prop, dev_list[i]);
@@ -212,7 +217,7 @@ namespace final_ns {
             pq.emplace(x.first + y.first, tp);
             ++tp;
         }
-        vector<unsigned> diff2code(maxDiff + 1);
+        vector<uint64_t> diff2code(maxDiff + 1);
         vector<unsigned> diff2codeLen(maxDiff + 1);
         for (unsigned i = 0; i <= maxDiff; ++i) {
             diff2code[i] = 0u;
@@ -226,7 +231,7 @@ namespace final_ns {
         } else {
             struct Item {
                 unsigned node;
-                unsigned code;
+                uint64_t code;
                 unsigned depth;
             };
             std::stack<Item> st;
@@ -240,26 +245,27 @@ namespace final_ns {
                     diff2codeLen[hNodes[node].val] = it.depth;
                 } else {
                     if (hNodes[node].right != ~0u)
-                        st.push({hNodes[node].right, it.code | (1u << it.depth), it.depth + 1});
+                        st.push({hNodes[node].right, it.code | (uint64_t(1) << it.depth), it.depth + 1});
                     if (hNodes[node].left != ~0u) st.push({hNodes[node].left, it.code, it.depth + 1});
                 }
             }
         }
         {
-            unsigned mi=~0u;
-            unsigned t=0,mx=0;
-            size_t s=0;
-            double exp_bits=0;
+            unsigned mi = ~0u;
+            unsigned t = 0, mx = 0;
+            size_t s = 0;
+            double exp_bits = 0;
             for (unsigned i = 0; i <= maxDiff; ++i) {
-                if(diff2codeLen[i]){
+                if (diff2codeLen[i]) {
                     ++t;
-                    mi=std::min(diff2codeLen[i],mi);
-                    mx=std::max(diff2codeLen[i],mx);
-                    s+=diff2codeLen[i];
-                    exp_bits+=hst_cnt_list[0][i] * diff2codeLen[i] / (double)pq.top().first;
+                    mi = std::min(diff2codeLen[i], mi);
+                    mx = std::max(diff2codeLen[i], mx);
+                    s += diff2codeLen[i];
+                    exp_bits += hst_cnt_list[0][i] * diff2codeLen[i] / (double) pq.top().first;
                 }
             }
-            std::cout<<"#differ: "<<t<<", avg bits: "<<(double)s/t<<", max bits: "<<mx<<", min bits: "<<mi<<", exp bits: "<<exp_bits<<std::endl;
+            std::cout << "#differ: " << t << ", avg bits: " << (double) s / t << ", max bits: " << mx << ", min bits: "
+                      << mi << ", exp bits: " << exp_bits << std::endl;
         }
         {
             std::vector<unsigned> id_map(hNodes.size(), ~0u);
@@ -277,7 +283,7 @@ namespace final_ns {
                 unsigned nid = root;
                 unsigned depth = 0;
                 while (depth < N_DIRECT_MAP && !is_leaf_node(nid)) {
-                    unsigned bit = (pfx >> (N_DIRECT_MAP - 1 - depth)) & 1u;
+                    unsigned bit = (pfx >> depth) & 1u;
                     nid = bit ? hNodes[nid].right : hNodes[nid].left;
                     ++depth;
                 }
@@ -327,12 +333,12 @@ namespace final_ns {
                 final_ns::HufDirectNode dn{};
                 if (direct_is_leaf[pfx]) {
                     dn.is_leaf = 1;
-                    dn.non_leaf.go_back = direct_go_back[pfx];
-                    dn.non_leaf.value = direct_value[pfx];
+                    dn.leaf.go_back = direct_go_back[pfx];
+                    dn.leaf.value = direct_value[pfx];
                 } else {
                     dn.is_leaf = 0;
-                    dn.leaf.left = id_map[direct_left[pfx]];
-                    dn.leaf.right = id_map[direct_right[pfx]];
+                    dn.non_leaf.left = id_map[direct_left[pfx]];
+                    dn.non_leaf.right = id_map[direct_right[pfx]];
                 }
                 directs[pfx] = dn;
             }
@@ -340,7 +346,7 @@ namespace final_ns {
 #ifdef DEBUG
         { // test only
             auto check_is_leaf = [&](const final_ns::HufNode &nd) -> bool { return nd.is_leaf != 0; };
-            auto max_node_index = (unsigned)hufNodes.size();
+            auto max_node_index = (unsigned) hufNodes.size();
             for (unsigned i = 0; i < max_node_index; ++i) {
                 const auto &node = hufNodes[i];
                 if (!check_is_leaf(node)) {
@@ -357,57 +363,55 @@ namespace final_ns {
             for (unsigned pfx = 0; pfx < (1u << N_DIRECT_MAP); ++pfx) {
                 const auto &dn = directs[pfx];
                 if (dn.is_leaf) {
-                    if (dn.non_leaf.go_back > N_DIRECT_MAP) {
+                    if (dn.leaf.go_back > N_DIRECT_MAP) {
                         throw std::runtime_error("directs: go_back exceeds N_DIRECT_MAP");
                     }
                 } else {
-                    unsigned l = (unsigned)dn.leaf.left;
-                    unsigned r = (unsigned)dn.leaf.right;
+                    unsigned l = (unsigned) dn.non_leaf.left;
+                    unsigned r = (unsigned) dn.non_leaf.right;
                     if (l >= max_node_index || r >= max_node_index) {
                         throw std::runtime_error("directs: child index out of range");
                     }
                 }
             }
-            auto get_bit = [&](unsigned code, unsigned i) -> unsigned { return (code >> i) & 1u; };
-            auto make_pfx = [&](unsigned code, unsigned len) -> unsigned {
-                unsigned pfx = 0;
-                unsigned upto = std::min(len, N_DIRECT_MAP);
-                for (unsigned i = 0; i < upto; ++i) {
-                    if (get_bit(code, i)) {
-                        pfx |= (1u << (N_DIRECT_MAP - 1 - i));
-                    }
+            auto get_bit = [&](uint64_t code, unsigned i) -> unsigned { return (code >> i) & 1u; };
+            auto make_pfx = [&](uint64_t code, unsigned len) -> unsigned {
+                if (len < N_DIRECT_MAP) {
+                    code |= (code << len);
                 }
-                return pfx;
+                return code & ((1u << N_DIRECT_MAP) - 1u);
             };
-            auto decode_one = [&](unsigned code, unsigned len, unsigned &out_val, unsigned &consumed) {
+            auto decode_one = [&](uint64_t code, unsigned len, unsigned &out_val, unsigned &consumed) {
                 unsigned pfx = make_pfx(code, len);
                 const auto &dn = directs[pfx];
                 if (dn.is_leaf) {
-                    out_val = (unsigned)dn.non_leaf.value;
-                    consumed = N_DIRECT_MAP - (unsigned)dn.non_leaf.go_back;
+                    out_val = (unsigned) dn.leaf.value;
+                    consumed = N_DIRECT_MAP - (unsigned) dn.leaf.go_back;
                     return;
                 } else {
                     unsigned i = N_DIRECT_MAP;
                     consumed = N_DIRECT_MAP;
                     unsigned b = (i < len) ? get_bit(code, i) : 0u;
-                    unsigned cur = (b == 0) ? (unsigned)dn.leaf.left : (unsigned)dn.leaf.right;
-                    ++consumed; ++i;
+                    unsigned cur = (b == 0) ? (unsigned) dn.non_leaf.left : (unsigned) dn.non_leaf.right;
+                    ++consumed;
+                    ++i;
                     while (!hufNodes[cur].is_leaf) {
                         b = (i < len) ? get_bit(code, i) : 0u;
                         if (b == 0) {
                             cur = cur + 1;
                         } else {
-                            cur = (unsigned)hufNodes[cur].non_leaf.right;
+                            cur = (unsigned) hufNodes[cur].non_leaf.right;
                         }
-                        ++consumed; ++i;
+                        ++consumed;
+                        ++i;
                     }
-                    out_val = (unsigned)hufNodes[cur].leaf.value;
+                    out_val = (unsigned) hufNodes[cur].leaf.value;
                     return;
                 }
             };
             for (unsigned v = 0; v <= maxDiff; ++v) {
                 if (diff2codeLen[v]) {
-                    unsigned code = diff2code[v];
+                    uint64_t code = diff2code[v];
                     unsigned len = diff2codeLen[v];
                     unsigned out_val = ~0u;
                     unsigned consumed = 0;
@@ -428,18 +432,18 @@ namespace final_ns {
         for (unsigned g = 0; g < nGraph; ++g) {
             auto &values = adjValues[g];
             auto &offsets = adjOffsets[g];
-            unsigned n_rows = (unsigned)offsets.size() - 1u;
+            unsigned n_rows = (unsigned) offsets.size() - 1u;
             compressedAdj[g].clear();
             compressedOffset[g].resize(n_rows + 1u);
             for (unsigned r = 0; r < n_rows; ++r) {
-                compressedOffset[g][r] = (unsigned)compressedAdj[g].size();
+                compressedOffset[g][r] = (unsigned) compressedAdj[g].size();
                 unsigned st = offsets[r];
                 unsigned ed = offsets[r + 1];
                 unsigned len = ed - st;
                 uint32_t header = 0u;
                 if (len) {
                     uint32_t first_val = values[st] & ((1u << 25u) - 1u);
-                    header = ((uint32_t)(len - 1u) << 25u) | first_val;
+                    header = ((uint32_t) (len - 1u) << 25u) | first_val;
                 }
                 compressedAdj[g].push_back(header);
                 uint32_t cur_byte = 0u;
@@ -447,14 +451,14 @@ namespace final_ns {
                 if (len > 1u) {
                     for (unsigned j = st + 1; j < ed; ++j) {
                         unsigned delta = values[j] - values[j - 1];
-                        unsigned code = diff2code[delta];
+                        uint64_t code = diff2code[delta];
                         unsigned clen = diff2codeLen[delta];
                         for (unsigned i = 0; i < clen; ++i) {
                             unsigned bit = (code >> i) & 1u;
-                            cur_byte |= (uint32_t)(bit << bit_pos);
+                            cur_byte |= (uint32_t) (bit << bit_pos);
                             ++bit_pos;
                             if (bit_pos == 32u) {
-                                uint32_t pack = (uint32_t)cur_byte;
+                                uint32_t pack = (uint32_t) cur_byte;
                                 compressedAdj[g].push_back(pack);
                                 cur_byte = 0u;
                                 bit_pos = 0u;
@@ -463,15 +467,103 @@ namespace final_ns {
                     }
                 }
                 if (bit_pos) {
-                    uint32_t pack = (uint32_t)cur_byte;
+                    uint32_t pack = (uint32_t) cur_byte;
                     compressedAdj[g].push_back(pack);
                 }
             }
-            compressedOffset[g][n_rows] = (unsigned)compressedAdj[g].size();
+            compressedOffset[g][n_rows] = (unsigned) compressedAdj[g].size();
         }
+ #ifdef DEBUG
+#pragma omp parallel for
+        for (unsigned g = 0; g < nGraph; ++g) {
+            const auto &values = adjValues[g];
+            const auto &offsets = adjOffsets[g];
+            const auto &cvals = compressedAdj[g];
+            const auto &coffs = compressedOffset[g];
+            unsigned n_rows = (unsigned) offsets.size() - 1u;
+            for (unsigned r = 0; r < n_rows; ++r) {
+                unsigned st = offsets[r];
+                unsigned ed = offsets[r + 1];
+                unsigned len = ed - st;
+                const unsigned *p = cvals.data() + coffs[r];
+                unsigned header = p[0];
+                unsigned nb0 = header & ((1u << 25u) - 1u);
+                unsigned n_follow = header >> 25u;
+                ++p;
+                vector<unsigned> dec;
+                dec.reserve(len);
+                if (len) {
+                    dec.push_back(nb0);
+                    unsigned start = nb0;
+                    if (n_follow) {
+                        uint64_t cur_word = (uint64_t) p[0] | (((uint64_t) p[1]) << 32u);
+                        unsigned cur_valid_bits = 64;
+                        unsigned next_word = 2;
+                        auto next_bit = [&]() {
+                            uint8_t ans = cur_word & 1;
+                            cur_word >>= 1;
+                            if ((--cur_valid_bits) <= 32) {
+                                cur_word |= ((uint64_t) (p[next_word++])) << cur_valid_bits;
+                                cur_valid_bits+=32;
+                            }
+                            return ans;
+                        };
+                        for (unsigned i = 0; i < n_follow; ++i) {
+                            unsigned nb;
+                            auto dNode = directs[cur_word & ((1 << N_DIRECT_MAP) - 1u)];
+                            if (dNode.is_leaf) {
+                                cur_word = cur_word >> (N_DIRECT_MAP - dNode.leaf.go_back);
+                                cur_valid_bits -= (N_DIRECT_MAP - dNode.leaf.go_back);
+                                if (cur_valid_bits <= 32) {
+                                    cur_word |= ((uint64_t) (p[next_word++])) << cur_valid_bits;
+                                    cur_valid_bits+=32;
+                                }
+                                nb = (unsigned) dNode.leaf.value;
+                            } else {
+                                cur_word = cur_word >> N_DIRECT_MAP;
+                                cur_valid_bits -= N_DIRECT_MAP;
+                                if (cur_valid_bits <= 32) {
+                                    cur_word |= ((uint64_t) (p[next_word++])) << cur_valid_bits;
+                                    cur_valid_bits+=32;
+                                }
+                                unsigned node_idx;
+                                if (next_bit()) {
+                                    node_idx = (unsigned) dNode.non_leaf.right;
+                                } else {
+                                    node_idx = (unsigned) dNode.non_leaf.left;
+                                }
+                                auto hNode = hufNodes[node_idx];
+                                while (!hNode.is_leaf) {
+                                    if (next_bit()) {
+                                        node_idx = (unsigned) hNode.non_leaf.right;
+                                    } else {
+                                        node_idx++;
+                                    }
+                                    hNode = hufNodes[node_idx];
+                                }
+                                nb = (unsigned) hNode.leaf.value;
+                            }
+                            nb += start;
+                            start = nb;
+                            dec.push_back(nb);
+                        }
+                    }
+                }
+                if (dec.size() != len) {
+                    throw std::runtime_error("decode validate length mismatch");
+                }
+                for (unsigned j = 0; j < len; ++j) {
+                    if (dec[j] != values[st + j]) {
+                        std::cout<<g<<" "<<r<<" "<<j<<" "<<dec[j]<<" "<<values[st+j]<<" "<<len<<std::endl;
+                        throw std::runtime_error("decode validate value mismatch");
+                    }
+                }
+            }
+        }
+     #endif
         unsigned long long total_bytes = 0ull;
         for (unsigned g = 0; g < nGraph; ++g) {
-            total_bytes += (unsigned long long)compressedAdj[g].size() * 4ull;
+            total_bytes += (unsigned long long) compressedAdj[g].size() * 4ull;
         }
         std::cout << "compressedAdj total size: " << total_bytes << " bytes" << std::endl;
         for (unsigned i = 0; i < dev_list.size(); ++i) {
@@ -489,26 +581,33 @@ namespace final_ns {
             return;
         }
         auto write = [&](auto &&x) {
-            out.write((const char *)&x, sizeof(x));
+            out.write((const char *) &x, sizeof(x));
         };
         write(nGraph);
         write(n);
         write(dim);
         write(out_degree);
         write(n_total_postlist);
-        write((int)1); // 1 for final compressor
-        for(unsigned i=0;i<nGraph;++i){
-            write((unsigned)(graph_to_node_offset[i+1]-graph_to_node_offset[i]));
+        write((int) 1); // 1 for final compressor
+        for (unsigned i = 0; i < nGraph; ++i) {
+            write((unsigned) (graph_to_node_offset[i + 1] - graph_to_node_offset[i]));
         }
-        out.write((char*)n_postlist_per_graph.data(), sizeof(unsigned)*nGraph);
-        out.write((char*)nodes.data(), sizeof(unsigned)*n);
-        out.write((char*)graphCentroids, sizeof(float)*dim*nGraph);
-        for(unsigned g=0;g<nGraph;++g){
-            out.write((char*)compressedOffset[g].data(), sizeof(unsigned)*(compressedOffset[g].size()));
-            out.write((char*)compressedAdj[g].data(), sizeof(unsigned)*(compressedAdj[g].size()));
+        out.write((char *) n_postlist_per_graph.data(), sizeof(unsigned) * nGraph);
+        out.write((char *) nodes.data(), sizeof(unsigned) * n);
+        out.write((char *) graphCentroids, sizeof(float) * dim * nGraph);
+        for (unsigned g = 0; g < nGraph; ++g) {
+            out.write((char *) compressedOffset[g].data(), sizeof(unsigned) * (compressedOffset[g].size()));
+            out.write((char *) compressedAdj[g].data(), sizeof(unsigned) * (compressedAdj[g].size()));
         }
-        out.write((char*)eps_by_sec_graph.data(), sizeof(unsigned)*nGraph*nGraph);
-        write((unsigned)eps_by_sec_graph_pst_linear.size());
-        out.write((char*)eps_by_sec_graph_pst_linear.data(), sizeof(unsigned)*eps_by_sec_graph_pst_linear.size());
+        out.write((char *) eps_by_sec_graph.data(), sizeof(unsigned) * nGraph * nGraph);
+        write((unsigned) eps_by_sec_graph_pst_linear.size());
+        out.write((char *) eps_by_sec_graph_pst_linear.data(), sizeof(unsigned) * eps_by_sec_graph_pst_linear.size());
+        //  下面保存霍夫曼树
+        unsigned directs_size = (unsigned) directs.size();
+        unsigned hufnodes_size = (unsigned) hufNodes.size();
+        write(directs_size);
+        out.write((const char *) directs.data(), sizeof(final_ns::HufDirectNode) * directs.size());
+        write(hufnodes_size);
+        out.write((const char *) hufNodes.data(), sizeof(final_ns::HufNode) * hufNodes.size());
     }
 }

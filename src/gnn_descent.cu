@@ -562,10 +562,11 @@ namespace gnn_descent {
             shared_vec[i] = data[bid * dim + i];
         }
         float pw = data_power[bid];
-        uint64_t seed = clock() * (unsigned long long) (bid + 1)*(tid+1);
+        uint64_t seed = clock() * (unsigned long long) (bid + 1) * (tid + 1);
         curand_init(seed, tid, 1, &state);
         for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
-            unsigned nb = ((unsigned) (((float) (node_num-1)) * curand_uniform(&state)) % (node_num-1)); // (K = 32 * n, is this assumption correct?)
+            unsigned nb = ((unsigned) (((float) (node_num - 1)) * curand_uniform(&state)) %
+                           (node_num - 1)); // (K = 32 * n, is this assumption correct?)
             nb += nb >= bid;
             shared_nei[i] = nb;
             if (i < NUM_ITER(K, 8)) {
@@ -589,7 +590,8 @@ namespace gnn_descent {
                     }
                     if (__any_sync(~0u, flag)) {
                         if (laneid == i % 32) {
-                            r_data[i / 32] = ((unsigned) (((float) (node_num-1)) * curand_uniform(&state)) % (node_num-1));
+                            r_data[i / 32] = ((unsigned) (((float) (node_num - 1)) * curand_uniform(&state)) %
+                                              (node_num - 1));
                             r_data[i / 32] += r_data[i / 32] >= bid;
                         }
                     } else {
@@ -1563,8 +1565,8 @@ General process:
         for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
             unsigned to_add = graph_dev[bid * K + i];
             unsigned tmp_id = atomicAdd(&reverse_num[to_add], 1);
-            if (tmp_id < K) {
-                reverse_graph_dev[to_add * K + tmp_id] = bid;
+            if (tmp_id < RESERVENUM) {
+                reverse_graph_dev[to_add * RESERVENUM + tmp_id] = bid;
                 reverse_distance[to_add * RESERVENUM + tmp_id] = nei_distance[bid * K + i];
             }
         }
@@ -1573,11 +1575,11 @@ General process:
     __global__ void
     reset_visit_reversenum(unsigned *reverse_graph, uint8_t *nei_visit, unsigned *reverse_num, unsigned K) {
         unsigned bid = blockIdx.x, tid = threadIdx.x + threadIdx.y * blockDim.x;
-        for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
+        for (unsigned i = tid; i < RESERVENUM; i += blockDim.x * blockDim.y) {
             if (i < NUM_ITER(K, 8)) {
                 nei_visit[bid * NUM_ITER(K, 8) + i] = 0;
             }
-            if (reverse_graph[bid * K + i] >= gridDim.x) reverse_graph[bid * K + i] = 0;
+            if (reverse_graph[bid * RESERVENUM + i] >= gridDim.x) reverse_graph[bid * RESERVENUM + i] = 0;
         }
         if (tid == 0) reverse_num[bid] = 0;
     }
@@ -1659,8 +1661,9 @@ The main processes are as follows:
             new_list_shared[tid] = (laneid + (threadIdx.y % 4) * 32 < K) ? graph[samp_id * K + laneid +
                                                                                  (threadIdx.y % 4) * 32] : ~0u;
         } else {
-            new_list_shared[tid] = (laneid + (threadIdx.y % 4 - 2) * 32 < min(K, reverse_num[samp_id])) ? reverse_graph[
-                    samp_id * K + laneid + (threadIdx.y % 4 - 2) * 32] : ~0u;
+            new_list_shared[tid] = (laneid + (threadIdx.y % 4 - 2) * 32 < min(RESERVENUM, reverse_num[samp_id]))
+                                   ? reverse_graph[
+                                           samp_id * RESERVENUM + laneid + (threadIdx.y % 4 - 2) * 32] : ~0u;
         }
 
         // sort (and remove duplicates)
@@ -1822,13 +1825,13 @@ The main processes are as follows:
                     graph[bid * K + res_id] = id_reg;
                     new_nei_visit_shared[res_id] = visit_reg;
                     unsigned tmp_id = atomicAdd(&reverse_num[id_reg], 1);
-                    if (tmp_id < K) {
-                        reverse_graph[id_reg * K + tmp_id] = bid;
+                    if (tmp_id < RESERVENUM) {
+                        reverse_graph[id_reg * RESERVENUM + tmp_id] = bid;
                         reverse_distance[id_reg * RESERVENUM + tmp_id] = val;
                     } else {
-                        if (val < reverse_distance[id_reg * RESERVENUM + (tmp_id % K)]) {
-                            reverse_graph[id_reg * K + tmp_id % K] = bid;
-                            reverse_distance[id_reg * RESERVENUM + (tmp_id % K)] = val;
+                        if (val < reverse_distance[id_reg * RESERVENUM + (tmp_id % RESERVENUM)]) {
+                            reverse_graph[id_reg * RESERVENUM + tmp_id % RESERVENUM] = bid;
+                            reverse_distance[id_reg * RESERVENUM + (tmp_id % RESERVENUM)] = val;
                         }
                     }
                 }
@@ -1857,17 +1860,17 @@ The main steps are as follows:
     __global__ void
     merge_reverse_plus(unsigned *graph, const unsigned *__restrict__ reverse_graph, float *nei_distance,
                        const float *__restrict__ reverse_distance, unsigned *reverse_num, unsigned K) {
-        __shared__ unsigned graph_nei[MAX_K], reverse_nei[MAX_K], new_list2[MAX_K];
-        __shared__ float graph_nei_dist[MAX_K], reverse_nei_dist[MAX_K];
+        __shared__ unsigned graph_nei[MAX_K], reverse_nei[RESERVENUM], new_list2[MAX_K];
+        __shared__ float graph_nei_dist[MAX_K], reverse_nei_dist[RESERVENUM];
         auto block = cg::this_thread_block();
         unsigned bid = blockIdx.x, laneid = threadIdx.x, tid = block.thread_rank();
-        unsigned reverse_act_num = min(K, reverse_num[bid]);
+        unsigned reverse_act_num = min(RESERVENUM, reverse_num[bid]);
         for (unsigned i = tid; i < K; i += blockDim.x * blockDim.y) {
             graph_nei[i] = graph[bid * K + i];
             graph_nei_dist[i] = nei_distance[bid * K + i];
         }
         for (unsigned i = tid; i < reverse_act_num; i += blockDim.x * blockDim.y) {
-            reverse_nei[i] = reverse_graph[bid * K + i];
+            reverse_nei[i] = reverse_graph[bid * RESERVENUM + i];
             reverse_nei_dist[i] = reverse_distance[bid * RESERVENUM + i];
         }
         __syncthreads();
@@ -2350,6 +2353,12 @@ The main steps are as follows:
                     }
                     inserted = min(inserted, ~inserted);
                 }
+                if (inserted == to_ins_val) {
+                    if (threadIdx.x == 0) {
+                        skip_shared = true;
+                    }
+                    break;
+                }
                 float d = to_ins_power + data_power[inserted] -
                           2.0f * warp_ip_dist(threadIdx.x, dim, vec_shared, data + dim * inserted);
                 if (d < (dist_shared_2[j] + dist_shared[i]) / 2.0f || d < (dist_shared_2[j] + dist_shared[i]) &&
@@ -2475,15 +2484,20 @@ The main steps are as follows:
         for (unsigned i = 1; i < old_nei_num && new_nei_num < K; ++i) {
             assert(new_nei_num <= i);
             unsigned to_ins = id_shared[i];
-            unsigned to_ins_val = min(to_ins, ~to_ins);
-            float to_ins_power = data_power[to_ins_val];
+            float to_ins_power = data_power[to_ins];
             for (unsigned j = tid; j < dim; j += block.size()) {
-                vec_shared[j] = data[to_ins_val * dim + j];
+                vec_shared[j] = data[to_ins * dim + j];
             }
             __syncthreads();
             // 下边遍历已经final中的所有点
             for (unsigned j = threadIdx.y; j < new_nei_num && !skip_shared; j += blockDim.y) {
                 unsigned inserted = id_shared_2[j];
+                if (inserted == to_ins) {
+                    if (threadIdx.x == 0) {
+                        skip_shared = true;
+                    }
+                    break;
+                }
                 float d = to_ins_power + data_power[inserted] -
                           2.0f * warp_ip_dist(threadIdx.x, dim, vec_shared, data + dim * inserted);
                 if (d < (dist_shared_2[j] + dist_shared[i]) / 2.0f || d < (dist_shared_2[j] + dist_shared[i]) &&
@@ -2679,36 +2693,65 @@ The main steps are as follows:
         }
     }
     // 统计出度，但是忽略了指向id<removeSmall的边
-    // gridDim(n/64), blockDim(64)
+    // gridDim(n), blockDim(32,x)
     __global__ void
-    countOutDegree(unsigned n, unsigned out_degree, unsigned removeSmall, const unsigned *graph, unsigned *d_out) {
-        unsigned tid = blockIdx.x * blockDim.x + threadIdx.x;
-        if (tid < n) {
-            auto g = graph + tid * out_degree;
-            unsigned c = 0;
-            for (unsigned i = 0; i < out_degree; ++i) {
-                auto x = g[i];
-                if (x >= n) { break; }
-                c += (x >= removeSmall && x != tid);
+    countOutDegree(unsigned K, unsigned removeSmall, unsigned *graph, unsigned *d_out) {
+        __shared__ unsigned shared_nei[MAX_K];
+        __shared__ unsigned shared_new_nei[MAX_K];
+        __shared__ unsigned cnt;
+        __shared__ unsigned sh1[32];
+        auto block = cg::this_thread_block();
+        unsigned bid = blockIdx.x;
+        unsigned tid = block.thread_rank();
+        if (tid == 0) {
+            cnt = 0;
+        }
+        for (unsigned i = tid; i < K; i += block.size()) {
+            auto t = graph[bid * K + i];
+            if (t == bid || t >= gridDim.x || t < removeSmall) {
+                t = ~0u;
             }
-            d_out[tid] = c;
+            shared_nei[i] = t;
+        }
+        __syncthreads();
+        bitonic_sort(K, shared_nei, block);
+        // unique and compact: remove duplicates and ~0u, write count to cnt
+        for (unsigned i = tid; i < K; i += block.size()) {
+            unsigned v = shared_nei[i];
+            bool keep = (v < gridDim.x && (i == 0 || i > 0 && v != shared_nei[i - 1]));
+            unsigned pos = exclusive_warp_prefix_sum(keep, threadIdx.x);
+            unsigned mask = __activemask();
+            unsigned add = __popc(__ballot_sync(mask, keep));
+            unsigned base;
+            if (threadIdx.x == 0) {
+                base = atomicAdd(&cnt, add);
+            }
+            base = __shfl_sync(mask, base, 0);
+            if (keep) {
+                shared_new_nei[base + pos] = v;
+            }
+        }
+        __syncthreads();
+        unsigned m = cnt;
+        bitonic_sort(m, shared_new_nei, block);
+        for (unsigned i = tid; i < K; i += block.size()) {
+            graph[bid * K + i] = (i < m) ? shared_new_nei[i] : ~0u;
+        }
+        if (tid == 0) {
+            d_out[bid] = m;
         }
     }
 
     __global__ void
-    flattenGraph(unsigned n, unsigned out_degree, unsigned removeSmall, const unsigned *graph, const unsigned *offset,
+    flattenGraph(unsigned n, unsigned out_degree, const unsigned *graph, const unsigned *offset,
                  unsigned *flattenedGraph) {
         unsigned tid = blockIdx.x * blockDim.x + threadIdx.x;
         if (tid < n) {
             auto g = graph + tid * out_degree;
             auto f = flattenedGraph + offset[tid];
-            unsigned c = 0;
-            for (unsigned i = 0; i < out_degree; ++i) {
-                auto x = g[i];
-                if (x >= n) { break; }
-                if (x >= removeSmall && x != tid) {
-                    f[c++] = x;
-                }
+            unsigned st = offset[tid], ed = offset[tid + 1];
+            for (unsigned i = 0; i < ed - st; ++i) {
+                f[i] = g[i];
             }
         }
     }
@@ -3260,7 +3303,7 @@ The main steps are as follows:
                                                                    reverse_distance, nei_visit_dev, reverse_num, dim,
                                                                    out_degree);
             }
-            if (it < all_it2 - 1 && it % 2) {
+            if (it < all_it2 - 2 && it % 2) {
                 CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(reverse_num, 0, sizeof(unsigned) * points_num, stream));
             }
         }
@@ -3477,8 +3520,8 @@ The main steps are as follows:
         unsigned *dev_d_out;
         CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_offset, sizeof(unsigned) * (points_num + 1)));
         CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_d_out, sizeof(unsigned) * (points_num + 1)));
-        countOutDegree<<<NUM_ITER(points_num, 64), 64, 0, stream>>>(points_num, out_degree, removeHead, graph_dev,
-                                                                    dev_d_out);
+        countOutDegree<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, removeHead, graph_dev,
+                                                               dev_d_out);
         CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(dev_offset, 0, sizeof(unsigned) * (points_num + 1)));
         thrust::exclusive_scan(thrust::cuda::par.on(stream), thrust::device_ptr<unsigned>(dev_d_out),
                                thrust::device_ptr<unsigned>(dev_d_out) + points_num + 1,
@@ -3486,9 +3529,9 @@ The main steps are as follows:
         CHECK_CUDA_RETURN_CODE(
                 cudaMemcpyAsync(offsets, dev_offset, sizeof(unsigned) * (points_num + 1), cudaMemcpyDeviceToHost,
                                 stream));
-        CUDA_SYNC_STREAM(stream);
+//        CUDA_SYNC_STREAM(stream);
         CHECK_CUDA_RETURN_CODE(cudaMalloc(&dev_values, sizeof(unsigned) * offsets[points_num]));
-        flattenGraph<<<NUM_ITER(points_num, 64), 64, 0, stream>>>(points_num, out_degree, removeHead, graph_dev,
+        flattenGraph<<<NUM_ITER(points_num, 64), 64, 0, stream>>>(points_num, out_degree, graph_dev,
                                                                   dev_offset, dev_values);
         values.resize(offsets[points_num]);
         CHECK_CUDA_RETURN_CODE(cudaMemcpyAsync(values.data(), dev_values, offsets[points_num] * sizeof(unsigned),

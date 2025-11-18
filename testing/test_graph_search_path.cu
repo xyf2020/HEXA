@@ -50,6 +50,17 @@ void build(const string &nnFilename, int dim, int n, const float *data) {
     gnnDescent.nsgPruning(eps.data(), 1,false,false);
     gnnDescent.getOffsetIndexedGraph(flattenedGraph, offset.data(), 0);
     timer.stop();
+    for(unsigned i=0;i<n;++i){
+        for(unsigned j=offset[i]+1;j<offset[i+1];++j){
+            if(flattenedGraph[j]==flattenedGraph[j-1]){
+                    std::cout<<i<<" "<<j-offset[i]<<" "<<flattenedGraph[j]<<std::endl;
+//                throw "duplicated element";
+            }
+            if(flattenedGraph[j]<flattenedGraph[j-1] || flattenedGraph[j]>=n){
+                std::cout<<i<<" "<<j-offset[i]<<" "<<flattenedGraph[j-1]<<" "<<flattenedGraph[j]<<std::endl;
+            }
+        }
+    }
     std::cout << "build graph done, time: " << timer.formatted_time() << std::endl;
 //    offset[0] = 0;
 //    for (int i = 0; i < n; ++i) {

@@ -96,7 +96,7 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
             for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
             Timer timer;
             timer.start();
-#pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
+// #pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
             for (int iq = 0; iq < nq; ++iq) {
                 __builtin_prefetch(queryVecs + iq * dim, 0, 3);
                 indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq]);
@@ -310,8 +310,18 @@ int main(int argc, char *argv[]) {
             std::cerr << "Error parsing device list: " << e.what() << "\n";
             return 1;
         }
-        final_ns::Compressor compressor(indexFilename, dev_list);
-        compressor.saveIndex(compressedFilename);
+        {
+            Timer timer;
+            timer.start();
+            final_ns::Compressor compressor(indexFilename, dev_list);
+            timer.stop();
+            std::cout << "Compressor construction time: " << timer.formatted_time() << std::endl;
+            Timer timer2;
+            timer2.start();
+            compressor.saveIndex(compressedFilename);
+            timer2.stop();
+            std::cout << "Compressor saveIndex time: " << timer2.formatted_time() << std::endl;
+        }
     } else {
         std::cerr << "Error: Unknown subcommand: " << subcommand << "\n";
         std::cerr << "Use 'build' or 'search' or 'compress'\n";
