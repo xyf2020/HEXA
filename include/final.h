@@ -245,21 +245,27 @@ namespace final_ns {
                     nb = dNode.leaf.value;
                 } else {
                     unsigned node_idx;
-                    if (cur_word & (1<<N_DIRECT_MAP)) {
+                    if (cur_word & (1 << N_DIRECT_MAP)) {
                         node_idx = dNode.non_leaf.right;
                     } else {
                         node_idx = dNode.non_leaf.left;
                     }
                     auto hNode = hufNodes[node_idx];
-                    cur_word = cur_word >> (N_DIRECT_MAP+1);
-                    cur_valid_bits -= N_DIRECT_MAP+1;
+                    cur_word = cur_word >> (N_DIRECT_MAP + 1);
+                    cur_valid_bits -= N_DIRECT_MAP + 1;
                     if (cur_valid_bits <= 32) {
                         cur_word |= ((uint64_t) (codes[next_word++])) << cur_valid_bits;
                         cur_valid_bits += 32;
                     }
                     while (!hNode.is_leaf) {
-                        node_idx = next_bit() ? hNode.non_leaf.right : node_idx + 1;
+                        node_idx = (cur_word & 1) ? hNode.non_leaf.right : (node_idx + 1);
+                        cur_word >>= 1;
+                        cur_valid_bits--;
                         hNode = hufNodes[node_idx];
+                    }
+                    if (cur_valid_bits <= 32) {
+                        cur_word |= ((uint64_t) (codes[next_word++])) << cur_valid_bits;
+                        cur_valid_bits += 32;
                     }
                     nb = hNode.leaf.value;
                 }
