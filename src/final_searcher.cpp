@@ -86,12 +86,22 @@ namespace final_ns {
             eps_by_sec_graph_pst_linear.resize(t);
             in.read((char *) eps_by_sec_graph_pst_linear.data(), sizeof(unsigned) * t);
             if (is_compressed) {
-                read(t);
-                directs.resize(t);
-                in.read((char *) directs.data(), sizeof(HufDirectNode) * t);
-                read(t);
-                hufNodes.resize(t);
-                in.read((char *) hufNodes.data(), sizeof(HufNode) * t);
+                read(directs_size);
+                glb_directs=(HufDirectNode *)aligned_alloc(64,sizeof(HufDirectNode)*directs_size);
+                in.read((char *) glb_directs, sizeof(HufDirectNode) * directs_size);
+                read(hufNodes_size);
+                glb_hufNodes=(HufNode *)aligned_alloc(64,sizeof(HufNode)*hufNodes_size);
+                in.read((char *) glb_hufNodes, sizeof(HufNode) * hufNodes_size);
+                if(numa_available()!=-1){ // 支持numa架构
+                    numa_directs=(HufDirectNode **)aligned_alloc(64,sizeof(HufDirectNode *)*(numa_max_node()+1));
+                    numa_hufNodes=(HufNode **)aligned_alloc(64,sizeof(HufNode *)*(numa_max_node()+1));
+                    for(unsigned i=0;i<numa_max_node()+1;++i){
+                        numa_directs[i]=(HufDirectNode*)numa_alloc_onnode(sizeof(HufDirectNode)*directs_size,i);
+                        numa_hufNodes[i]=(HufNode*)numa_alloc_onnode(sizeof(HufNode)*hufNodes_size,i);
+                        memcpy(numa_directs[i],glb_directs,sizeof(HufDirectNode)*directs_size);
+                        memcpy(numa_hufNodes[i],glb_hufNodes,sizeof(HufNode)*hufNodes_size);
+                    }
+                }
             }
             in.read((char *) &t, 1);
             if (!in.eof()) {
@@ -189,6 +199,19 @@ namespace final_ns {
                                                                     unsigned pLook, unsigned efSearch,
                                                                     std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans) {
         __builtin_prefetch(graphCentroids, 0, 3);
+        unsigned cpu=sched_getcpu();
+        auto &visitedTable = visitedTables[cpu];
+        HufDirectNode *directs;
+        HufNode *hufNodes;
+        if constexpr(IS_COMPRESSED){
+            if(numa_available()!=-1){
+                directs=numa_directs[numa_node_of_cpu(cpu)];
+                hufNodes=numa_hufNodes[numa_node_of_cpu(cpu)]; 
+            }else{
+                directs=glb_directs;
+                hufNodes=glb_hufNodes;
+            }
+        }
         float *fQuery;
         if constexpr (!std::is_same_v<vec_t, float>) {
             if (dim % 8 == 0) {
@@ -203,7 +226,6 @@ namespace final_ns {
             fQuery = const_cast<float *>(query);
         }
         __builtin_prefetch(graphCentroidsPower.data(), 0, 3);
-        auto &visitedTable = visitedTables[sched_getcpu()];
         vector<pair<float, unsigned >> topDist(nGraph);
         for (unsigned i = 0; i < nGraph; ++i) {
             __m128 r = _mm_setzero_ps();
@@ -380,7 +402,7 @@ namespace final_ns {
                         tmp_vec2.emplace_back(n0);
                         __builtin_prefetch(gData + (size_t) dim * n0);
                     }
-                    decode(n0, p, n_nb, tmp_vec2, visitedTable, s, gData);
+                    decode(n0, p, n_nb, tmp_vec2, visitedTable, s, gData, directs, hufNodes);
                     for (unsigned j = 0; j < tmp_vec2.size(); ++j) {
                         auto nb = tmp_vec2[j];
                         if (j + 2 < tmp_vec2.size()) {
@@ -459,7 +481,7 @@ namespace final_ns {
                     __builtin_prefetch(gDatas[l] + (size_t) nb0 * dim, 0, 3);
                     tmp_vec2.emplace_back(nb0);
                 }
-                decode(nb0, p, n_follow, tmp_vec2, visitedTable, s, gDatas[l]);
+                decode(nb0, p, n_follow, tmp_vec2, visitedTable, s, gDatas[l], directs, hufNodes);
             } else {
                 unsigned t0 = adjOffsets[g][std::get<2>(e)];
                 unsigned t1 = adjOffsets[g][std::get<2>(e) + 1];
@@ -517,6 +539,19 @@ namespace final_ns {
                                                             unsigned int gLook,
                                                             std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans) {
         __builtin_prefetch(graphCentroids, 0, 3);
+        unsigned cpu=sched_getcpu();
+        auto &visitedTable = visitedTables[cpu];
+        HufDirectNode *directs;
+        HufNode *hufNodes;
+        if constexpr(IS_COMPRESSED){
+            if(numa_available()!=-1){
+                directs=numa_directs[numa_node_of_cpu(cpu)];
+                hufNodes=numa_hufNodes[numa_node_of_cpu(cpu)]; 
+            }else{
+                directs=glb_directs;
+                hufNodes=glb_hufNodes;
+            }
+        }
         float *fQuery;
         if constexpr (!std::is_same_v<vec_t, float>) {
             if (dim % 8 == 0) {
@@ -578,7 +613,6 @@ namespace final_ns {
         }
         auto fstGraph = topDist.front().second;
         auto scdGraph = topDist[1].second;
-        auto &visitedTable = visitedTables[sched_getcpu()];
         vector<vector<pair<res_t, int>>> works(topDist.size());
         vector<unsigned> tmp_vec2;
         tmp_vec2.reserve(out_degree);
@@ -650,7 +684,7 @@ namespace final_ns {
                         tmp_vec2.emplace_back(nb0);
                         __builtin_prefetch((const char *) (gData + (size_t) nb0 * dim), 0, 3);
                     }
-                    decode(nb0, p, n_follow, tmp_vec2, visitedTable, s, gData);
+                    decode(nb0, p, n_follow, tmp_vec2, visitedTable, s, gData, directs, hufNodes);
                 } else {
                     for (unsigned j = adjOff[e.second]; j < adjOff[e.second + 1]; ++j) {
                         auto nb = adjVal[j];
@@ -723,7 +757,7 @@ namespace final_ns {
                     tmp_vec2.emplace_back(nb0);
                     __builtin_prefetch(gDatas[l] + (size_t) nb0 * dim, 0, 3);
                 }
-                decode(nb0, p, n_follow, tmp_vec2, visitedTable, s, gDatas[l]);
+                decode(nb0, p, n_follow, tmp_vec2, visitedTable, s, gDatas[l], directs, hufNodes);
             } else {
                 unsigned t1 = adjOffsets[g][std::get<2>(e) + 1];
                 for (unsigned j = adjOffsets[g][std::get<2>(e)]; j < t1; ++j) {
