@@ -307,6 +307,10 @@ public:
         modified = false;
     }
 
+    inline void prefetch(unsigned x) const {
+        __builtin_prefetch(data+x,1,3);
+    }
+
 protected:
     bool modified = false;
     uint8_t flag = 1;

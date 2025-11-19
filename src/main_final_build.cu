@@ -76,27 +76,34 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
     omp_set_dynamic(0);
     final_ns::IndexSearcher<vec_t, res_t, distType> indexSearcher(dataFilename, indexFilename);
     RecallEvaluator evaluator(gtFilename);
+    {// warm up
+        auto t=triples.front();
+        unsigned K = std::get<0>(t);
+        unsigned efSearch = std::get<1>(t);
+        unsigned glook = std::get<2>(t);
+        vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
+                nq);
+        for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
+        Timer timer;
+        timer.start();
+ #pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread) schedule(dynamic,1)
+        for (int iq = 0; iq < nq; ++iq) {
+            __builtin_prefetch(queryVecs + iq * dim, 0, 3);
+            indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq]);
+        }
+        timer.stop();
+    }
     for (const auto &t: triples) {
         unsigned K = std::get<0>(t);
         unsigned efSearch = std::get<1>(t);
         unsigned glook = std::get<2>(t);
-//        {
-//            vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
-//                    nq);
-//            for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
-//#pragma omp parallel for
-//            for (int iq = 0; iq < nq; ++iq) {
-//                __builtin_prefetch(queryVecs + iq * dim, 0, 3);
-//                indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq]);
-//            }
-//        }
         {
             vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
                     nq);
             for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
             Timer timer;
             timer.start();
-// #pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
+ #pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread) schedule(dynamic,1)
             for (int iq = 0; iq < nq; ++iq) {
                 __builtin_prefetch(queryVecs + iq * dim, 0, 3);
                 indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq]);
@@ -104,7 +111,7 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
             timer.stop();
 
             vector<vector<int>> ans(nq);
-#pragma omp parallel for
+#pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
             for (int iq = 0; iq < nq; ++iq) {
                 ans[iq].reserve(K);
                 PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res_list[iq], e, {
@@ -117,6 +124,30 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
             evaluator.evaluate(K, ans, omp_get_max_threads(), nullptr, false);
             std::cout << std::endl;
         }
+    }
+    std::cout<<"==============================================================================="<<std::endl;
+    {// warm up
+        auto t=triples.front();
+        unsigned K = std::get<0>(t);
+        unsigned efSearch = std::get<1>(t);
+        unsigned glook = std::get<2>(t);
+        auto plook = glook * 5;
+        vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
+                nq);
+        for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
+        Timer timer;
+        timer.start();
+#pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
+        for (int iq = 0; iq < nq; ++iq) {
+            __builtin_prefetch(queryVecs + iq * dim, 0, 3);
+            indexSearcher.postlistGraphSearch(queryVecs + iq * dim, K, glook, plook, efSearch, res_list[iq]);
+        }
+        timer.stop();
+    }
+    for (const auto &t: triples) {
+        unsigned K = std::get<0>(t);
+        unsigned efSearch = std::get<1>(t);
+        unsigned glook = std::get<2>(t);
         {
             vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
                     nq);
@@ -132,7 +163,7 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
             timer.stop();
 
             vector<vector<int>> ans(nq);
-#pragma omp parallel for
+#pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
             for (int iq = 0; iq < nq; ++iq) {
                 ans[iq].reserve(K);
                 PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res_list[iq], e, {

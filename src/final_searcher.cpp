@@ -62,12 +62,12 @@ namespace final_ns {
             for (unsigned i = 0; i < nGraph; ++i) {
                 adjOffsets[i].resize(graph_to_node_offset[i + 1] - graph_to_node_offset[i] + 1);
                 in.read((char *) adjOffsets[i].data(), sizeof(unsigned) * adjOffsets[i].size());
-                adjValues[i].reserve(adjOffsets[i].back()+8);
+                adjValues[i].reserve(adjOffsets[i].back() + 8);
                 adjValues[i].resize(adjOffsets[i].back());
                 in.read((char *) adjValues[i].data(), adjValues[i].size() * sizeof(unsigned));
                 tmp_c += adjOffsets[i].back();
             }
-            if(!is_compressed) {
+            if (!is_compressed) {
                 std::cout << "average out degree: " << tmp_c / n << std::endl;
             }
             graphCentroidsPower.resize(nGraph);
@@ -87,25 +87,26 @@ namespace final_ns {
             in.read((char *) eps_by_sec_graph_pst_linear.data(), sizeof(unsigned) * t);
             if (is_compressed) {
                 read(directs_size);
-                glb_directs=(HufDirectNode *)aligned_alloc(64,sizeof(HufDirectNode)*directs_size);
+                glb_directs = (HufDirectNode *) aligned_alloc(64, sizeof(HufDirectNode) * directs_size);
                 in.read((char *) glb_directs, sizeof(HufDirectNode) * directs_size);
                 read(hufNodes_size);
-                glb_hufNodes=(HufNode *)aligned_alloc(64,sizeof(HufNode)*hufNodes_size);
+                glb_hufNodes = (HufNode *) aligned_alloc(64, sizeof(HufNode) * hufNodes_size);
                 in.read((char *) glb_hufNodes, sizeof(HufNode) * hufNodes_size);
-                if(numa_available()!=-1){ // 支持numa架构
-                    numa_directs=(HufDirectNode **)aligned_alloc(64,sizeof(HufDirectNode *)*(numa_max_node()+1));
-                    numa_hufNodes=(HufNode **)aligned_alloc(64,sizeof(HufNode *)*(numa_max_node()+1));
-                    for(unsigned i=0;i<numa_max_node()+1;++i){
-                        numa_directs[i]=(HufDirectNode*)numa_alloc_onnode(sizeof(HufDirectNode)*directs_size,i);
-                        numa_hufNodes[i]=(HufNode*)numa_alloc_onnode(sizeof(HufNode)*hufNodes_size,i);
-                        memcpy(numa_directs[i],glb_directs,sizeof(HufDirectNode)*directs_size);
-                        memcpy(numa_hufNodes[i],glb_hufNodes,sizeof(HufNode)*hufNodes_size);
+                if (numa_available() != -1) { // 支持numa架构
+                    numa_directs = (HufDirectNode **) aligned_alloc(64,
+                                                                    sizeof(HufDirectNode *) * (numa_max_node() + 1));
+                    numa_hufNodes = (HufNode **) aligned_alloc(64, sizeof(HufNode *) * (numa_max_node() + 1));
+                    for (unsigned i = 0; i < numa_max_node() + 1; ++i) {
+                        numa_directs[i] = (HufDirectNode *) numa_alloc_onnode(sizeof(HufDirectNode) * directs_size, i);
+                        numa_hufNodes[i] = (HufNode *) numa_alloc_onnode(sizeof(HufNode) * hufNodes_size, i);
+                        memcpy(numa_directs[i], glb_directs, sizeof(HufDirectNode) * directs_size);
+                        memcpy(numa_hufNodes[i], glb_hufNodes, sizeof(HufNode) * hufNodes_size);
                     }
                 }
             }
             in.read((char *) &t, 1);
             if (!in.eof()) {
-                std::cerr<<"this should end here"<<std::endl;
+                std::cerr << "this should end here" << std::endl;
                 throw std::runtime_error("this should end here");
             }
         }
@@ -199,17 +200,17 @@ namespace final_ns {
                                                                     unsigned pLook, unsigned efSearch,
                                                                     std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans) {
         __builtin_prefetch(graphCentroids, 0, 3);
-        unsigned cpu=sched_getcpu();
+        unsigned cpu = sched_getcpu();
         auto &visitedTable = visitedTables[cpu];
         HufDirectNode *directs;
         HufNode *hufNodes;
-        if constexpr(IS_COMPRESSED){
-            if(numa_available()!=-1){
-                directs=numa_directs[numa_node_of_cpu(cpu)];
-                hufNodes=numa_hufNodes[numa_node_of_cpu(cpu)]; 
-            }else{
-                directs=glb_directs;
-                hufNodes=glb_hufNodes;
+        if constexpr (IS_COMPRESSED) {
+            if (numa_available() != -1) {
+                directs = numa_directs[numa_node_of_cpu(cpu)];
+                hufNodes = numa_hufNodes[numa_node_of_cpu(cpu)];
+            } else {
+                directs = glb_directs;
+                hufNodes = glb_hufNodes;
             }
         }
         float *fQuery;
@@ -285,6 +286,7 @@ namespace final_ns {
         for (unsigned i = 0; i < topDist.size(); ++i) {
             const auto &g = topDist[i].second;
             unsigned s = graph_to_node_offset[g];
+            visitedTable.prefetch(s);
             auto &work = works[i];
             work.reserve(n_postlist_per_graph[g] + 200);
             for (unsigned j = 0; j < n_postlist_per_graph[g]; ++j) {
@@ -399,8 +401,8 @@ namespace final_ns {
                     ++p;
                     tmp_vec2.clear();
                     if (!visitedTable.checkAndSet(n0 + s)) {
-                        tmp_vec2.emplace_back(n0);
                         __builtin_prefetch(gData + (size_t) dim * n0);
+                        tmp_vec2.emplace_back(n0);
                     }
                     decode(n0, p, n_nb, tmp_vec2, visitedTable, s, gData, directs, hufNodes);
                     for (unsigned j = 0; j < tmp_vec2.size(); ++j) {
@@ -539,17 +541,17 @@ namespace final_ns {
                                                             unsigned int gLook,
                                                             std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans) {
         __builtin_prefetch(graphCentroids, 0, 3);
-        unsigned cpu=sched_getcpu();
+        unsigned cpu = sched_getcpu();
         auto &visitedTable = visitedTables[cpu];
         HufDirectNode *directs;
         HufNode *hufNodes;
-        if constexpr(IS_COMPRESSED){
-            if(numa_available()!=-1){
-                directs=numa_directs[numa_node_of_cpu(cpu)];
-                hufNodes=numa_hufNodes[numa_node_of_cpu(cpu)]; 
-            }else{
-                directs=glb_directs;
-                hufNodes=glb_hufNodes;
+        if constexpr (IS_COMPRESSED) {
+            if (numa_available() != -1) {
+                directs = numa_directs[numa_node_of_cpu(cpu)];
+                hufNodes = numa_hufNodes[numa_node_of_cpu(cpu)];
+            } else {
+                directs = glb_directs;
+                hufNodes = glb_hufNodes;
             }
         }
         float *fQuery;
@@ -633,6 +635,7 @@ namespace final_ns {
         for (unsigned i = 0; i < topDist.size(); ++i) {
             auto g = topDist[i].second;
             unsigned s = graph_to_node_offset[g];
+            visitedTable.prefetch(s);
             auto gData = data + (size_t) dim * s;
             gDatas.emplace_back(gData);
             auto &work = works[i];

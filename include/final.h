@@ -238,7 +238,7 @@ namespace final_ns {
                 if (dNode.is_leaf) [[likely]] {
                     cur_word = cur_word >> (N_DIRECT_MAP - dNode.leaf.go_back);
                     cur_valid_bits -= (N_DIRECT_MAP - dNode.leaf.go_back);
-                    if (cur_valid_bits <= 32) {
+                    if (cur_valid_bits <= 32)[[unlikely]] {
                         cur_word |= ((uint64_t) (codes[next_word++])) << cur_valid_bits;
                         cur_valid_bits += 32;
                     }
@@ -253,7 +253,7 @@ namespace final_ns {
                     auto hNode = hufNodes[node_idx];
                     cur_word = cur_word >> (N_DIRECT_MAP + 1);
                     cur_valid_bits -= N_DIRECT_MAP + 1;
-                    if (cur_valid_bits <= 32) {
+                    if (cur_valid_bits <= 32)[[unlikely]] {
                         cur_word |= ((uint64_t) (codes[next_word++])) << cur_valid_bits;
                         cur_valid_bits += 32;
                     }
@@ -263,7 +263,7 @@ namespace final_ns {
                         cur_valid_bits--;
                         hNode = hufNodes[node_idx];
                     }
-                    if (cur_valid_bits <= 32) {
+                    if (cur_valid_bits <= 32)[[unlikely]] {
                         cur_word |= ((uint64_t) (codes[next_word++])) << cur_valid_bits;
                         cur_valid_bits += 32;
                     }
