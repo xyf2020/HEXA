@@ -240,6 +240,7 @@ if __name__ == "__main__":
     parser.add_argument('--M', type=int, default=16, help='HNSW的M参数（仅构建时有效）')
     parser.add_argument('--efConstruction', type=int, default=200, help='构建时的ef参数')
     parser.add_argument('--chunk_size', type=int, default=100000, help='分块读取数量')
+    parser.add_argument('--threads', type=int, default=None, help='FAISS线程数（缺省为CPU核心数）')
 
     parser.add_argument('--base_path', type=str, help='基础向量bin文件路径（构建时必填）')
     parser.add_argument('--query_path', type=str, help='查询向量bin文件路径（搜索时必填）')
@@ -282,6 +283,15 @@ if __name__ == "__main__":
     )
     logging.info(f"操作类型: {args.operation}")
     logging.info(f"测试参数: {args}")
+    cpu_cnt = os.cpu_count() or 1
+    th = int(cpu_cnt) if (args.threads is None or args.threads <= 0) else min(int(args.threads), int(cpu_cnt))
+    if args.threads is not None and args.threads > 0 and th < int(args.threads):
+        logging.info(f"线程数超过CPU核心数，已限制为: {th}")
+    try:
+        faiss.omp_set_num_threads(th)
+        logging.info(f"线程数设置为: {th}")
+    except Exception as e:
+        logging.warning(f"设置线程数失败: {e}")
 
     k_efSearch_list = [
         (1,2), (1,3), (1,5), (1,10), (1,20),
