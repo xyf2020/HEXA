@@ -1,3 +1,0 @@
-launch /home/xuyifei/projects/bi_index/cmake-build-debug/src/search, parameter name: search_sift10m
-parameters: --config /home/xuyifei/projects/bi_index/inis/sift10m.ini
-/home/xuyifei/projects/bi_index/launches/launch_search_sift10m.sh: 行 7: /home/xuyifei/projects/bi_index/cmake-build-debug/src/do_search: 没有那个文件或目录

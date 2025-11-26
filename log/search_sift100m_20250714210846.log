@@ -1,8 +1,0 @@
-launch /home/xuyifei/projects/bi_index/cmake-build-debug/src/do_search, parameter name: search_sift100m
-parameters: --config /home/xuyifei/projects/bi_index/inis/sift100m.ini
-/home/xuyifei/projects/bi_index/launches/launch_search_sift100m.sh: 行 7: /proc/sys/vm/drop_caches: 权限不够
-config file: /home/xuyifei/projects/bi_index/inis/sift100m.ini
-load query done: 1000
-total graph size: 226mb
-memory usage at the beginning 5521mb
-remaining mem after loading data: 5521mb

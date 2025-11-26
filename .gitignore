@@ -3,5 +3,5 @@ cmake-build-release/
 test_data/
 .idea/
 .vscode/
-log/final/
-log/hnsw/
+log/final/*
+log/hnsw/*
