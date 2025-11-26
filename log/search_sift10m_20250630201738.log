@@ -1,0 +1,30 @@
+launch /home/xuyifei/projects/bi_index/cmake-build-debug/src/search, parameter name: search_sift10m
+parameters: --config /home/xuyifei/projects/bi_index/inis/sift10m.ini
+config file: /home/xuyifei/projects/bi_index/inis/sift10m.ini
+load query done: 1000
+remaining mem after loading data: 48735mb
+test load time: ( 18: 21MB, 43ms ), ( 8: 22MB, 45ms ), ( 14: 16MB, 33ms ), ( 6: 27MB, 54ms ), ( 16: 22MB, 44ms ), ( 9: 20MB, 40ms ), ( 5: 23MB, 45ms ), ( 3: 16MB, 32ms ), ( 4: 20MB, 39ms ), ( 0: 22MB, 43ms ), ( 19: 18MB, 36ms ), ( 7: 18MB, 36ms ), ( 15: 16MB, 31ms ), ( 10: 18MB, 37ms ), ( 2: 26MB, 51ms ), ( 11: 16MB, 31ms ), ( 1: 14MB, 28ms ), ( 17: 18MB, 36ms ), ( 13: 22MB, 44ms ), ( 12: 23MB, 46ms ), 
+拟合结果: y = 1.963 x
+斜率方差: cov11=0.000
+残差平方和: 2.931
+estimate load time: 1.963MB/ms
+remaining mem after estimating graph loading speed: 48692mb
+graph search 1threads parallel, linear fit: t=ax+b, a: -6.71725e-06, b: 0.50987
+graph search 2threads parallel, linear fit: t=ax+b, a: -3.58228e-06, b: 0.448617
+graph search 4threads parallel, linear fit: t=ax+b, a: -2.41517e-06, b: 0.38667
+graph search 8threads parallel, linear fit: t=ax+b, a: -2.26907e-06, b: 0.356373
+graph search 16threads parallel, linear fit: t=ax+b, a: -3.05022e-06, b: 0.315511
+graph search 24threads parallel, linear fit: t=ax+b, a: -4.17021e-06, b: 0.292027
+graph search 32threads parallel, linear fit: t=ax+b, a: -2.47215e-06, b: 0.221805
+
+1threads parallel, PQ scan: average code/time(ms)1194.19
+2threads parallel, PQ scan: average code/time(ms)1187.72
+4threads parallel, PQ scan: average code/time(ms)1139.69
+8threads parallel, PQ scan: average code/time(ms)1170.05
+16threads parallel, PQ scan: average code/time(ms)1080.89
+24threads parallel, PQ scan: average code/time(ms)1084.16
+32threads parallel, PQ scan: average code/time(ms)1186.06
+pq scan vec per ms: 1148.97
+
+remaining mem after create visited tables: 48545mb
+do_search done

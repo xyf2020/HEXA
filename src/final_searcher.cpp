@@ -17,7 +17,7 @@
 #include "random_utils.h"
 
 namespace final_ns {
-    constexpr unsigned REACH_LIMIT = 4;
+    constexpr unsigned REACH_LIMIT = 5;
 
     using std::tuple;
 

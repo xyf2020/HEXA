@@ -1,0 +1,119 @@
+launch /home/xuyifei/projects/bi_index/cmake-build-debug/src/search, parameter name: search_sift100m
+parameters: --config /home/xuyifei/projects/bi_index/inis/sift100m.ini
+/home/xuyifei/projects/bi_index/launches/launch_search_sift100m.sh: 行 7: /proc/sys/vm/drop_caches: 权限不够
+config file: /home/xuyifei/projects/bi_index/inis/sift100m.ini
+load query done: 1000
+total graph size: 226mb
+memory usage at the beginning 5521mb
+remaining mem after loading data: 5521mb
+test load time: ( 94: 43MB, 86ms ), ( 86: 44MB, 90ms ), ( 47: 44MB, 165ms ), ( 85: 63MB, 129ms ), ( 56: 38MB, 76ms ), ( 69: 53MB, 106ms ), ( 41: 42MB, 84ms ), ( 72: 46MB, 153ms ), ( 26: 50MB, 99ms ), ( 10: 37MB, 74ms ), ( 6: 37MB, 75ms ), ( 75: 42MB, 84ms ), ( 17: 33MB, 114ms ), ( 97: 47MB, 94ms ), ( 65: 48MB, 94ms ), ( 39: 43MB, 90ms ), ( 45: 52MB, 104ms ), ( 77: 36MB, 151ms ), ( 84: 44MB, 87ms ), ( 58: 35MB, 70ms ), ( 59: 41MB, 82ms ), ( 13: 49MB, 98ms ), ( 0: 43MB, 153ms ), ( 50: 41MB, 83ms ), ( 28: 49MB, 98ms ), ( 95: 30MB, 61ms ), ( 55: 43MB, 87ms ), ( 64: 37MB, 154ms ), ( 76: 32MB, 64ms ), ( 91: 48MB, 96ms ), 
+拟合结果: y = 2.276 x
+斜率方差: cov11=0.097
+残差平方和: 4808.395
+estimate load time: 2.27597MB/ms
+
+graph load time: 
+graph 0, graphSize: 43MB, time: 99ms
+graph 1, graphSize: 29MB, time: 68ms
+graph 2, graphSize: 41MB, time: 94ms
+graph 3, graphSize: 45MB, time: 103ms
+graph 4, graphSize: 41MB, time: 94ms
+graph 5, graphSize: 41MB, time: 95ms
+graph 6, graphSize: 37MB, time: 85ms
+graph 7, graphSize: 48MB, time: 111ms
+graph 8, graphSize: 40MB, time: 92ms
+graph 9, graphSize: 41MB, time: 95ms
+graph 10, graphSize: 37MB, time: 85ms
+graph 11, graphSize: 39MB, time: 90ms
+graph 12, graphSize: 31MB, time: 73ms
+graph 13, graphSize: 49MB, time: 112ms
+graph 14, graphSize: 41MB, time: 93ms
+graph 15, graphSize: 41MB, time: 94ms
+graph 16, graphSize: 48MB, time: 111ms
+graph 17, graphSize: 33MB, time: 76ms
+graph 18, graphSize: 35MB, time: 82ms
+graph 19, graphSize: 56MB, time: 129ms
+graph 20, graphSize: 50MB, time: 114ms
+graph 21, graphSize: 57MB, time: 130ms
+graph 22, graphSize: 42MB, time: 96ms
+graph 23, graphSize: 34MB, time: 79ms
+graph 24, graphSize: 46MB, time: 106ms
+graph 25, graphSize: 46MB, time: 106ms
+graph 26, graphSize: 50MB, time: 115ms
+graph 27, graphSize: 32MB, time: 75ms
+graph 28, graphSize: 49MB, time: 113ms
+graph 29, graphSize: 31MB, time: 71ms
+graph 30, graphSize: 72MB, time: 164ms
+graph 31, graphSize: 50MB, time: 114ms
+graph 32, graphSize: 41MB, time: 95ms
+graph 33, graphSize: 48MB, time: 111ms
+graph 34, graphSize: 42MB, time: 96ms
+graph 35, graphSize: 38MB, time: 88ms
+graph 36, graphSize: 44MB, time: 101ms
+graph 37, graphSize: 39MB, time: 91ms
+graph 38, graphSize: 45MB, time: 103ms
+graph 39, graphSize: 43MB, time: 99ms
+graph 40, graphSize: 43MB, time: 100ms
+graph 41, graphSize: 42MB, time: 97ms
+graph 42, graphSize: 38MB, time: 87ms
+graph 43, graphSize: 36MB, time: 83ms
+graph 44, graphSize: 47MB, time: 107ms
+graph 45, graphSize: 52MB, time: 119ms
+graph 46, graphSize: 45MB, time: 103ms
+graph 47, graphSize: 44MB, time: 102ms
+graph 48, graphSize: 47MB, time: 108ms
+graph 49, graphSize: 35MB, time: 80ms
+graph 50, graphSize: 41MB, time: 94ms
+graph 51, graphSize: 45MB, time: 103ms
+graph 52, graphSize: 44MB, time: 101ms
+graph 53, graphSize: 36MB, time: 82ms
+graph 54, graphSize: 39MB, time: 91ms
+graph 55, graphSize: 43MB, time: 100ms
+graph 56, graphSize: 38MB, time: 88ms
+graph 57, graphSize: 35MB, time: 81ms
+graph 58, graphSize: 35MB, time: 80ms
+graph 59, graphSize: 41MB, time: 94ms
+graph 60, graphSize: 37MB, time: 85ms
+graph 61, graphSize: 41MB, time: 94ms
+graph 62, graphSize: 35MB, time: 81ms
+graph 63, graphSize: 47MB, time: 109ms
+graph 64, graphSize: 37MB, time: 86ms
+graph 65, graphSize: 48MB, time: 109ms
+graph 66, graphSize: 60MB, time: 138ms
+graph 67, graphSize: 55MB, time: 127ms
+graph 68, graphSize: 45MB, time: 104ms
+graph 69, graphSize: 53MB, time: 123ms
+graph 70, graphSize: 45MB, time: 104ms
+graph 71, graphSize: 35MB, time: 81ms
+graph 72, graphSize: 46MB, time: 105ms
+graph 73, graphSize: 33MB, time: 76ms
+graph 74, graphSize: 43MB, time: 98ms
+graph 75, graphSize: 42MB, time: 97ms
+graph 76, graphSize: 32MB, time: 74ms
+graph 77, graphSize: 36MB, time: 84ms
+graph 78, graphSize: 53MB, time: 122ms
+graph 79, graphSize: 44MB, time: 100ms
+graph 80, graphSize: 29MB, time: 67ms
+graph 81, graphSize: 37MB, time: 85ms
+graph 82, graphSize: 52MB, time: 119ms
+graph 83, graphSize: 52MB, time: 119ms
+graph 84, graphSize: 44MB, time: 101ms
+graph 85, graphSize: 63MB, time: 144ms
+graph 86, graphSize: 44MB, time: 101ms
+graph 87, graphSize: 30MB, time: 71ms
+graph 88, graphSize: 44MB, time: 101ms
+graph 89, graphSize: 51MB, time: 117ms
+graph 90, graphSize: 43MB, time: 98ms
+graph 91, graphSize: 48MB, time: 110ms
+graph 92, graphSize: 35MB, time: 81ms
+graph 93, graphSize: 44MB, time: 101ms
+graph 94, graphSize: 43MB, time: 99ms
+graph 95, graphSize: 30MB, time: 69ms
+graph 96, graphSize: 42MB, time: 98ms
+graph 97, graphSize: 47MB, time: 108ms
+graph 98, graphSize: 41MB, time: 93ms
+graph 99, graphSize: 46MB, time: 106ms
+remaining mem after estimating graph loading speed: 5521mb
+graph: 35, recall@1: 1, nThreads: 1, time: 405ms, #graphEdge: 39M, search/time(ms)/thread: 0.307917, search/time(ms): 0.307917
+graph: 47, recall@1: 1, nThreads: 1, time: 455ms, #graphEdge: 45M, search/time(ms)/thread: 0.274462, search/time(ms): 0.274462
+graph: 36, recall@1: 1, nThreads: 1, time: 517ms, #graphEdge: 44M, search/time(ms)/thread: 0.241779, do_search/time(ms): 0.241779

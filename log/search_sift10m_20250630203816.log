@@ -1,0 +1,27 @@
+launch /home/xuyifei/projects/bi_index/cmake-build-debug/src/search, parameter name: search_sift10m
+parameters: --config /home/xuyifei/projects/bi_index/inis/sift10m.ini
+config file: /home/xuyifei/projects/bi_index/inis/sift10m.ini
+load query done: 1000
+remaining mem after loading data: 48735mb
+test load time: ( 14: 16MB, 33ms ), ( 8: 22MB, 46ms ), ( 4: 20MB, 42ms ), ( 18: 21MB, 42ms ), ( 19: 18MB, 36ms ), ( 13: 22MB, 47ms ), ( 11: 16MB, 31ms ), ( 0: 22MB, 43ms ), ( 6: 27MB, 56ms ), ( 9: 20MB, 40ms ), ( 5: 23MB, 45ms ), ( 16: 22MB, 44ms ), ( 15: 16MB, 31ms ), ( 7: 18MB, 37ms ), ( 10: 18MB, 37ms ), ( 17: 18MB, 36ms ), ( 2: 26MB, 51ms ), ( 12: 23MB, 46ms ), ( 1: 14MB, 28ms ), ( 3: 16MB, 32ms ), 
+拟合结果: y = 2.007 x
+斜率方差: cov11=0.001
+残差平方和: 7.929
+estimate load time: 2.00709MB/ms
+
+remaining mem after estimating graph loading speed: 48686mb
+graph search 1threads parallel, linear fit: t=ax+b, a: -3.77394e-06, b: 0.471015
+0.385286 0.416096 0.369722 0.406933 0.392472 0.380214 0.365737 0.39854 0.383429 0.39069 0.397906 0.408428 0.379519 0.38272 0.407733 0.408232 0.382403 0.399204 0.387535 0.398329 
+graph search 2threads parallel, linear fit: t=ax+b, a: -4.46723e-06, b: 0.471169
+0.369691 0.406162 0.351268 0.395315 0.378197 0.363687 0.346551 0.38538 0.367493 0.376088 0.38463 0.397084 0.362865 0.366654 0.396262 0.396852 0.366278 0.386166 0.372354 0.38513 
+graph search 4threads parallel, linear fit: t=ax+b, a: -4.4679e-06, b: 0.441677
+0.340184 0.37666 0.321758 0.365812 0.348691 0.334179 0.31704 0.355875 0.337986 0.346582 0.355124 0.367581 0.333357 0.337146 0.366759 0.367349 0.33677 0.356661 0.342847 0.355625 
+graph search 8threads parallel, linear fit: t=ax+b, a: -2.85346e-06, b: 0.366587
+0.301768 0.325064 0.29 0.318135 0.307201 0.297933 0.286987 0.311789 0.300364 0.305854 0.31131 0.319265 0.297408 0.299828 0.31874 0.319117 0.299588 0.312292 0.303469 0.31163 
+graph search 16threads parallel, linear fit: t=ax+b, a: -2.28796e-06, b: 0.292421
+0.240448 0.259127 0.231013 0.253572 0.244804 0.237373 0.228596 0.248483 0.239322 0.243724 0.248099 0.254478 0.236952 0.238892 0.254057 0.254359 0.2387 0.248886 0.241812 0.248355 
+graph search 24threads parallel, linear fit: t=ax+b, a: -1.93356e-06, b: 0.234098
+0.190176 0.205961 0.182202 0.201267 0.193857 0.187577 0.18016 0.196966 0.189224 0.192945 0.196642 0.202032 0.187221 0.188861 0.201677 0.201932 0.188698 0.197307 0.191328 0.196858 
+graph search 32threads parallel, linear fit: t=ax+b, a: -1.93597e-06, b: 0.205828
+0.16185 0.177656 0.153867 0.172955 0.165537 0.159249 0.151822 0.16865 0.160898 0.164623 0.168324 0.173722 0.158892 0.160534 0.173366 0.173621 0.160371 0.16899 0.163004 0.168541 
+do_search: /home/xuyifei/projects/bi_index/include/out_mem_searcher.h:317: void OutMemSearcher<vec_t, res_t, distType>::getGraphSearchVelocity(int, int) [with vec_t = float; res_t = float; DistanceType distType = DistanceType::l2]: Assertion `speed.graphCoes.size()==__builtin_ffs(omp_get_max_threads())' failed.

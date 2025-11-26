@@ -245,6 +245,7 @@ if __name__ == "__main__":
     parser.add_argument('--query_path', type=str, help='查询向量bin文件路径（搜索时必填）')
     parser.add_argument('--gt_path', type=str, help='groundtruth bin文件路径（搜索时必填）')
     parser.add_argument('--index_path', type=str, required=True, help='索引文件路径')
+    parser.add_argument('--k_ef', type=str, help='搜索参数列表，格式: k:ef,k:ef,...')
 
     args = parser.parse_args()
 
@@ -282,13 +283,34 @@ if __name__ == "__main__":
     logging.info(f"操作类型: {args.operation}")
     logging.info(f"测试参数: {args}")
 
-    # 查询配置
     k_efSearch_list = [
         (1,2), (1,3), (1,5), (1,10), (1,20),
         (10,5), (10,10), (10,30), (10,50), (10,70), (10,100),
         (100,30), (100,50), (100,100), (100,150), (100,200), (100,300), (100,400)
     ]
-
+    if args.operation in ['search', 'build-search'] and args.k_ef:
+        tokens = args.k_ef.split(',')
+        parsed = []
+        for t in tokens:
+            t = t.strip()
+            if not t:
+                continue
+            if ':' not in t:
+                parser.error(f"无效的 --k_ef 项: {t}")
+            a, b = t.split(':', 1)
+            try:
+                ka = int(a.strip())
+                eb = int(b.strip())
+            except ValueError:
+                parser.error(f"--k_ef 中必须是整数: {t}")
+            parsed.append((ka, eb))
+        if not parsed:
+            parser.error("--k_ef 解析后为空")
+        k_efSearch_list = parsed
+    try:
+        k_efSearch_list = sorted(k_efSearch_list, key=lambda x: (int(x[0]), int(x[1])))
+    except Exception:
+        parser.error("k_efSearch_list 排序失败，请检查参数格式是否为整数对")
     # 执行操作
     if args.operation in ['build', 'build-search']:
         print("===== 开始构建索引 =====")

@@ -1,284 +1,176 @@
-import numpy as np
+import re
+import pandas as pd
 import matplotlib.pyplot as plt
-from matplotlib.ticker import FuncFormatter
 
-# 1. 准备数据（包含原有两种方法+新增faiss方法）
-data = {
-    'recall@1': {
-        'graph search': [
-            (0.967, 10952.6),
-            (0.967, 5987.38),
-            (0.967, 4270.58),
-            (0.976, 6940.92),
-            (0.975, 10490.1),
-            (0.975, 6421.66),
-            (0.975, 4471.5),
-            (0.983, 6264.7),
-            (0.982, 9527.51),
-            (0.982, 5734.11),
-            (0.982, 3802.11),
-            (0.984, 5682.25),
-            (0.984, 8015.71),
-            (0.984, 5049.42),
-            (0.984, 3832.72),
-            (0.984, 5312.35),
-            (0.984, 7311.71),
-            (0.984, 4823.61),
-            (0.984, 3633.94),
-            (0.986, 7866.86),
-            (0.985, 6371.32),
-            (0.985, 4529.26),
-            (0.985, 3331.86),
-            (0.988, 7125.36),
-            (0.988, 5565.75),
-            (0.988, 4098.4),
-            (0.988, 3246.11)
-        ],
-        'postlist graph search': [
+def parse_hnsw(log_name):
+    # 按行分割日志
+    with open(log_name,"r") as f:
+        logs = f.read()
+    log_lines = logs.split("\n")
 
-            (0.967, 23537.6),
-            (0.964, 12364.9),
-            (0.964, 7501.96),
-            (0.964, 4984.32),
-            (0.975, 21107.4),
-            (0.975, 12748.8),
-            (0.975, 7065.68),
-            (0.975, 4686.54),
-            (0.984, 14680.5),
-            (0.982, 10334.5),
-            (0.982, 6295.32),
-            (0.982, 4322.45),
-            (0.986, 11872),
-            (0.986, 8701.31),
-            (0.986, 5640.19),
-            (0.986, 4204.19),
-            (0.986, 9898.49),
-            (0.986, 7450.62),
-            (0.986, 4963.36),
-            (0.986, 3891.77),
-            (0.989, 5210.73),
-            (0.989, 6845.12),
-            (0.988, 4853.77),
-            (0.988, 3537.16),
-            (0.992, 4984.92),
-            (0.991, 6016.29),
-            (0.99, 4466.85),
-            (0.99, 3398.95)
-        ],
-        # 新增faiss方法的recall@1数据（k=1）
-        'faiss': [
-            (0.9430, 1341.97),  # efSearch=5
-            (0.9790, 1401.25),  # efSearch=10
-            (0.9890, 1293.53)   # efSearch=20
-        ]
-    },
-    'recall@10': {
-        'graph search': [
-            (0.7891, 17369.5),
-            (0.8003, 9934.97),
-            (0.8019, 6338.4),
-            (0.8024, 4351.79),
-            (0.8342, 11410.9),
-            (0.8461, 8718.89),
-            (0.8481, 5573.75),
-            (0.8486, 3983.03),
-            (0.8776, 7132.67),
-            (0.8899, 4271.99),
-            (0.8927, 4197.9),
-            (0.8932, 2972.95),
-            (0.9151, 4043.13),
-            (0.9294, 3177.85),
-            (0.9321, 3137.09),
-            (0.9325, 2634.32),
-            (0.9306, 3195.81),
-            (0.9468, 2624.34),
-            (0.9494, 2722.91),
-            (0.9496, 2311.01),
-            (0.9441, 2100.56),
-            (0.9642, 2034.82),
-            (0.968, 1956.42),
-            (0.9683, 1727.39),
-            (0.9523, 1553.16),
-            (0.973, 1530.34),
-            (0.9773, 1454.26),
-            (0.9778, 1344.17)
-        ],
-        'postlist graph search': [
-            (0.7877, 6445.9),
-            (0.7987, 11843.3),
-            (0.8011, 6957.5),
-            (0.8016, 4843.98),
-            (0.8316, 6515.95),
-            (0.844, 9478.77),
-            (0.8461, 6161.97),
-            (0.8467, 4275.03),
-            (0.8763, 8744.91),
-            (0.8908, 6461.69),
-            (0.8927, 4824.76),
-            (0.8933, 3682.59),
-            (0.9154, 4963.69),
-            (0.9309, 4400.67),
-            (0.9335, 3363.74),
-            (0.9339, 2900.91),
-            (0.9315, 3815.14),
-            (0.9494, 3439.52),
-            (0.9522, 2850.85),
-            (0.9523, 2349.82),
-            (0.9447, 2524.01),
-            (0.9656, 2316.24),
-            (0.9691, 2045.27),
-            (0.9694, 1804.21),
-            (0.9521, 1732.98),
-            (0.9743, 1613.13),
-            (0.9783, 1539.48),
-            (0.9789, 1406.63)
-        ],
-        # 新增faiss方法的recall@10数据（k=10）
-        'faiss': [
-            (0.8955, 1460.05),  # efSearch=10
-            (0.9470, 1427.42),  # efSearch=30
-            (0.9652, 1209.20),  # efSearch=50
-            (0.9754, 1288.43),  # efSearch=70
-            (0.9857, 1195.24)   # efSearch=100
-        ]
-    },
-    'recall@100': {
-        'graph search': [
-            (0.78078, 8713.1),
-            (0.79431, 6805.12),
-            (0.79735, 3466),
-            (0.7978, 2960.54),
-            (0.85356, 4080.32),
-            (0.87052, 3319.04),
-            (0.8734, 2838.43),
-            (0.87375, 2204.11),
-            (0.90035, 1984.2),
-            (0.92369, 2051.05),
-            (0.92751, 1908.04),
-            (0.92785, 1586.41),
-            (0.92251, 1389.61),
-            (0.95107, 1506.26),
-            (0.95576, 1222.78),
-            (0.95631, 1225.33),
-            (0.93088, 917.375),
-            (0.96211, 1079.32),
-            (0.96758, 962.797),
-            (0.96819, 959.657),
-            (0.93515, 1041.14),
-            (0.96781, 1197.06),
-            (0.97338, 1059.21),
-            (0.974, 1040.13),
-            (0.93777, 1022.38),
-            (0.97246, 1086.43),
-            (0.97856, 901.046),
-            (0.97904, 925.033)
-        ],
-        'postlist graph search': [
-            (0.78089, 8971.34),
-            (0.79537, 4283.14),
-            (0.79798, 4082.32),
-            (0.79845, 3060.3),
-            (0.85428, 4830.3),
-            (0.87181, 3092.17),
-            (0.87476, 2923.63),
-            (0.87516, 2581.36),
-            (0.9005, 2552.8),
-            (0.92373, 2131.82),
-            (0.9277, 2155.37),
-            (0.92805, 1866.43),
-            (0.92252, 1645.67),
-            (0.9511, 1460.21),
-            (0.9559, 1411.35),
-            (0.95647, 1193.72),
-            (0.93064, 1242.63),
-            (0.96228, 1171.36),
-            (0.96778, 1166.97),
-            (0.96843, 1103.13),
-            (0.93452, 1357.12),
-            (0.96797, 1291.41),
-            (0.97348, 1192.21),
-            (0.97418, 1080),
-            (0.9372, 1198.94),
-            (0.97203, 1120.34),
-            (0.97828, 988.414),
-            (0.97893, 945.681)
-        ],
-        # 新增faiss方法的recall@100数据（k=100）
-        'faiss': [
-            (0.9109, 1406.96),  # efSearch=100
-            (0.9469, 1123.81),  # efSearch=150
-            (0.9650, 619.69),   # efSearch=200
-            (0.9825, 609.12),   # efSearch=300
-            (0.9892, 405.97)    # efSearch=400
-        ]
-    }
-}
+    # 定义正则表达式（精准匹配目标字段）
+    pattern = r"k=(\d+).*QPS: (\d+\.\d+).*召回率@\d+: (\d+\.\d+)"
 
-# 2. 帕累托最优节点筛选函数（复用之前的逻辑，通用有效）
-def find_pareto_frontier(points):
-    """找出帕累托最优前沿点：不存在另一点的recall和QPS均≥当前点"""
-    # 按recall降序排序（相同recall按QPS降序）
-    sorted_points = sorted(points, key=lambda x: (-x[0], -x[1]))
+    # 存储提取结果
+    results = []
 
-    pareto_front = []
-    max_qps = -float('inf')
+    # 遍历每一行日志，提取数据
+    for line in log_lines:
+        # 只处理包含实验配置的行（过滤参数行和操作类型行）
+        if "配置" in line and "k=" in line and "QPS:" in line and "召回率" in line:
+            match = re.search(pattern, line)
+            if match:
+                k = int(match.group(1))          # K值（转为整数）
+                qps = float(match.group(2))      # QPS值（转为浮点数）
+                recall = float(match.group(3))   # 召回率（转为浮点数）
+                results.append({
+                    "method": "hnsw",
+                    "K": k,
+                    "QPS": qps,
+                    "recall": recall
+                })
+    return results
 
-    for point in sorted_points:
-        recall, qps = point
-        if qps > max_qps:  # 保留QPS更高的点（构建右上边缘）
-            pareto_front.append(point)
-            max_qps = qps
+def parse_final(log_name):
+    with open(log_name,"r") as f:
+        logs = f.read()
+    # 按行分割日志
+    log_lines = logs.split("\n")
 
-    return sorted(pareto_front, key=lambda x: x[0])  # 按recall升序便于绘图
+    # 定义正则表达式：匹配搜索结果行（提取搜索方式、efSearch、glook、QPS、K、召回率）
+    search_pattern = r"(\w+_?\w+) search\. efSearch: (\d+), glook: (\d+), time: .*?, QPS: (\d+\.?\d*), recall@(\d+) = (\d+\.?\d*)"
 
-# 3. 绘图
-plt.style.use('default')
-fig, axes = plt.subplots(1, 3, figsize=(20, 6))  # 加宽画布以容纳3种方法
-fig.suptitle('Recall vs QPS with Pareto Frontier (Including Faiss)', fontsize=16)
+    # 存储提取结果
+    results = []
 
-# 定义三种方法的样式（区分颜色、标记和线条）
-styles = {
-    'graph search': {'color': 'blue', 'marker': 'o', 'linestyle': '-', 'label': 'graph search'},
-    'postlist graph search': {'color': 'red', 'marker': 's', 'linestyle': '--', 'label': 'postlist graph search'},
-    'faiss': {'color': 'green', 'marker': '^', 'linestyle': '-.', 'label': 'faiss'}  # 新增faiss样式
-}
+    # 当前索引类型（原始/压缩），初始为None
+    current_index_type = None
 
-# y轴千位分隔符格式化
-def format_qps(value, _):
-    return f128'{int(value):,}'
+    # 遍历每一行日志
+    for line in log_lines:
+        line = line.strip()  # 去除前后空白（处理空行和缩进）
 
-# 循环绘制三个recall维度的图
-for i, recall_type in enumerate(['recall@1', 'recall@10', 'recall@100']):
-    ax = axes[i]
-    ax.set_title(recall_type, fontsize=14)
-    ax.set_xlabel('Recall', fontsize=12)
-    ax.set_ylabel('QPS', fontsize=12)
-    ax.yaxis.set_major_formatter(FuncFormatter(format_qps))
-    ax.grid(True, linestyle='--', alpha=0.7)
+        # 识别索引类型（原始索引/压缩索引）
+        if "searching using original index" in line:
+            current_index_type = "original index"
+        elif "searching using compressed index" in line:
+            current_index_type = "compressed index"
 
-    # 对三种方法分别处理
-    for method in ['graph search', 'postlist graph search', 'faiss']:
-        points = data[recall_type][method]
-        pareto_points = find_pareto_frontier(points)
+        # 匹配搜索结果行（只处理有效数据行）
+        match = re.search(search_pattern, line)
+        if match and current_index_type:
+            # 提取各字段
+            search_method = match.group(1)  # 搜索方式：Graph / Postlist_graph
+            ef_search = int(match.group(2))  # efSearch参数
+            glook = int(match.group(3))      # glook参数
+            qps = float(match.group(4))      # QPS值
+            k = int(match.group(5))          # K值（recall@K中的K）
+            recall = float(match.group(6))   # 召回率
 
-        # 绘制原始点（低透明度）
-        recalls = [p[0] for p in points]
-        qps = [p[1] for p in points]
-        ax.scatter(recalls, qps, color=styles[method]['color'], alpha=0.2)
+            # 组合方法名称（四种方法）
+            method_name = f"final + {current_index_type} + {search_method}"
 
-        # 绘制帕累托前沿折线
-        if pareto_points:
-            pareto_recalls = [p[0] for p in pareto_points]
-            pareto_qps = [p[1] for p in pareto_points]
-            ax.plot(pareto_recalls, pareto_qps,
-                    color=styles[method]['color'],
-                    marker=styles[method]['marker'],
-                    linestyle=styles[method]['linestyle'],
-                    label=styles[method]['label'])
+            # 添加到结果列表
+            results.append({
+                "method": method_name,
+                "K": k,
+                "QPS": qps,
+                "recall": recall
+            })
+    return results
 
-    ax.legend()  # 显示图例区分三种方法
+final_result=parse_final("/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120114818.log")
+final_result+=parse_final("/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120142811.log")
+final_result+=parse_final("/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120150935.log")
+final_result+=parse_final("/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120155540.log")
+final_result+=parse_final("/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120211343.log")
+hnsw_result=parse_hnsw("/home/xuyifei/projects/bi_index/log/hnsw/spacev1b_search_20251120050739.err.log")
+
+all_result=hnsw_result+final_result
+all_results = all_result
+
+df = pd.DataFrame(all_results)
+
+methods = sorted(df["method"].unique())
+colors = plt.cm.tab10.colors
+
+def pareto(points):
+    pts = sorted(points, key=lambda x: (-x[0], -x[1]))
+    res = []
+    best_qps = -1.0
+    for r, q in pts:
+        if q > best_qps:
+            res.append((r, q))
+            best_qps = q
+    return sorted(res, key=lambda x: x[0])
+
+
+ks = sorted(df["K"].unique())
+n = len(ks)
+pareto_rows = []
+for k in ks:
+    for m in methods:
+        sub = df[(df["K"] == k) & (df["method"] == m)]
+        if sub.empty:
+            continue
+        pts = list(zip(sub["recall"].tolist(), sub["QPS"].tolist()))
+        frontier = pareto(pts)
+        for r, q in frontier:
+            pareto_rows.append({"method": m, "K": k, "recall": r, "QPS": q})
+pareto_df = pd.DataFrame(pareto_rows)
+print(pareto_df.to_string(index=False))
+fig, axes = plt.subplots(2, n if n > 0 else 1, figsize=(6 * (n if n > 0 else 1), 8))
+if n == 1:
+    axes = [[axes[0]], [axes[1]]]
+
+for i, k in enumerate(ks):
+    ax_lin = axes[0][i]
+    min_qps = None
+    for mi, m in enumerate(methods):
+        sub = df[(df["K"] == k) & (df["method"] == m)]
+        if sub.empty:
+            continue
+        pts = list(zip(sub["recall"].tolist(), sub["QPS"].tolist()))
+        frontier = pareto(pts)
+        if not frontier:
+            continue
+        xs = [x for x, _ in frontier]
+        ys = [y for _, y in frontier]
+        if len(ys) > 0:
+            tmin = min(ys)
+            min_qps = tmin if min_qps is None else min(min_qps, tmin)
+        ax_lin.plot(xs, ys, label=m, color=colors[mi % len(colors)], linewidth=1.8, antialiased=True, solid_capstyle="round", solid_joinstyle="round")
+    ax_lin.set_title(f"K={k}")
+    ax_lin.set_xlabel("recall")
+    ax_lin.set_ylabel("QPS")
+    ax_lin.set_xlim(0.5, 1.0)
+    ax_lin.set_ylim(bottom=0)
+    ax_lin.legend(framealpha=0.4)
+    ax_lin.grid(True)
+
+    ax_log = axes[1][i]
+    for mi, m in enumerate(methods):
+        sub = df[(df["K"] == k) & (df["method"] == m)]
+        if sub.empty:
+            continue
+        pts = list(zip(sub["recall"].tolist(), sub["QPS"].tolist()))
+        frontier = pareto(pts)
+        if not frontier:
+            continue
+        xs = [x for x, _ in frontier]
+        ys = [y for _, y in frontier]
+        ax_log.plot(xs, ys, label=m, color=colors[mi % len(colors)], linewidth=1.8, antialiased=True, solid_capstyle="round", solid_joinstyle="round")
+    ax_log.set_title(f"K={k} (log)")
+    ax_log.set_xlabel("recall")
+    ax_log.set_ylabel("QPS")
+    ax_log.set_xlim(0.5, 1.0)
+    ax_log.set_yscale("log")
+    if min_qps is not None and min_qps > 0:
+        ax_log.set_ylim(bottom=max(min_qps * 0.8, 1e-2))
+    ax_log.legend(framealpha=0.4)
+    ax_log.grid(True, which="both")
 
 plt.tight_layout()
-plt.subplots_adjust(top=0.9)
+plt.savefig("/home/xuyifei/projects/bi_index/benchmark-python/plot1.png", dpi=200, bbox_inches="tight")
 plt.show()
-plt.savefig("result.png")
+

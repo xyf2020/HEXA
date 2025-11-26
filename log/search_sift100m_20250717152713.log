@@ -1,0 +1,282 @@
+launch /home/xuyifei/projects/bi_index/cmake-build-debug/src/search, parameter name: search_sift100m
+parameters: --config /home/xuyifei/projects/bi_index/inis/sift100m.ini
+/home/xuyifei/projects/bi_index/launches/launch_search_sift100m.sh: 行 7: /proc/sys/vm/drop_caches: 权限不够
+config file: /home/xuyifei/projects/bi_index/inis/sift100m.ini
+load query done: 1000
+total graph size: 226mb
+nPostlist: 199951
+memory usage at the beginning 5521mb
+remaining mem after loading data: 5521mb
+test load time: ( 48: 47MB, 93ms ), ( 20: 50MB, 98ms ), ( 11: 39MB, 77ms ), ( 62: 35MB, 71ms ), ( 63: 47MB, 292ms ), ( 23: 34MB, 69ms ), ( 41: 42MB, 85ms ), ( 88: 44MB, 87ms ), ( 13: 49MB, 97ms ), ( 14: 41MB, 81ms ), ( 98: 41MB, 81ms ), ( 79: 44MB, 87ms ), ( 85: 63MB, 138ms ), ( 16: 48MB, 95ms ), ( 86: 44MB, 88ms ), ( 33: 48MB, 96ms ), ( 37: 39MB, 80ms ), ( 49: 35MB, 71ms ), ( 68: 45MB, 91ms ), ( 1: 29MB, 60ms ), ( 87: 30MB, 62ms ), ( 40: 43MB, 88ms ), ( 89: 51MB, 101ms ), ( 58: 35MB, 70ms ), ( 74: 43MB, 86ms ), ( 83: 52MB, 118ms ), ( 53: 36MB, 71ms ), ( 5: 41MB, 83ms ), ( 93: 44MB, 87ms ), ( 42: 38MB, 76ms ), 
+拟合结果: y = 3.034 x
+斜率方差: cov11=0.822
+残差平方和: 29111.401
+estimate load time: 3.03432MB/ms
+
+graph load time: 
+graph 0, graphSize: 43MB, time: 132ms
+graph 1, graphSize: 29MB, time: 90ms
+graph 2, graphSize: 41MB, time: 125ms
+graph 3, graphSize: 45MB, time: 138ms
+graph 4, graphSize: 41MB, time: 126ms
+graph 5, graphSize: 41MB, time: 127ms
+graph 6, graphSize: 37MB, time: 114ms
+graph 7, graphSize: 48MB, time: 148ms
+graph 8, graphSize: 40MB, time: 123ms
+graph 9, graphSize: 41MB, time: 127ms
+graph 10, graphSize: 37MB, time: 113ms
+graph 11, graphSize: 39MB, time: 120ms
+graph 12, graphSize: 31MB, time: 97ms
+graph 13, graphSize: 49MB, time: 150ms
+graph 14, graphSize: 41MB, time: 125ms
+graph 15, graphSize: 41MB, time: 126ms
+graph 16, graphSize: 48MB, time: 148ms
+graph 17, graphSize: 33MB, time: 101ms
+graph 18, graphSize: 35MB, time: 109ms
+graph 19, graphSize: 56MB, time: 173ms
+graph 20, graphSize: 50MB, time: 152ms
+graph 21, graphSize: 57MB, time: 173ms
+graph 22, graphSize: 42MB, time: 129ms
+graph 23, graphSize: 34MB, time: 105ms
+graph 24, graphSize: 46MB, time: 142ms
+graph 25, graphSize: 46MB, time: 141ms
+graph 26, graphSize: 50MB, time: 153ms
+graph 27, graphSize: 32MB, time: 99ms
+graph 28, graphSize: 49MB, time: 151ms
+graph 29, graphSize: 31MB, time: 95ms
+graph 30, graphSize: 72MB, time: 219ms
+graph 31, graphSize: 50MB, time: 152ms
+graph 32, graphSize: 41MB, time: 126ms
+graph 33, graphSize: 48MB, time: 148ms
+graph 34, graphSize: 42MB, time: 128ms
+graph 35, graphSize: 38MB, time: 117ms
+graph 36, graphSize: 44MB, time: 135ms
+graph 37, graphSize: 39MB, time: 121ms
+graph 38, graphSize: 45MB, time: 137ms
+graph 39, graphSize: 43MB, time: 132ms
+graph 40, graphSize: 43MB, time: 133ms
+graph 41, graphSize: 42MB, time: 130ms
+graph 42, graphSize: 38MB, time: 115ms
+graph 43, graphSize: 36MB, time: 111ms
+graph 44, graphSize: 47MB, time: 143ms
+graph 45, graphSize: 52MB, time: 159ms
+graph 46, graphSize: 45MB, time: 137ms
+graph 47, graphSize: 44MB, time: 135ms
+graph 48, graphSize: 47MB, time: 144ms
+graph 49, graphSize: 35MB, time: 107ms
+graph 50, graphSize: 41MB, time: 126ms
+graph 51, graphSize: 45MB, time: 137ms
+graph 52, graphSize: 44MB, time: 135ms
+graph 53, graphSize: 36MB, time: 109ms
+graph 54, graphSize: 39MB, time: 121ms
+graph 55, graphSize: 43MB, time: 133ms
+graph 56, graphSize: 38MB, time: 118ms
+graph 57, graphSize: 35MB, time: 108ms
+graph 58, graphSize: 35MB, time: 107ms
+graph 59, graphSize: 41MB, time: 125ms
+graph 60, graphSize: 37MB, time: 114ms
+graph 61, graphSize: 41MB, time: 125ms
+graph 62, graphSize: 35MB, time: 108ms
+graph 63, graphSize: 47MB, time: 145ms
+graph 64, graphSize: 37MB, time: 115ms
+graph 65, graphSize: 48MB, time: 146ms
+graph 66, graphSize: 60MB, time: 184ms
+graph 67, graphSize: 55MB, time: 169ms
+graph 68, graphSize: 45MB, time: 139ms
+graph 69, graphSize: 53MB, time: 164ms
+graph 70, graphSize: 45MB, time: 139ms
+graph 71, graphSize: 35MB, time: 108ms
+graph 72, graphSize: 46MB, time: 141ms
+graph 73, graphSize: 33MB, time: 102ms
+graph 74, graphSize: 43MB, time: 131ms
+graph 75, graphSize: 42MB, time: 130ms
+graph 76, graphSize: 32MB, time: 99ms
+graph 77, graphSize: 36MB, time: 112ms
+graph 78, graphSize: 53MB, time: 163ms
+graph 79, graphSize: 44MB, time: 134ms
+graph 80, graphSize: 29MB, time: 89ms
+graph 81, graphSize: 37MB, time: 113ms
+graph 82, graphSize: 52MB, time: 159ms
+graph 83, graphSize: 52MB, time: 159ms
+graph 84, graphSize: 44MB, time: 135ms
+graph 85, graphSize: 63MB, time: 192ms
+graph 86, graphSize: 44MB, time: 135ms
+graph 87, graphSize: 30MB, time: 94ms
+graph 88, graphSize: 44MB, time: 135ms
+graph 89, graphSize: 51MB, time: 157ms
+graph 90, graphSize: 43MB, time: 131ms
+graph 91, graphSize: 48MB, time: 147ms
+graph 92, graphSize: 35MB, time: 108ms
+graph 93, graphSize: 44MB, time: 134ms
+graph 94, graphSize: 43MB, time: 132ms
+graph 95, graphSize: 30MB, time: 92ms
+graph 96, graphSize: 42MB, time: 130ms
+graph 97, graphSize: 47MB, time: 144ms
+graph 98, graphSize: 41MB, time: 125ms
+graph 99, graphSize: 46MB, time: 141ms
+remaining mem after estimating graph loading speed: 5521mb
+graph: 85, recall@1: 1, nThreads: 1, time: 311ms, #graphEdge: 63M, search/time(ms)/thread: 0.400745, search/time(ms): 0.400745
+graph: 41, recall@1: 1, nThreads: 1, time: 350ms, #graphEdge: 43M, search/time(ms)/thread: 0.356548, search/time(ms): 0.356548
+graph: 73, recall@1: 1, nThreads: 1, time: 312ms, #graphEdge: 33M, search/time(ms)/thread: 0.400287, search/time(ms): 0.400287
+graph: 55, recall@1: 1, nThreads: 1, time: 343ms, #graphEdge: 44M, search/time(ms)/thread: 0.364299, search/time(ms): 0.364299
+graph: 62, recall@1: 1, nThreads: 1, time: 322ms, #graphEdge: 36M, search/time(ms)/thread: 0.387158, search/time(ms): 0.387158
+graph: 94, recall@1: 1, nThreads: 1, time: 369ms, #graphEdge: 44M, search/time(ms)/thread: 0.338364, search/time(ms): 0.338364
+graph: 65, recall@1: 1, nThreads: 1, time: 421ms, #graphEdge: 48M, search/time(ms)/thread: 0.296267, do_search/time(ms): 0.296267
+graph: 60, recall@1: 1, nThreads: 1, time: 399ms, #graphEdge: 38M, search/time(ms)/thread: 0.313057, search/time(ms): 0.313057
+graph: 26, recall@1: 1, nThreads: 1, time: 433ms, #graphEdge: 50M, search/time(ms)/thread: 0.288181, search/time(ms): 0.288181
+graph: 33, recall@1: 1, nThreads: 1, time: 429ms, #graphEdge: 49M, search/time(ms)/thread: 0.290717, search/time(ms): 0.290717
+graph: 45, recall@1: 1, nThreads: 1, time: 468ms, #graphEdge: 52M, search/time(ms)/thread: 0.266554, search/time(ms): 0.266554
+graph: 11, recall@1: 1, nThreads: 1, time: 443ms, #graphEdge: 40M, search/time(ms)/thread: 0.281998, search/time(ms): 0.281998
+graph: 36, recall@1: 1, nThreads: 1, time: 394ms, #graphEdge: 44M, search/time(ms)/thread: 0.316766, search/time(ms): 0.316766
+graph: 42, recall@1: 1, nThreads: 1, time: 374ms, #graphEdge: 38M, search/time(ms)/thread: 0.33416, search/time(ms): 0.33416
+graph: 74, recall@1: 1, nThreads: 1, time: 357ms, #graphEdge: 43M, search/time(ms)/thread: 0.349467, search/time(ms): 0.349467
+graph: 6, recall@1: 1, nThreads: 1, time: 348ms, #graphEdge: 38M, search/time(ms)/thread: 0.358913, search/time(ms): 0.358913
+graph: 85, recall@1: 1, nThreads: 2, time: 180ms, #graphEdge: 63M, search/time(ms)/thread: 0.345912, search/time(ms): 0.691823
+graph: 41, recall@1: 1, nThreads: 2, time: 197ms, #graphEdge: 43M, search/time(ms)/thread: 0.316669, search/time(ms): 0.633338
+graph: 73, recall@1: 1, nThreads: 2, time: 171ms, #graphEdge: 33M, search/time(ms)/thread: 0.364185, search/time(ms): 0.72837
+graph: 55, recall@1: 1, nThreads: 2, time: 182ms, #graphEdge: 44M, search/time(ms)/thread: 0.342222, search/time(ms): 0.684444
+graph: 62, recall@1: 1, nThreads: 2, time: 173ms, #graphEdge: 36M, search/time(ms)/thread: 0.360657, search/time(ms): 0.721313
+graph: 94, recall@1: 1, nThreads: 2, time: 194ms, #graphEdge: 44M, search/time(ms)/thread: 0.320607, search/time(ms): 0.641213
+graph: 65, recall@1: 1, nThreads: 2, time: 191ms, #graphEdge: 48M, search/time(ms)/thread: 0.325898, search/time(ms): 0.651795
+graph: 60, recall@1: 1, nThreads: 2, time: 177ms, #graphEdge: 38M, search/time(ms)/thread: 0.351944, search/time(ms): 0.703888
+graph: 26, recall@1: 1, nThreads: 2, time: 185ms, #graphEdge: 50M, search/time(ms)/thread: 0.336882, search/time(ms): 0.673764
+graph: 33, recall@1: 1, nThreads: 2, time: 196ms, #graphEdge: 49M, search/time(ms)/thread: 0.317938, search/time(ms): 0.635877
+graph: 45, recall@1: 1, nThreads: 2, time: 200ms, #graphEdge: 52M, search/time(ms)/thread: 0.311199, search/time(ms): 0.622398
+graph: 11, recall@1: 1, nThreads: 2, time: 202ms, #graphEdge: 40M, search/time(ms)/thread: 0.309381, search/time(ms): 0.618763
+graph: 36, recall@1: 1, nThreads: 2, time: 186ms, #graphEdge: 44M, search/time(ms)/thread: 0.334262, search/time(ms): 0.668524
+graph: 42, recall@1: 1, nThreads: 2, time: 184ms, #graphEdge: 38M, search/time(ms)/thread: 0.339406, search/time(ms): 0.678813
+graph: 74, recall@1: 1, nThreads: 2, time: 170ms, #graphEdge: 43M, search/time(ms)/thread: 0.367357, search/time(ms): 0.734715
+graph: 6, recall@1: 1, nThreads: 2, time: 196ms, #graphEdge: 38M, search/time(ms)/thread: 0.317425, search/time(ms): 0.63485
+graph: 85, recall@1: 1, nThreads: 4, time: 134ms, #graphEdge: 63M, search/time(ms)/thread: 0.233152, search/time(ms): 0.932606
+graph: 41, recall@1: 1, nThreads: 4, time: 116ms, #graphEdge: 43M, search/time(ms)/thread: 0.268877, search/time(ms): 1.07551
+graph: 73, recall@1: 1, nThreads: 4, time: 101ms, #graphEdge: 33M, search/time(ms)/thread: 0.307906, search/time(ms): 1.23162
+graph: 55, recall@1: 1, nThreads: 4, time: 106ms, #graphEdge: 44M, search/time(ms)/thread: 0.294151, search/time(ms): 1.1766
+graph: 62, recall@1: 1, nThreads: 4, time: 95ms, #graphEdge: 36M, search/time(ms)/thread: 0.327386, search/time(ms): 1.30955
+graph: 94, recall@1: 1, nThreads: 4, time: 107ms, #graphEdge: 44M, search/time(ms)/thread: 0.291824, search/time(ms): 1.1673
+graph: 65, recall@1: 1, nThreads: 4, time: 112ms, #graphEdge: 48M, search/time(ms)/thread: 0.276772, search/time(ms): 1.10709
+graph: 60, recall@1: 1, nThreads: 4, time: 103ms, #graphEdge: 38M, search/time(ms)/thread: 0.302702, search/time(ms): 1.21081
+graph: 26, recall@1: 1, nThreads: 4, time: 102ms, #graphEdge: 50M, search/time(ms)/thread: 0.303705, search/time(ms): 1.21482
+graph: 33, recall@1: 1, nThreads: 4, time: 108ms, #graphEdge: 49M, search/time(ms)/thread: 0.288425, search/time(ms): 1.1537
+graph: 45, recall@1: 1, nThreads: 4, time: 111ms, #graphEdge: 52M, search/time(ms)/thread: 0.279905, search/time(ms): 1.11962
+graph: 11, recall@1: 1, nThreads: 4, time: 104ms, #graphEdge: 40M, search/time(ms)/thread: 0.299864, search/time(ms): 1.19945
+graph: 36, recall@1: 1, nThreads: 4, time: 103ms, #graphEdge: 44M, search/time(ms)/thread: 0.302482, search/time(ms): 1.20993
+graph: 42, recall@1: 1, nThreads: 4, time: 101ms, #graphEdge: 38M, search/time(ms)/thread: 0.308804, search/time(ms): 1.23521
+graph: 74, recall@1: 1, nThreads: 4, time: 100ms, #graphEdge: 43M, search/time(ms)/thread: 0.309897, search/time(ms): 1.23959
+graph: 6, recall@1: 1, nThreads: 4, time: 96ms, #graphEdge: 38M, search/time(ms)/thread: 0.324379, search/time(ms): 1.29751
+graph: 85, recall@1: 1, nThreads: 8, time: 55ms, #graphEdge: 63M, search/time(ms)/thread: 0.282391, search/time(ms): 2.25913
+graph: 41, recall@1: 1, nThreads: 8, time: 61ms, #graphEdge: 43M, search/time(ms)/thread: 0.254007, search/time(ms): 2.03206
+graph: 73, recall@1: 1, nThreads: 8, time: 53ms, #graphEdge: 33M, search/time(ms)/thread: 0.291952, search/time(ms): 2.33562
+graph: 55, recall@1: 1, nThreads: 8, time: 62ms, #graphEdge: 44M, search/time(ms)/thread: 0.250557, search/time(ms): 2.00446
+graph: 62, recall@1: 1, nThreads: 8, time: 57ms, #graphEdge: 36M, search/time(ms)/thread: 0.273676, search/time(ms): 2.18941
+graph: 94, recall@1: 1, nThreads: 8, time: 63ms, #graphEdge: 44M, search/time(ms)/thread: 0.244741, search/time(ms): 1.95793
+graph: 65, recall@1: 1, nThreads: 8, time: 62ms, #graphEdge: 48M, search/time(ms)/thread: 0.248937, search/time(ms): 1.99149
+graph: 60, recall@1: 1, nThreads: 8, time: 55ms, #graphEdge: 38M, search/time(ms)/thread: 0.283067, search/time(ms): 2.26453
+graph: 26, recall@1: 1, nThreads: 8, time: 62ms, #graphEdge: 50M, search/time(ms)/thread: 0.250336, search/time(ms): 2.00269
+graph: 33, recall@1: 1, nThreads: 8, time: 63ms, #graphEdge: 49M, search/time(ms)/thread: 0.247114, search/time(ms): 1.97691
+graph: 45, recall@1: 1, nThreads: 8, time: 66ms, #graphEdge: 52M, search/time(ms)/thread: 0.236438, search/time(ms): 1.8915
+graph: 11, recall@1: 1, nThreads: 8, time: 59ms, #graphEdge: 40M, search/time(ms)/thread: 0.263646, search/time(ms): 2.10917
+graph: 36, recall@1: 1, nThreads: 8, time: 63ms, #graphEdge: 44M, search/time(ms)/thread: 0.247294, search/time(ms): 1.97835
+graph: 42, recall@1: 1, nThreads: 8, time: 63ms, #graphEdge: 38M, search/time(ms)/thread: 0.247251, search/time(ms): 1.978
+graph: 74, recall@1: 1, nThreads: 8, time: 57ms, #graphEdge: 43M, search/time(ms)/thread: 0.270245, search/time(ms): 2.16196
+graph: 6, recall@1: 1, nThreads: 8, time: 58ms, #graphEdge: 38M, search/time(ms)/thread: 0.268808, search/time(ms): 2.15046
+graph: 85, recall@1: 1, nThreads: 16, time: 45ms, #graphEdge: 63M, search/time(ms)/thread: 0.171832, search/time(ms): 2.74931
+graph: 41, recall@1: 1, nThreads: 16, time: 46ms, #graphEdge: 43M, search/time(ms)/thread: 0.167402, search/time(ms): 2.67844
+graph: 73, recall@1: 1, nThreads: 16, time: 44ms, #graphEdge: 33M, search/time(ms)/thread: 0.175188, search/time(ms): 2.803
+graph: 55, recall@1: 1, nThreads: 16, time: 50ms, #graphEdge: 44M, search/time(ms)/thread: 0.154428, search/time(ms): 2.47084
+graph: 62, recall@1: 1, nThreads: 16, time: 47ms, #graphEdge: 36M, search/time(ms)/thread: 0.164342, search/time(ms): 2.62948
+graph: 94, recall@1: 1, nThreads: 16, time: 43ms, #graphEdge: 44M, search/time(ms)/thread: 0.181467, search/time(ms): 2.90347
+graph: 65, recall@1: 1, nThreads: 16, time: 47ms, #graphEdge: 48M, search/time(ms)/thread: 0.164138, search/time(ms): 2.62622
+graph: 60, recall@1: 1, nThreads: 16, time: 40ms, #graphEdge: 38M, search/time(ms)/thread: 0.190931, search/time(ms): 3.05489
+graph: 26, recall@1: 1, nThreads: 16, time: 44ms, #graphEdge: 50M, search/time(ms)/thread: 0.175514, search/time(ms): 2.80823
+graph: 33, recall@1: 1, nThreads: 16, time: 42ms, #graphEdge: 49M, search/time(ms)/thread: 0.181754, search/time(ms): 2.90806
+graph: 45, recall@1: 1, nThreads: 16, time: 45ms, #graphEdge: 52M, search/time(ms)/thread: 0.171199, search/time(ms): 2.73919
+graph: 11, recall@1: 1, nThreads: 16, time: 45ms, #graphEdge: 40M, search/time(ms)/thread: 0.171496, search/time(ms): 2.74394
+graph: 36, recall@1: 1, nThreads: 16, time: 42ms, #graphEdge: 44M, search/time(ms)/thread: 0.181758, search/time(ms): 2.90813
+graph: 42, recall@1: 1, nThreads: 16, time: 45ms, #graphEdge: 38M, search/time(ms)/thread: 0.172347, search/time(ms): 2.75756
+graph: 74, recall@1: 1, nThreads: 16, time: 41ms, #graphEdge: 43M, search/time(ms)/thread: 0.19027, search/time(ms): 3.04433
+graph: 6, recall@1: 1, nThreads: 16, time: 41ms, #graphEdge: 38M, search/time(ms)/thread: 0.187481, search/time(ms): 2.99969
+graph: 85, recall@1: 1, nThreads: 32, time: 73ms, #graphEdge: 63M, search/time(ms)/thread: 0.0533466, search/time(ms): 1.70709
+graph: 41, recall@1: 1, nThreads: 32, time: 50ms, #graphEdge: 43M, search/time(ms)/thread: 0.0776205, search/time(ms): 2.48385
+graph: 73, recall@1: 1, nThreads: 32, time: 49ms, #graphEdge: 33M, search/time(ms)/thread: 0.0796462, search/time(ms): 2.54868
+graph: 55, recall@1: 1, nThreads: 32, time: 55ms, #graphEdge: 44M, search/time(ms)/thread: 0.070863, search/time(ms): 2.26761
+graph: 62, recall@1: 1, nThreads: 32, time: 50ms, #graphEdge: 36M, search/time(ms)/thread: 0.0768629, search/time(ms): 2.45961
+graph: 94, recall@1: 1, nThreads: 32, time: 51ms, #graphEdge: 44M, search/time(ms)/thread: 0.075619, search/time(ms): 2.41981
+graph: 65, recall@1: 1, nThreads: 32, time: 60ms, #graphEdge: 48M, search/time(ms)/thread: 0.0650445, search/time(ms): 2.08143
+graph: 60, recall@1: 1, nThreads: 32, time: 57ms, #graphEdge: 38M, search/time(ms)/thread: 0.0676512, search/time(ms): 2.16484
+graph: 26, recall@1: 1, nThreads: 32, time: 53ms, #graphEdge: 50M, search/time(ms)/thread: 0.0728996, search/time(ms): 2.33279
+graph: 33, recall@1: 1, nThreads: 32, time: 56ms, #graphEdge: 49M, search/time(ms)/thread: 0.0695285, search/time(ms): 2.22491
+graph: 45, recall@1: 1, nThreads: 32, time: 57ms, #graphEdge: 52M, search/time(ms)/thread: 0.0677827, search/time(ms): 2.16905
+graph: 11, recall@1: 1, nThreads: 32, time: 50ms, #graphEdge: 40M, search/time(ms)/thread: 0.0766518, search/time(ms): 2.45286
+graph: 36, recall@1: 1, nThreads: 32, time: 58ms, #graphEdge: 44M, search/time(ms)/thread: 0.0670451, search/time(ms): 2.14544
+graph: 42, recall@1: 1, nThreads: 32, time: 45ms, #graphEdge: 38M, search/time(ms)/thread: 0.0852093, search/time(ms): 2.7267
+graph: 74, recall@1: 1, nThreads: 32, time: 51ms, #graphEdge: 43M, search/time(ms)/thread: 0.0753201, search/time(ms): 2.41024
+graph: 6, recall@1: 1, nThreads: 32, time: 58ms, #graphEdge: 38M, search/time(ms)/thread: 0.0662492, search/time(ms): 2.11997
+---------------------------------graph search time summary: -------------------------------------------
+graph search 1threads parallel, linear fit: t=ax+b, a: -1.06961e-06, b: 0.382062
+0.334542 0.34955 0.336801 0.332351 0.336711 0.33636 0.340942 0.328684 0.337549 0.336279 0.341323 0.338653 0.347082 0.328073 0.337096 0.336689 0.32865 0.345529 0.342662 0.31979 0.327166 0.319477 0.335645 0.34404 0.330819 0.331273 0.326798 0.346157 0.327735 0.347873 0.302941 0.327144 0.336552 0.328706 0.335834 0.339791 0.333326 0.338302 0.332612 0.334584 0.3339 0.335196 0.340429 0.342042 0.330516 0.324795 0.332719 0.33319 0.330229 0.343578 0.336711 0.332437 0.333378 0.342538 0.338302 0.334169 0.339616 0.343064 0.343389 0.336856 0.340938 0.337053 0.342919 0.329703 0.340501 0.329455 0.315524 0.320996 0.331855 0.323003 0.331992 0.343068 0.331337 0.3454 0.334678 0.335299 0.346504 0.341793 0.323131 0.333844 0.350004 0.341156 0.32456 0.32465 0.333429 0.312777 0.333254 0.348117 0.333344 0.325553 0.334931 0.32892 0.342966 0.333694 0.334298 0.349003 0.335102 0.329955 0.337113 0.331025 
+graph search 2threads parallel, linear fit: t=ax+b, a: -6.04815e-07, b: 0.362317
+0.335446 0.343933 0.336724 0.334208 0.336673 0.336474 0.339065 0.332134 0.337147 0.336428 0.339281 0.337771 0.342537 0.331788 0.33689 0.336661 0.332115 0.341659 0.340038 0.327105 0.331275 0.326928 0.33607 0.340817 0.333341 0.333598 0.331067 0.342014 0.331597 0.342985 0.317578 0.331263 0.336583 0.332146 0.336177 0.338415 0.334759 0.337573 0.334355 0.33547 0.335083 0.335816 0.338775 0.339687 0.33317 0.329935 0.334416 0.334682 0.333008 0.340556 0.336673 0.334256 0.334788 0.339968 0.337573 0.335236 0.338315 0.340265 0.340449 0.336755 0.339063 0.336866 0.340183 0.33271 0.338816 0.33257 0.324693 0.327787 0.333927 0.328921 0.334004 0.340268 0.333634 0.341586 0.335524 0.335874 0.34221 0.339547 0.328994 0.335052 0.344189 0.339186 0.329802 0.329853 0.334817 0.323139 0.334718 0.343122 0.334769 0.330363 0.335666 0.332267 0.34021 0.334967 0.335308 0.343623 0.335763 0.332853 0.3369 0.333458 
+graph search 4threads parallel, linear fit: t=ax+b, a: -2.42608e-06, b: 0.404103
+0.296317 0.330359 0.30144 0.291348 0.301237 0.300441 0.310834 0.283031 0.303139 0.300256 0.311698 0.305642 0.32476 0.281644 0.30211 0.301188 0.282954 0.321237 0.314735 0.262856 0.279586 0.262148 0.29882 0.31786 0.287874 0.288902 0.278752 0.322664 0.280877 0.326555 0.22464 0.279538 0.300878 0.28308 0.299247 0.308224 0.29356 0.304847 0.29194 0.296414 0.294861 0.297801 0.30967 0.313328 0.287185 0.27421 0.292182 0.29325 0.286535 0.316812 0.301237 0.291542 0.293677 0.314454 0.304847 0.295472 0.307826 0.315648 0.316385 0.301567 0.310824 0.302013 0.315318 0.285341 0.309835 0.284778 0.253181 0.265593 0.290222 0.270144 0.290533 0.315657 0.289048 0.320946 0.296627 0.298034 0.32345 0.312765 0.270435 0.294735 0.331388 0.311319 0.273676 0.27388 0.293793 0.246951 0.293396 0.327108 0.293599 0.275928 0.2972 0.283565 0.315424 0.294395 0.295763 0.329117 0.297588 0.285913 0.302149 0.28834 
+graph search 8threads parallel, linear fit: t=ax+b, a: -6.1016e-07, b: 0.287464
+0.260356 0.268918 0.261645 0.259107 0.261594 0.261394 0.264007 0.257015 0.262072 0.261347 0.264225 0.262702 0.26751 0.256666 0.261813 0.261581 0.256995 0.266624 0.264989 0.251941 0.256149 0.251763 0.260986 0.265774 0.258233 0.258492 0.255939 0.266983 0.256473 0.267961 0.24233 0.256136 0.261503 0.257027 0.261093 0.263351 0.259663 0.262502 0.259256 0.260381 0.25999 0.26073 0.263715 0.264635 0.25806 0.254796 0.259317 0.259585 0.257896 0.265511 0.261594 0.259155 0.259692 0.264918 0.262502 0.260144 0.263251 0.265218 0.265403 0.261677 0.264005 0.261789 0.265135 0.257596 0.263756 0.257454 0.249508 0.252629 0.258824 0.253774 0.258902 0.26522 0.258528 0.266551 0.260434 0.260788 0.26718 0.264493 0.253847 0.259958 0.269177 0.264129 0.254662 0.254713 0.259722 0.247941 0.259622 0.2681 0.259673 0.255228 0.260578 0.257149 0.265162 0.259873 0.260217 0.268606 0.260676 0.25774 0.261823 0.25835 
+graph search 16threads parallel, linear fit: t=ax+b, a: -1.89332e-07, b: 0.18361
+0.175198 0.177855 0.175598 0.174811 0.175582 0.17552 0.176331 0.174162 0.175731 0.175506 0.176399 0.175926 0.177418 0.174053 0.17565 0.175578 0.174155 0.177143 0.176636 0.172587 0.173893 0.172532 0.175394 0.17688 0.174539 0.17462 0.173828 0.177254 0.173993 0.177558 0.169605 0.173889 0.175554 0.174165 0.175427 0.176128 0.174983 0.175864 0.174857 0.175206 0.175085 0.175314 0.17624 0.176526 0.174486 0.173473 0.174876 0.174959 0.174435 0.176798 0.175582 0.174826 0.174992 0.176614 0.175864 0.175132 0.176096 0.176707 0.176764 0.175608 0.176331 0.175643 0.176681 0.174342 0.176253 0.174298 0.171832 0.172801 0.174723 0.173156 0.174747 0.176708 0.174631 0.17712 0.175223 0.175332 0.177316 0.176482 0.173179 0.175075 0.177935 0.176369 0.173431 0.173447 0.175001 0.171346 0.17497 0.177601 0.174986 0.173607 0.175267 0.174203 0.176689 0.175048 0.175155 0.177758 0.175298 0.174386 0.175653 0.174576 
+graph search 32threads parallel, linear fit: t=ax+b, a: -6.936e-07, b: 0.102896
+0.072081 0.0818136 0.0735459 0.0706606 0.0734877 0.0732602 0.0762315 0.0682829 0.0740315 0.0732075 0.0764785 0.0747472 0.0802128 0.0678862 0.0737374 0.0734738 0.0682607 0.0792057 0.0773469 0.0625149 0.067298 0.0623124 0.0727968 0.0782402 0.0696673 0.0699614 0.0670594 0.0796135 0.067667 0.0807261 0.0515893 0.0672841 0.073385 0.0682968 0.0729189 0.0754852 0.0712931 0.0745197 0.0708298 0.0721088 0.0716649 0.0725055 0.0758986 0.0769446 0.0694703 0.065761 0.0708992 0.0712043 0.0692845 0.0779406 0.0734877 0.070716 0.0713264 0.0772664 0.0745197 0.0718397 0.0753715 0.0776077 0.0778185 0.073582 0.0762288 0.0737096 0.0775133 0.0689432 0.0759458 0.0687823 0.0597488 0.0632973 0.0703387 0.0645985 0.0704275 0.0776104 0.070003 0.0791225 0.0721698 0.0725721 0.0798383 0.0767837 0.0646817 0.0716288 0.0821077 0.0763703 0.0656084 0.0656666 0.0713597 0.0579677 0.071246 0.0808842 0.0713042 0.066252 0.0723335 0.0684355 0.0775438 0.0715317 0.0719229 0.0814585 0.0724445 0.0691069 0.0737485 0.0698005 
+-----------------------------------------end---------------------------------------------------
+=====test graph search time estimate=====
+thread parallel: 1, cls: 26, clsSize: 51668KB, time: 3.06ms/search/thread
+thread parallel: 2, cls: 6, clsSize: 38444KB, time: 2.94928ms/search/thread
+thread parallel: 3, cls: 87, clsSize: 31736KB, time: 2.98575ms/search/thread
+thread parallel: 4, cls: 97, clsSize: 48716KB, time: 3.49756ms/search/thread
+thread parallel: 5, cls: 55, clsSize: 44776KB, time: 3.49932ms/search/thread
+thread parallel: 6, cls: 50, clsSize: 42400KB, time: 3.57119ms/search/thread
+thread parallel: 7, cls: 85, clsSize: 64776KB, time: 4.03726ms/search/thread
+thread parallel: 8, cls: 95, clsSize: 30908KB, time: 3.72293ms/search/thread
+thread parallel: 9, cls: 77, clsSize: 37648KB, time: 4.0165ms/search/thread
+thread parallel: 10, cls: 57, clsSize: 36460KB, time: 4.24263ms/search/thread
+thread parallel: 11, cls: 41, clsSize: 43816KB, time: 4.53614ms/search/thread
+thread parallel: 12, cls: 0, clsSize: 44428KB, time: 4.77435ms/search/thread
+thread parallel: 13, cls: 61, clsSize: 42080KB, time: 4.99081ms/search/thread
+thread parallel: 14, cls: 77, clsSize: 37648KB, time: 5.19493ms/search/thread
+thread parallel: 15, cls: 49, clsSize: 35980KB, time: 5.41995ms/search/thread
+thread parallel: 16, cls: 6, clsSize: 38444KB, time: 5.67114ms/search/thread
+thread parallel: 17, cls: 31, clsSize: 51344KB, time: 6.32027ms/search/thread
+thread parallel: 18, cls: 15, clsSize: 42420KB, time: 6.68481ms/search/thread
+thread parallel: 19, cls: 91, clsSize: 49684KB, time: 7.4039ms/search/thread
+thread parallel: 20, cls: 19, clsSize: 58220KB, time: 8.34468ms/search/thread
+thread parallel: 21, cls: 23, clsSize: 35548KB, time: 7.88093ms/search/thread
+thread parallel: 22, cls: 39, clsSize: 44388KB, time: 8.76771ms/search/thread
+thread parallel: 23, cls: 36, clsSize: 45564KB, time: 9.35123ms/search/thread
+thread parallel: 24, cls: 35, clsSize: 39520KB, time: 9.46266ms/search/thread
+thread parallel: 25, cls: 4, clsSize: 42400KB, time: 10.1461ms/search/thread
+thread parallel: 26, cls: 63, clsSize: 48952KB, time: 11.2164ms/search/thread
+thread parallel: 27, cls: 71, clsSize: 36456KB, time: 10.6268ms/search/thread
+thread parallel: 28, cls: 64, clsSize: 38856KB, time: 11.2939ms/search/thread
+thread parallel: 29, cls: 94, clsSize: 44656KB, time: 12.3673ms/search/thread
+thread parallel: 30, cls: 20, clsSize: 51324KB, time: 13.7207ms/search/thread
+thread parallel: 31, cls: 81, clsSize: 38244KB, time: 12.6301ms/search/thread
+thread parallel: 32, cls: 85, clsSize: 64776KB, time: 17.251ms/search/thread
+
+1threads parallel, PQ scan: average code/time(ms)1367.73
+2threads parallel, PQ scan: average code/time(ms)1425.03
+4threads parallel, PQ scan: average code/time(ms)1129.24
+8threads parallel, PQ scan: average code/time(ms)1328.62
+16threads parallel, PQ scan: average code/time(ms)1143.56
+24threads parallel, PQ scan: average code/time(ms)1248.86
+32threads parallel, PQ scan: average code/time(ms)1342.77
+pq scan vec per ms: 1283.69
+
+remaining mem after create visited tables: 5521mb
+remaining mem after load all graph: 3354mb
+
+start to query [0, 250]
+#cls search task being submitted: 301
+18 13 12 12 9 10 15 14 4 8 10 8 9 8 21 9 15 12 9 2 14 10 10 16 12 13 8 11 9 12 2 10 
+time: 1953ms
+
+start to query [250, 500]
+#cls search task being submitted: 328
+10 7 10 13 9 9 9 14 8 6 5 9 9 9 9 9 11 9 17 17 11 12 12 7 8 5 10 7 14 12 11 11 
+search: /home/xuyifei/projects/bi_index/include/out_mem_searcher.h:481: static void OutMemSearcher<vec_t, res_t, distType>::controlThreadFunc(void*) [with vec_t = float; res_t = float; DistanceType distType = DistanceType::l2]: Assertion `!clsTask.postTasks[i].pids.empty()' failed.

@@ -305,13 +305,13 @@ namespace final_ns {
                 unsigned idx = (unsigned) hufNodes.size();
                 if (is_leaf_node(nid)) {
                     nd.is_leaf = 1;
-                    nd.leaf.value = hNodes[nid].val;
+                    nd.value_right = hNodes[nid].val;
                     hufNodes.emplace_back(nd);
                     id_map[nid] = idx;
                     return idx;
                 } else {
                     nd.is_leaf = 0;
-                    nd.non_leaf.right = 0;
+                    nd.value_right = 0;
                     hufNodes.emplace_back(nd);
                     id_map[nid] = idx;
                     unsigned li = build_needed(hNodes[nid].left);
@@ -319,7 +319,7 @@ namespace final_ns {
                     if (li != idx + 1) {
                         throw std::runtime_error("Huf left adjacency violated");
                     }
-                    hufNodes[idx].non_leaf.right = ri;
+                    hufNodes[idx].value_right = ri;
                     return idx;
                 }
             };
@@ -333,12 +333,12 @@ namespace final_ns {
                 final_ns::HufDirectNode dn{};
                 if (direct_is_leaf[pfx]) {
                     dn.is_leaf = 1;
-                    dn.leaf.go_back = direct_go_back[pfx];
-                    dn.leaf.value = direct_value[pfx];
+                    dn.consume_left =N_DIRECT_MAP -  direct_go_back[pfx];
+                    dn.value_right = direct_value[pfx];
                 } else {
                     dn.is_leaf = 0;
-                    dn.non_leaf.left = id_map[direct_left[pfx]];
-                    dn.non_leaf.right = id_map[direct_right[pfx]];
+                    dn.consume_left = id_map[direct_left[pfx]];
+                    dn.value_right = id_map[direct_right[pfx]];
                 }
                 directs[pfx] = dn;
             }
@@ -363,8 +363,8 @@ namespace final_ns {
             for (unsigned pfx = 0; pfx < (1u << N_DIRECT_MAP); ++pfx) {
                 const auto &dn = directs[pfx];
                 if (dn.is_leaf) {
-                    if (dn.leaf.go_back > N_DIRECT_MAP) {
-                        throw std::runtime_error("directs: go_back exceeds N_DIRECT_MAP");
+                    if (dn.leaf.consume > N_DIRECT_MAP) {
+                        throw std::runtime_error("directs: consume exceeds N_DIRECT_MAP");
                     }
                 } else {
                     unsigned l = (unsigned) dn.non_leaf.left;
@@ -386,7 +386,7 @@ namespace final_ns {
                 const auto &dn = directs[pfx];
                 if (dn.is_leaf) {
                     out_val = (unsigned) dn.leaf.value;
-                    consumed = N_DIRECT_MAP - (unsigned) dn.leaf.go_back;
+                    consumed = (unsigned) dn.leaf.consume;
                     return;
                 } else {
                     unsigned i = N_DIRECT_MAP;
@@ -512,8 +512,8 @@ namespace final_ns {
                             unsigned nb;
                             auto dNode = directs[cur_word & ((1 << N_DIRECT_MAP) - 1u)];
                             if (dNode.is_leaf) {
-                                cur_word = cur_word >> (N_DIRECT_MAP - dNode.leaf.go_back);
-                                cur_valid_bits -= (N_DIRECT_MAP - dNode.leaf.go_back);
+                                cur_word = cur_word >> ( dNode.leaf.consume);
+                                cur_valid_bits -= ( dNode.leaf.consume);
                                 if (cur_valid_bits <= 32) {
                                     cur_word |= ((uint64_t) (p[next_word++])) << cur_valid_bits;
                                     cur_valid_bits+=32;

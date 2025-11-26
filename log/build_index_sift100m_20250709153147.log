@@ -1,0 +1,9 @@
+launch /home/xuyifei/projects/bi_index/cmake-build-debug/src/build_index, parameter name: build_index_sift100m
+parameters: --config /home/xuyifei/projects/bi_index/inis/sift100m.ini --clear_middle_result false --reuse true
+config file: /home/xuyifei/projects/bi_index/inis/sift100m.ini
+skip build rpq index and encode vectors, because they already exists
+skip build post list, because it already exists
+skip build cls graph, because it already exists
+skip compress cls graph, because it already exists
+start build ep for cls graph
+build index done! total time: 7.53658

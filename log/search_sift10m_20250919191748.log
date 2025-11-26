@@ -1,0 +1,69 @@
+launch /home/xuyifei/projects/bi_index/cmake-build-release/src/do_search, parameter name: search_sift10m
+parameters: --config /home/xuyifei/projects/bi_index/inis/sift10m.ini
+drop cache done!
+====================configs======================
+Section basic: 
+    basefilename = /data1/xuyifei/ann_data/sift10m/sift10m_base.fbin
+    basevectype = float
+    disttype = l2
+    groundtruthfilename = /data1/xuyifei/ann_data/sift10m/sift10m_groundtruth.ibin
+    indexprefix = /data1/xuyifei/ann_data/bi_index_data/sift10m
+    queryfilename = /data1/xuyifei/ann_data/sift10m/sift10m_query.fbin
+Section build_cls_graph: 
+    degree = 32
+    efconstruction = 100
+Section build_post_list: 
+    degree = 32
+    efconstruction = 100
+    niter = 25
+    nthread = 4
+    postlistsize = 500
+Section build_rpq: 
+    bytepervec = 32
+    ncls = 20
+    niter = 25
+    nthread = 16
+    samplepercls = 2048
+Section query: 
+    efsearchbottom = 200
+    efsearchtop = 40
+    k = 100
+    lookpost = 20
+    lookvec = 200
+    memorylimit = 2
+    querybatchsize = 250
+====================end configs==================
+config file: /home/xuyifei/projects/bi_index/inis/sift10m.ini
+load query done: 1000
+total graph size: 408mb
+nPostlist: 19991
+memory remaining at the beginning 1651mb
+remaining mem after loading data: 1651mb
+test load time: ( 8: 18MB, 38ms ), ( 17: 14MB, 31ms ), ( 1: 23MB, 49ms ), ( 6: 24MB, 50ms ), ( 2: 19MB, 38ms ), ( 12: 14MB, 28ms ), ( 5: 22MB, 44ms ), ( 11: 18MB, 37ms ), ( 3: 23MB, 45ms ), ( 15: 18MB, 35ms ), ( 4: 23MB, 45ms ), ( 18: 24MB, 51ms ), ( 9: 19MB, 38ms ), ( 16: 19MB, 37ms ), ( 10: 15MB, 30ms ), ( 0: 26MB, 54ms ), ( 14: 23MB, 47ms ), ( 19: 18MB, 36ms ), ( 13: 19MB, 39ms ), ( 7: 20MB, 40ms ), 
+拟合结果: y = 2.040 x
+斜率方差: cov11=0.001
+残差平方和: 6.968
+estimate load time: 2.03975MB/ms
+
+graph load time: 
+graph 0, graphSize: 26MB, time: 54ms
+graph 1, graphSize: 23MB, time: 48ms
+graph 2, graphSize: 19MB, time: 40ms
+graph 3, graphSize: 23MB, time: 47ms
+graph 4, graphSize: 23MB, time: 48ms
+graph 5, graphSize: 22MB, time: 46ms
+graph 6, graphSize: 24MB, time: 49ms
+graph 7, graphSize: 20MB, time: 42ms
+graph 8, graphSize: 18MB, time: 38ms
+graph 9, graphSize: 19MB, time: 39ms
+graph 10, graphSize: 15MB, time: 32ms
+graph 11, graphSize: 18MB, time: 39ms
+graph 12, graphSize: 14MB, time: 29ms
+graph 13, graphSize: 19MB, time: 40ms
+graph 14, graphSize: 23MB, time: 49ms
+graph 15, graphSize: 18MB, time: 37ms
+graph 16, graphSize: 19MB, time: 39ms
+graph 17, graphSize: 14MB, time: 30ms
+graph 18, graphSize: 24MB, time: 51ms
+graph 19, graphSize: 18MB, time: 37ms
+remaining mem after estimating graph loading speed: 1651mb

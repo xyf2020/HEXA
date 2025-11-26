@@ -1,0 +1,258 @@
+launch /home/xuyifei/projects/bi_index/cmake-build-debug/src/build_index, parameter name: build_index_sift10m
+parameters: --config /home/xuyifei/projects/bi_index/inis/sift10m.ini --clear_middle_result false
+config file: /home/xuyifei/projects/bi_index/inis/sift10m.ini
+start build rpq index
+655003 570953 519674 545292 542505 527256 569134 518847 447802 460730 402739 503952 368028 468281 574699 438741 473612 362746 577077 472929 
+build top cls done
+build cls pq done: 0
+build cls pq done: 1
+build cls pq done: 2
+build cls pq done: 3
+build cls pq done: 4
+build cls pq done: 5
+build cls pq done: 6
+build cls pq done: 7
+build cls pq done: 8
+build cls pq done: 9
+build cls pq done: 10
+build cls pq done: 11
+build cls pq done: 12
+build cls pq done: 13
+build cls pq done: 14
+build cls pq done: 15
+build cls pq done: 16
+build cls pq done: 17
+build cls pq done: 18
+build cls pq done: 19
+build rpq done! time: 692.488sec
+encode vectors done! time: 21.4148sec
+start build post list
+nCls: 20
+total empty label: 112702
+m pos: 370321076
+build post list done! time: 353.64sec
+start build cls graph
+start to build graph: 0, cpu: 1, numa node: start to build graph: 18, cpu: 26, numa node: 1 points: 655003
+0 points: 577077
+total empty label: 4392038
+total empty label: 3755522
+build graph: 18 done!
+start to build graph: 14, cpu: 24, numa node: 0 points: 574699
+build graph: 0 done!
+start to build graph: 1, cpu: 3, numa node: 1 points: 570953
+total empty label: 3701636
+total empty label: 3720943
+build graph: 1 done!
+start to build graph: 6, cpu: 5, numa node: 1 points: 569134
+build graph: 14 done!
+start to build graph: 3, cpu: 12, numa node: 0 points: 545292
+total empty label: 3618365
+build graph: 3 done!
+start to build graph: 4, cpu: 20, numa node: 0 points: 542505
+total empty label: 3747197
+build graph: 6 done!
+start to build graph: 5, cpu: 9, numa node: 1 points: 527256
+total empty label: 3400153
+build graph: 5 done!
+start to build graph: 2, cpu: 27, numa node: 1 points: 519674
+total empty label: 3626033
+build graph: 4 done!
+start to build graph: 7, cpu: 28, numa node: 0 points: 518847
+total empty label: 3505531
+build graph: 2 done!
+start to build graph: 11, cpu: 3, numa node: 1 points: 503952
+total empty label: 3406702
+build graph: 7 done!
+start to build graph: 16, cpu: 2, numa node: 0 points: 473612
+total empty label: 3391192
+build graph: 11 done!
+start to build graph: 19, cpu: 7, numa node: 1 points: 472929
+total empty label: 3062287
+build graph: 16 done!
+start to build graph: 13, cpu: 28, numa node: 0 points: 468281
+total empty label: 3228957
+build graph: 19 done!
+start to build graph: 9, cpu: 3, numa node: 1 points: 460730
+total empty label: 3055704
+build graph: 13 done!
+start to build graph: 8, cpu: 14, numa node: 0 points: 447802
+total empty label: 2998415
+build graph: 9 done!
+start to build graph: 15, cpu: 7, numa node: 1 points: 438741
+total empty label: 2881395
+build graph: 8 done!
+start to build graph: 10, cpu: 21, numa node: 1 points: 402739
+total empty label: 2824136
+build graph: 15 done!
+start to build graph: 12, cpu: 3, numa node: 1 points: 368028
+total empty label: 2659157
+build graph: 10 done!
+start to build graph: 17, cpu: 20, numa node: 0 points: 362746
+total empty label: 2383181
+build graph: 12 done!
+total empty label: 2319065
+build graph: 17 done!
+build cls graph done! time: 1609.93sec
+start compress cls graph
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 25
+number of source codes: 2309
+min code len: 1
+average code len: 4.90817
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 25
+number of source codes: 2027
+min code len: 1
+average code len: 5.19622
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 25
+number of source codes: 1785
+min code len: 1
+average code len: 3.96358
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 25
+number of source codes: 1830
+min code len: 2
+average code len: 5.60405
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 25
+number of source codes: 1874
+min code len: 2
+average code len: 5.86069
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 25
+number of source codes: 1845
+min code len: 2
+average code len: 5.55627
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 25
+number of source codes: 2106
+min code len: 2
+average code len: 5.62115
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 25
+number of source codes: 1744
+min code len: 1
+average code len: 4.67287
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 25
+number of source codes: 1576
+min code len: 2
+average code len: 5.11977
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 25
+number of source codes: 1570
+min code len: 2
+average code len: 5.30744
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 24
+number of source codes: 1410
+min code len: 1
+average code len: 4.16068
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 25
+number of source codes: 1750
+min code len: 1
+average code len: 3.93837
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 24
+number of source codes: 1319
+min code len: 1
+average code len: 4.16764
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 25
+number of source codes: 1669
+min code len: 2
+average code len: 5.29675
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 25
+number of source codes: 2050
+min code len: 1
+average code len: 5.188
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 24
+number of source codes: 1557
+min code len: 2
+average code len: 5.14271
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 25
+number of source codes: 1638
+min code len: 1
+average code len: 4.73054
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 24
+number of source codes: 1297
+min code len: 1
+average code len: 4.54596
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 25
+number of source codes: 1964
+min code len: 2
+average code len: 5.75945
+encode done
+start to count freq
+count freq done!
+build huffman tree done
+max depth of buffman tree is: 24
+number of source codes: 1710
+min code len: 1
+average code len: 4.46855
+encode done
+compress cls graph done! time: 15.9891sec
+build index done! total time: 2693.54

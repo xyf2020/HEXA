@@ -1,0 +1,55 @@
+launch /home/xuyifei/projects/bi_index/cmake-build-debug/src/search, parameter name: search_sift10m
+parameters: --config /home/xuyifei/projects/bi_index/inis/sift10m.ini
+config file: /home/xuyifei/projects/bi_index/inis/sift10m.ini
+load query done: 1000
+remaining mem after loading data: 48735mb
+test load time: ( 18: 21MB, 42ms ), ( 9: 20MB, 42ms ), ( 7: 18MB, 37ms ), ( 15: 16MB, 32ms ), ( 10: 18MB, 37ms ), ( 17: 18MB, 36ms ), ( 8: 22MB, 47ms ), ( 12: 23MB, 48ms ), ( 2: 26MB, 52ms ), ( 6: 27MB, 55ms ), ( 4: 20MB, 39ms ), ( 0: 22MB, 43ms ), ( 16: 22MB, 44ms ), ( 3: 16MB, 32ms ), ( 19: 18MB, 36ms ), ( 14: 16MB, 32ms ), ( 5: 23MB, 45ms ), ( 1: 14MB, 27ms ), ( 13: 22MB, 44ms ), ( 11: 16MB, 32ms ), 
+estimate load time: 
+拟合结果: y = 1.974 x
+斜率方差: cov11=0.000
+残差平方和: 1.528
+cluster: 0size: 22MB, time: 44ms
+cluster: 1size: 14MB, time: 28ms
+cluster: 2size: 26MB, time: 52ms
+cluster: 3size: 16MB, time: 33ms
+cluster: 4size: 20MB, time: 40ms
+cluster: 5size: 23MB, time: 46ms
+cluster: 6size: 27MB, time: 54ms
+cluster: 7size: 18MB, time: 37ms
+cluster: 8size: 22MB, time: 45ms
+cluster: 9size: 20MB, time: 41ms
+cluster: 10size: 18MB, time: 37ms
+cluster: 11size: 16MB, time: 32ms
+cluster: 12size: 23MB, time: 47ms
+cluster: 13size: 22MB, time: 45ms
+cluster: 14size: 16MB, time: 32ms
+cluster: 15size: 16MB, time: 32ms
+cluster: 16size: 22MB, time: 45ms
+cluster: 17size: 18MB, time: 37ms
+cluster: 18size: 21MB, time: 43ms
+cluster: 19size: 18MB, time: 37ms
+remaining mem after estimating graph loading speed: 48687mb
+graph search 1threads parallem, linear fit: t=ax+b, a: -4.25147e-06, b: 0.479911
+graph search 2threads parallem, linear fit: t=ax+b, a: -4.7633e-06, b: 0.475412
+graph search 4threads parallem, linear fit: t=ax+b, a: -4.8261e-06, b: 0.428786
+graph search 8threads parallem, linear fit: t=ax+b, a: -3.82467e-06, b: 0.382445
+graph search 16threads parallem, linear fit: t=ax+b, a: -3.80033e-06, b: 0.32492
+graph search 24threads parallem, linear fit: t=ax+b, a: -1.22853e-06, b: 0.219008
+graph search 32threads parallem, linear fit: t=ax+b, a: -1.00309e-06, b: 0.180151
+1threads parallel, PQ scan: average code/time(ms)1174.58
+
+2threads parallel, PQ scan: average code/time(ms)1154.31
+
+4threads parallel, PQ scan: average code/time(ms)1171.97
+
+8threads parallel, PQ scan: average code/time(ms)1181.44
+
+16threads parallel, PQ scan: average code/time(ms)1177.15
+
+24threads parallel, PQ scan: average code/time(ms)1161.28
+
+32threads parallel, PQ scan: average code/time(ms)1154.25
+
+pq scan vec per ms: 1167.85
+remaining mem after create visited tables: 48572mb
+do_search done

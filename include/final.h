@@ -18,33 +18,37 @@
 namespace final_ns {
     using std::string, std::vector;
     constexpr unsigned N_DIRECT_MAP = 12;
+    constexpr unsigned N_SECOND_MAP=4;
     static_assert(N_DIRECT_MAP <= 16);
 // 如果当前HufNode不在直接映射数组中：
     // 如果is_leaf为1，表示已经走到了叶子节点，那么value就是实际的差分
     // 如果is_leaf为0，表示当前节点不是叶子，需要继续向下走。下一个bit如果是0，就走左孩子，反之走右孩子。左孩子就在当前节点的下一个
     struct HufNode {
         uint32_t is_leaf: 1;
-        union {
-            struct {
-                uint32_t value: 31;
-            } leaf;
-            struct {
-                uint32_t right: 31;
-            } non_leaf;
-        };
+        uint32_t value_right:31;
+        // union {
+        //     struct {
+        //         uint32_t value: 31;
+        //     } leaf;
+        //     struct {
+        //         uint32_t right: 31;
+        //     } non_leaf;
+        // };
     };
     struct HufDirectNode {
         uint64_t is_leaf: 1;
-        union {
-            struct {
-                uint64_t go_back: 31;
-                uint64_t value: 32;
-            } leaf;
-            struct {
-                uint64_t left: 31;
-                uint64_t right: 32;
-            } non_leaf;
-        };
+        uint64_t consume_left:31;
+        uint64_t value_right:32;
+        // union {
+        //     struct {
+        //         uint64_t consume: 31;
+        //         uint64_t value: 32;
+        //     } leaf;
+        //     struct {
+        //         uint64_t left: 31;
+        //         uint64_t right: 32;
+        //     } non_leaf;
+        // };
     };
 
     template<typename vec_t>
@@ -236,19 +240,19 @@ namespace final_ns {
                 unsigned nb;
                 auto dNode = directs[cur_word & ((1 << N_DIRECT_MAP) - 1u)];
                 if (dNode.is_leaf) [[likely]] {
-                    cur_word = cur_word >> (N_DIRECT_MAP - dNode.leaf.go_back);
-                    cur_valid_bits -= (N_DIRECT_MAP - dNode.leaf.go_back);
+                    cur_word = cur_word >> dNode.consume_left;
+                    cur_valid_bits -= (dNode.consume_left);
                     if (cur_valid_bits <= 32)[[unlikely]] {
                         cur_word |= ((uint64_t) (codes[next_word++])) << cur_valid_bits;
                         cur_valid_bits += 32;
                     }
-                    nb = dNode.leaf.value;
+                    nb = dNode.value_right;
                 } else {
                     unsigned node_idx;
                     if (cur_word & (1 << N_DIRECT_MAP)) {
-                        node_idx = dNode.non_leaf.right;
+                        node_idx = dNode.value_right;
                     } else {
-                        node_idx = dNode.non_leaf.left;
+                        node_idx = dNode.consume_left;
                     }
                     auto hNode = hufNodes[node_idx];
                     cur_word = cur_word >> (N_DIRECT_MAP + 1);
@@ -258,7 +262,7 @@ namespace final_ns {
                         cur_valid_bits += 32;
                     }
                     while (!hNode.is_leaf) {
-                        node_idx = (cur_word & 1) ? hNode.non_leaf.right : (node_idx + 1);
+                        node_idx = (cur_word & 1) ? hNode.value_right : (node_idx + 1);
                         cur_word >>= 1;
                         cur_valid_bits--;
                         hNode = hufNodes[node_idx];
@@ -267,7 +271,7 @@ namespace final_ns {
                         cur_word |= ((uint64_t) (codes[next_word++])) << cur_valid_bits;
                         cur_valid_bits += 32;
                     }
-                    nb = hNode.leaf.value;
+                    nb = hNode.value_right;
                 }
                 nb += start;;
                 start = nb;

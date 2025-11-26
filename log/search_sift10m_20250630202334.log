@@ -1,0 +1,38 @@
+launch /home/xuyifei/projects/bi_index/cmake-build-debug/src/search, parameter name: search_sift10m
+parameters: --config /home/xuyifei/projects/bi_index/inis/sift10m.ini
+config file: /home/xuyifei/projects/bi_index/inis/sift10m.ini
+load query done: 1000
+remaining mem after loading data: 48735mb
+test load time: ( 17: 18MB, 37ms ), ( 4: 20MB, 42ms ), ( 2: 26MB, 53ms ), ( 13: 22MB, 47ms ), ( 0: 22MB, 43ms ), ( 8: 22MB, 44ms ), ( 1: 14MB, 28ms ), ( 7: 18MB, 36ms ), ( 5: 23MB, 45ms ), ( 18: 21MB, 42ms ), ( 16: 22MB, 44ms ), ( 3: 16MB, 32ms ), ( 11: 16MB, 31ms ), ( 19: 18MB, 37ms ), ( 14: 16MB, 32ms ), ( 9: 20MB, 40ms ), ( 10: 18MB, 37ms ), ( 15: 16MB, 31ms ), ( 12: 23MB, 46ms ), ( 6: 27MB, 56ms ), 
+拟合结果: y = 2.005 x
+斜率方差: cov11=0.001
+残差平方和: 7.441
+estimate load time: 2.00457MB/ms
+
+remaining mem after estimating graph loading speed: 48684mb
+graph search 1threads parallel, linear fit: t=ax+b, a: -6.22156e-06, b: 0.546052
+0.404723 0.455515 0.379065 0.440409 0.416568 0.396361 0.372495 0.426573 0.401662 0.413632 0.425527 0.442873 0.395216 0.400492 0.441728 0.44255 0.399969 0.427668 0.408431 0.426224 
+graph search 2threads parallel, linear fit: t=ax+b, a: -4.73917e-06, b: 0.477625
+0.36997 0.408661 0.350426 0.397154 0.378994 0.363601 0.345421 0.386614 0.367638 0.376757 0.385818 0.399031 0.362729 0.366748 0.398159 0.398784 0.366349 0.387448 0.372795 0.386349 
+graph search 4threads parallel, linear fit: t=ax+b, a: -4.24568e-06, b: 0.443686
+0.347241 0.381903 0.329732 0.371594 0.355325 0.341535 0.325248 0.362152 0.345152 0.353321 0.361439 0.373275 0.340754 0.344354 0.372494 0.373055 0.343997 0.362899 0.349771 0.361914 
+graph search 8threads parallel, linear fit: t=ax+b, a: -4.13045e-06, b: 0.395994
+0.302167 0.335888 0.285133 0.325859 0.310031 0.296615 0.280771 0.316673 0.300134 0.308081 0.315979 0.327495 0.295855 0.299358 0.326735 0.32728 0.299011 0.3174 0.304628 0.316441 
+graph search 16threads parallel, linear fit: t=ax+b, a: -2.08896e-06, b: 0.287112
+0.239659 0.256714 0.231045 0.251642 0.243637 0.236852 0.228839 0.246996 0.238632 0.242651 0.246645 0.252469 0.236467 0.238239 0.252085 0.25236 0.238063 0.247363 0.240904 0.246879 
+graph search 24threads parallel, linear fit: t=ax+b, a: -2.85605e-06, b: 0.256313
+0.191435 0.214752 0.179657 0.207818 0.196873 0.187597 0.176641 0.201466 0.19003 0.195525 0.200986 0.208949 0.187071 0.189493 0.208423 0.2088 0.189253 0.201968 0.193138 0.201306 
+graph search 32threads parallel, linear fit: t=ax+b, a: -1.34629e-06, b: 0.191508
+0.160926 0.171917 0.155373 0.168648 0.163489 0.159116 0.153952 0.165654 0.160263 0.162853 0.165428 0.169181 0.158868 0.16001 0.168933 0.169111 0.159897 0.165891 0.161728 0.165578 
+
+1threads parallel, PQ scan: average code/time(ms)1107.81
+2threads parallel, PQ scan: average code/time(ms)1171.07
+4threads parallel, PQ scan: average code/time(ms)1176.35
+8threads parallel, PQ scan: average code/time(ms)1179.87
+16threads parallel, PQ scan: average code/time(ms)1229.58
+24threads parallel, PQ scan: average code/time(ms)1229.89
+32threads parallel, PQ scan: average code/time(ms)1189.09
+pq scan vec per ms: 1183.38
+
+remaining mem after create visited tables: 48547mb
+do_search done

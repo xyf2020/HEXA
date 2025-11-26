@@ -1,0 +1,33 @@
+launch /home/xuyifei/projects/bi_index/cmake-build-debug/src/search, parameter name: search_sift10m
+parameters: --config /home/xuyifei/projects/bi_index/inis/sift10m.ini
+config file: /home/xuyifei/projects/bi_index/inis/sift10m.ini
+load query done: 1000
+remaining mem after loading data: 48735mb
+test load time: ( 19: 18MB, 37ms ), ( 4: 20MB, 41ms ), ( 3: 16MB, 34ms ), ( 1: 14MB, 28ms ), ( 2: 26MB, 53ms ), ( 14: 16MB, 32ms ), ( 16: 22MB, 44ms ), ( 8: 22MB, 44ms ), ( 12: 23MB, 46ms ), ( 5: 23MB, 45ms ), ( 17: 18MB, 36ms ), ( 10: 18MB, 37ms ), ( 11: 16MB, 32ms ), ( 15: 16MB, 31ms ), ( 0: 22MB, 43ms ), ( 7: 18MB, 36ms ), ( 13: 22MB, 44ms ), ( 6: 27MB, 55ms ), ( 18: 21MB, 42ms ), ( 9: 20MB, 40ms ), 
+estimate load time: 
+拟合结果: y = 2.010 x
+斜率方差: cov11=0.000
+残差平方和: 1.724
+cluster: 0size: 22MB, time: 45ms
+cluster: 1size: 14MB, time: 29ms
+cluster: 2size: 26MB, time: 53ms
+cluster: 3size: 16MB, time: 33ms
+cluster: 4size: 20MB, time: 41ms
+cluster: 5size: 23MB, time: 47ms
+cluster: 6size: 27MB, time: 55ms
+cluster: 7size: 18MB, time: 38ms
+cluster: 8size: 22MB, time: 46ms
+cluster: 9size: 20MB, time: 42ms
+cluster: 10size: 18MB, time: 38ms
+cluster: 11size: 16MB, time: 33ms
+cluster: 12size: 23MB, time: 48ms
+cluster: 13size: 22MB, time: 46ms
+cluster: 14size: 16MB, time: 33ms
+cluster: 15size: 16MB, time: 33ms
+cluster: 16size: 22MB, time: 46ms
+cluster: 17size: 18MB, time: 37ms
+cluster: 18size: 21MB, time: 43ms
+cluster: 19size: 18MB, time: 38ms
+remaining mem after estimating graph loading speed: 48684mb
+remaining mem after create visited tables: 48572mb
+do_search done

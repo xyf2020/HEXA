@@ -3,5 +3,6 @@ cmake-build-release/
 test_data/
 .idea/
 .vscode/
-log/
+log/final/
+log/hnsw/
 launches/

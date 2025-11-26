@@ -1,0 +1,3 @@
+launch /home/xuyifei/projects/bi_index/cmake-build-debug/src/search, parameter name: search_sift10m
+parameters: --config /home/xuyifei/projects/bi_index/inis/sift10m.ini
+do_search: /home/xuyifei/projects/bi_index/include/config.h:94: Config::Config(const std::string&): Assertion `iniReader.HasSection("query")' failed.
