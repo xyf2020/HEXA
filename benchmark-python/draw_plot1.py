@@ -79,21 +79,6 @@ def parse_final(log_name):
             })
     return results
 
-final_result=parse_final("/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120114818.log")
-final_result+=parse_final("/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120142811.log")
-final_result+=parse_final("/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120150935.log")
-final_result+=parse_final("/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120155540.log")
-final_result+=parse_final("/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120211343.log")
-hnsw_result=parse_hnsw("/home/xuyifei/projects/bi_index/log/hnsw/spacev1b_search_20251120050739.err.log")
-
-all_result=hnsw_result+final_result
-all_results = all_result
-
-df = pd.DataFrame(all_results)
-
-methods = sorted(df["method"].unique())
-colors = plt.cm.tab10.colors
-
 def pareto(points):
     pts = sorted(points, key=lambda x: (-x[0], -x[1]))
     res = []
@@ -105,72 +90,131 @@ def pareto(points):
     return sorted(res, key=lambda x: x[0])
 
 
-ks = sorted(df["K"].unique())
+log_path = {
+    "deep1b": {
+        "final": [
+            "/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120114818.log",
+            "/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120142811.log",
+            "/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120150935.log",
+            "/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120155540.log",
+            "/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120211343.log"
+        ],
+        "hnsw": [
+            "/home/xuyifei/projects/bi_index/log/hnsw/spacev1b_search_20251120050739.err.log"
+        ]
+    },
+    "bigann1b":{
+        "final":[
+            "/home/xuyifei/projects/bi_index/log/final/sift1b_search_20251202161349.log"
+        ],
+        "hnsw":[
+            "/home/xuyifei/projects/bi_index/log/hnsw/sift1b_search_20251129172045.err.log"
+        ]
+    }
+}
+ks=[1,10,100]
+
+# final_result=parse_final("/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120114818.log")
+# final_result+=parse_final("/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120142811.log")
+# final_result+=parse_final("/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120150935.log")
+# final_result+=parse_final("/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120155540.log")
+# final_result+=parse_final("/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120211343.log")
+# hnsw_result=parse_hnsw("/home/xuyifei/projects/bi_index/log/hnsw/spacev1b_search_20251120050739.err.log")
+
 n = len(ks)
-pareto_rows = []
-for k in ks:
-    for m in methods:
-        sub = df[(df["K"] == k) & (df["method"] == m)]
-        if sub.empty:
-            continue
-        pts = list(zip(sub["recall"].tolist(), sub["QPS"].tolist()))
-        frontier = pareto(pts)
-        for r, q in frontier:
-            pareto_rows.append({"method": m, "K": k, "recall": r, "QPS": q})
-pareto_df = pd.DataFrame(pareto_rows)
-print(pareto_df.to_string(index=False))
-fig, axes = plt.subplots(2, n if n > 0 else 1, figsize=(6 * (n if n > 0 else 1), 8))
-if n == 1:
-    axes = [[axes[0]], [axes[1]]]
+fig, axes = plt.subplots(len(log_path), n if n > 0 else 1, figsize=(6 * (n if n > 0 else 1), 8))
+for i_dataset,dataset in enumerate(log_path.keys()):
+    all_results=[]
+    for mth in log_path[dataset]:
+        if mth=="final":
+            for x in log_path[dataset][mth]:
+                all_results+=parse_final(x)
+        elif mth=="hnsw":
+            for x in log_path[dataset][mth]:
+                all_results+=parse_hnsw(x)
+        else:
+            print("Err methods: ",mth)
 
-for i, k in enumerate(ks):
-    ax_lin = axes[0][i]
-    min_qps = None
-    for mi, m in enumerate(methods):
-        sub = df[(df["K"] == k) & (df["method"] == m)]
-        if sub.empty:
-            continue
-        pts = list(zip(sub["recall"].tolist(), sub["QPS"].tolist()))
-        frontier = pareto(pts)
-        if not frontier:
-            continue
-        xs = [x for x, _ in frontier]
-        ys = [y for _, y in frontier]
-        if len(ys) > 0:
-            tmin = min(ys)
-            min_qps = tmin if min_qps is None else min(min_qps, tmin)
-        ax_lin.plot(xs, ys, label=m, color=colors[mi % len(colors)], linewidth=1.8, antialiased=True, solid_capstyle="round", solid_joinstyle="round")
-    ax_lin.set_title(f"K={k}")
-    ax_lin.set_xlabel("recall")
-    ax_lin.set_ylabel("QPS")
-    ax_lin.set_xlim(0.5, 1.0)
-    ax_lin.set_ylim(bottom=0)
-    ax_lin.legend(framealpha=0.4)
-    ax_lin.grid(True)
+    df = pd.DataFrame(all_results)
 
-    ax_log = axes[1][i]
-    for mi, m in enumerate(methods):
-        sub = df[(df["K"] == k) & (df["method"] == m)]
-        if sub.empty:
-            continue
-        pts = list(zip(sub["recall"].tolist(), sub["QPS"].tolist()))
-        frontier = pareto(pts)
-        if not frontier:
-            continue
-        xs = [x for x, _ in frontier]
-        ys = [y for _, y in frontier]
-        ax_log.plot(xs, ys, label=m, color=colors[mi % len(colors)], linewidth=1.8, antialiased=True, solid_capstyle="round", solid_joinstyle="round")
-    ax_log.set_title(f"K={k} (log)")
-    ax_log.set_xlabel("recall")
-    ax_log.set_ylabel("QPS")
-    ax_log.set_xlim(0.5, 1.0)
-    ax_log.set_yscale("log")
-    if min_qps is not None and min_qps > 0:
-        ax_log.set_ylim(bottom=max(min_qps * 0.8, 1e-2))
-    ax_log.legend(framealpha=0.4)
-    ax_log.grid(True, which="both")
+    methods = sorted(df["method"].unique())
+    colors = plt.cm.tab10.colors
+
+    pareto_rows = []
+    for k in ks:
+        for m in methods:
+            sub = df[(df["K"] == k) & (df["method"] == m)]
+            if sub.empty:
+                continue
+            pts = list(zip(sub["recall"].tolist(), sub["QPS"].tolist()))
+            frontier = pareto(pts)
+            for r, q in frontier:
+                pareto_rows.append({"method": m, "K": k, "recall": r, "QPS": q})
+    pareto_df = pd.DataFrame(pareto_rows)
+    print(pareto_df.to_string(index=False))
+    # if n == 1:
+    #     axes = [[axes[0]], [axes[1]]]
+
+    for i, k in enumerate(ks):
+        # ax_lin = axes[0][i]
+        min_qps = None
+        for mi, m in enumerate(methods):
+            sub = df[(df["K"] == k) & (df["method"] == m)]
+            if sub.empty:
+                continue
+            pts = list(zip(sub["recall"].tolist(), sub["QPS"].tolist()))
+            frontier = pareto(pts)
+            if not frontier:
+                continue
+            xs = [x for x, _ in frontier]
+            ys = [y for _, y in frontier]
+            if len(ys) > 0:
+                tmin = min(ys)
+                min_qps = tmin if min_qps is None else min(min_qps, tmin)
+        #     ax_lin.plot(xs, ys, label=m, color=colors[mi % len(colors)], linewidth=1.8, antialiased=True, solid_capstyle="round", solid_joinstyle="round")
+        # ax_lin.set_title(f"K={k}")
+        # ax_lin.set_xlabel("recall")
+        # ax_lin.set_ylabel("QPS")
+        # ax_lin.set_xlim(0.5, 1.0)
+        # ax_lin.set_ylim(bottom=0)
+        # ax_lin.legend(framealpha=0.4)
+        # ax_lin.grid(True)
+
+        ax_log = axes[i_dataset][i]
+        for mi, m in enumerate(methods):
+            sub = df[(df["K"] == k) & (df["method"] == m)]
+            if sub.empty:
+                continue
+            pts = list(zip(sub["recall"].tolist(), sub["QPS"].tolist()))
+            frontier = pareto(pts)
+            if not frontier:
+                continue
+            xs = [x for x, _ in frontier]
+            ys = [y for _, y in frontier]
+            ax_log.plot(xs, ys, label=m, color=colors[mi % len(colors)], linewidth=1.8, antialiased=True, solid_capstyle="round", solid_joinstyle="round")
+        ax_log.set_title(f"{dataset}")
+        ax_log.set_xlabel(f"recall@{k}")
+        ax_log.set_ylabel("QPS")
+        ax_log.set_xlim(0.5, 1.0)
+        ax_log.set_yscale("log")
+        if min_qps is not None and min_qps > 0:
+            ax_log.set_ylim(bottom=max(min_qps * 0.8, 1e-2))
+        ax_log.legend(framealpha=0.4)
+        ax_log.grid(True, which="both")
 
 plt.tight_layout()
 plt.savefig("/home/xuyifei/projects/bi_index/benchmark-python/plot1.png", dpi=200, bbox_inches="tight")
 plt.show()
 
+anchors = [
+    { # K:recall
+        1:0.7,
+        10:0.85,
+        100:0.9
+    },
+    {
+        1:0.95,
+        10:0.95,
+        100:0.95
+    }
+]

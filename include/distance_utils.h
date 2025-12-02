@@ -135,7 +135,7 @@ namespace distance_utils {
 #ifdef __IMM__
                     if(f256){
                         __m256i res256 = _mm256_setzero_si256();
-                        for (unsigned d; d + 8 <= dim; d += 8) {
+                        for (unsigned d=0; d < dim; d += 8) {
                             __m256i mq = _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i*)(query + d)));
                             // 加载px的8个uint8_t，扩展为8个int32_t（256位）
                             __m256i mx = _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i*)(px + d)));
@@ -186,7 +186,7 @@ namespace distance_utils {
 #ifdef __IMM__
                     if(f256){
                         __m256i res256 = _mm256_setzero_si256();
-                        for (unsigned d; d + 8 <= dim; d += 8) {
+                        for (unsigned d=0; d < dim; d += 8) {
                             __m256i mq = _mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i*)(query + d)));
                             // 加载px的8个int8_t，扩展为8个int32_t（256位）
                             __m256i mx = _mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i*)(px + d)));

@@ -34,7 +34,7 @@ def read_bin_header(file_path):
             raise ValueError("文件头部不完整，无法读取向量维度")
         dim = np.frombuffer(dim_bytes, dtype=np.int32)[0]
 
-        return n, dim
+        return int(n), int(dim)
 
 def read_bin_chunk(file_path, dtype, chunk_size, start_idx=0):
     """分块读取bin文件中的向量（返回原始类型数组和float32数组）"""
@@ -52,7 +52,7 @@ def read_bin_chunk(file_path, dtype, chunk_size, start_idx=0):
     vec_size = dim * element_size
     data_start_offset = 8
 
-    start_offset = data_start_offset + start_idx * vec_size
+    start_offset = int(data_start_offset) + int(start_idx) * int(vec_size)
     if start_offset >= os.path.getsize(file_path):
         return None, None, 0
 
@@ -62,7 +62,11 @@ def read_bin_chunk(file_path, dtype, chunk_size, start_idx=0):
     read_count = min(chunk_size, max_possible)
 
     with open(file_path, 'rb') as f:
-        f.seek(start_offset)
+        try:
+            f.seek(start_offset)
+        except Exception as e:
+            print(e)
+            print(start_offset,type(start_offset))
         data_bytes = f.read(read_count * vec_size)
         if len(data_bytes) != read_count * vec_size:
             print(f"读取不完整，预期 {read_count * vec_size} 字节，实际 {len(data_bytes)} 字节")
