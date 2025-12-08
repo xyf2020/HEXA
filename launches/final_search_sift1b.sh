@@ -89,10 +89,10 @@ echo -e "searching using original index: \n" | tee -a "$LOG_FILE"
    --triple 100,800,50 \
    --triple 100,1000,50 \
    --triple 100,1500,50 \
-   --triple 10,1000,60 \
-   --triple 10,2000,60 \
-   --triple 10,1000,80 \
-   --triple 10,2000,80 \
+   --triple 100,1000,60 \
+   --triple 100,2000,60 \
+   --triple 100,1000,80 \
+   --triple 100,2000,80 \
    2> >(tee -a "$ERR_FILE" >&2) | tee -a "$LOG_FILE"
 
 echo -e "\n\n\n searching using compressed index: \n" | tee -a "$LOG_FILE"
@@ -182,8 +182,8 @@ echo -e "\n\n\n searching using compressed index: \n" | tee -a "$LOG_FILE"
    --triple 100,800,50 \
    --triple 100,1000,50 \
    --triple 100,1500,50 \
-   --triple 10,1000,60 \
-   --triple 10,2000,60 \
-   --triple 10,1000,80 \
-   --triple 10,2000,80 \
+   --triple 100,1000,60 \
+   --triple 100,2000,60 \
+   --triple 100,1000,80 \
+   --triple 100,2000,80 \
     2> >(tee -a "$ERR_FILE" >&2) | tee -a "$LOG_FILE"

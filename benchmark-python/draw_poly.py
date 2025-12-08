@@ -18,15 +18,20 @@ def draw_radar_subplot(ax, data_subset, dimensions, colors=None):
     
     # ------------------- 数据变换与归一化 -------------------
     transformed_data = []
+    _min_index_size_log = 0
+    _min_index_time_log = 0
     for name, values in data_subset:
         # 对数变换
-        index_size_log = -np.log10(values[0])
-        index_time_log = np.log10(values[1])
-        if index_time_log < 0:
-            index_time_log = abs(index_time_log)
+        index_size_log = -(values[0])
+        _min_index_size_log = min(_min_index_size_log,index_size_log)
+        # print(values[0],index_size_log)
+        index_time_log = -np.log2(values[1])
+        _min_index_time_log=min(_min_index_time_log,index_time_log)
         qps_vals = values[2:]
         transformed_data.append([name, index_size_log, index_time_log, *qps_vals])
-    
+    for i in range(len(transformed_data)):
+        transformed_data[i][1]+= 0-_min_index_size_log*1.2
+        transformed_data[i][2]+=1-_min_index_time_log
     # 按轴归一化（除以最大值）
     for axis_idx in range(1, n_dim + 1):
         axis_values = [row[axis_idx] for row in transformed_data]
@@ -77,11 +82,12 @@ def draw_radar_subplot(ax, data_subset, dimensions, colors=None):
     # 图例
     ax.legend(loc='upper right', bbox_to_anchor=(1.3, 1.1), fontsize=8, frameon=True, shadow=True)
 
-def draw_multi_subplot_radar(all_data_groups, dimension_groups, figsize=(20, 15), subplot_cols=2):
+def draw_multi_subplot_radar(all_data_groups, dimension_groups, dataset_name_groups, figsize=(20, 15), subplot_cols=2):
     """
     绘制多子图雷达图
     :param all_data_groups: 数据集列表，每个元素是一组数据 [(Entity name, [values]), ...]
-    :param dimensions: 维度轴名称列表
+    :param dimension_groups: 每个子图的维度轴名称列表
+    :param dataset_name_groups: 每个子图的数据集名称列表
     :param figsize: 大图尺寸
     :param subplot_cols: 子图列数
     """
@@ -96,7 +102,8 @@ def draw_multi_subplot_radar(all_data_groups, dimension_groups, figsize=(20, 15)
     # 为每个子图绘制数据
     for i, (data_group, ax) in enumerate(zip(all_data_groups, axes)):
         draw_radar_subplot(ax, data_group, dimension_groups[i])
-        ax.set_title(f'Group {i+1}', fontsize=14, fontweight='bold', pad=20)
+        # 使用数据集名称作为子图标题
+        ax.set_title(dataset_name_groups[i], fontsize=14, fontweight='bold', pad=20)
     
     # 隐藏多余的子图（如果有）
     for ax in axes[n_groups:]:
@@ -112,48 +119,50 @@ def draw_multi_subplot_radar(all_data_groups, dimension_groups, figsize=(20, 15)
 
 # ------------------- 示例：多组数据 -------------------
 if __name__ == "__main__":
-    # 维度轴名称（全局统一）
-    deep1b_dimensions = [
-        'index size',
-        'index time',
+    # 维度轴名称（按数据集分组）
+    spacev1b_dimensions = [
+        '-index size',
+        '-log2(index time)',
         'QPS|recall@1=0.7',
         'QPS|recall@10=0.85',
         'QPS|recall@100=0.9'
     ]
     bigann1b_dimensions = [
-        'index size',
-        'index time',
-        'QPS|recall@1=0.7',
-        'QPS|recall@10=0.85',
-        'QPS|recall@100=0.9'
+        '-index size',
+        '-log2(index time)',
+        'QPS|recall@1=0.95',
+        'QPS|recall@10=0.95',
+        'QPS|recall@100=0.95'
     ]
     dimension_groups=[
-        deep1b_dimensions,
+        spacev1b_dimensions,
         bigann1b_dimensions
     ]
     
-    # 第一组数据
-    deepb1_data = [
-        ('Scheme A', [0.005, 0.8, 0.85, 0.72, 0.91]),  # [index size, index time, QPS1, QPS2, QPS3]
-        ('Scheme B', [0.012, 0.35, 0.78, 0.89, 0.65]),
-        ('Scheme C', [0.008, 0.52, 0.92, 0.79, 0.83])
-    ]
+    # 数据集名称列表
+    dataset_name_groups = ["spacev1b","bigann1b"]
     
+    # 第一组数据
+    spacevb1_data  = [
+        ('mine', [145441190492, 2517, 1693, 2240, 1314]),  # [index size, index time, QPS1, QPS2, QPS3]
+        ('mine+cps', [79086629832, 2517+665, 1229, 1674, 959]),
+        ('hnsw', [260235021782 - 100000000000, 318484, 158, 244, 168])
+    ]
     # 第二组数据
     bigann1b_data = [
-        ('Scheme D', [0.003, 0.68, 0.81, 0.85, 0.78]),  # [index size, index time, QPS1, QPS2, QPS3]
-        ('Scheme E', [0.007, 0.42, 0.88, 0.75, 0.87]),
-        ('Scheme F', [0.015, 0.28, 0.72, 0.91, 0.62])
+        ('mine', [175706279940, 2663,4729, 3772, 2492]),  # [index size, index time, QPS1, QPS2, QPS3]
+        ('mine+cps', [93944304160, 574+2663, 4311, 3050, 1962]),
+        ('hnsw', [312199238646 - 128000000000,128666, 282, 172, 76])
     ]
     
-    
     # 所有数据集组合
-    all_data_groups = [deepb1_data, bigann1b_data]
+    all_data_groups = [spacevb1_data, bigann1b_data]
     
-    # 绘制多子图
+    # 绘制多子图（传入dataset_name_groups参数）
     draw_multi_subplot_radar(
         all_data_groups=all_data_groups,
         dimension_groups=dimension_groups,
+        dataset_name_groups=dataset_name_groups,  # 新增参数
         figsize=(24, 12),
-        subplot_cols=len(all_data_groups)  # 每行3个子图
+        subplot_cols=len(all_data_groups)
     )

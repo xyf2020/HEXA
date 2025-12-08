@@ -91,7 +91,7 @@ def pareto(points):
 
 
 log_path = {
-    "deep1b": {
+    "spacev1b": {
         "final": [
             "/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120114818.log",
             "/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120142811.log",
@@ -113,6 +113,7 @@ log_path = {
     }
 }
 ks=[1,10,100]
+dataset_pareto = {}
 
 # final_result=parse_final("/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120114818.log")
 # final_result+=parse_final("/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120142811.log")
@@ -151,6 +152,7 @@ for i_dataset,dataset in enumerate(log_path.keys()):
             for r, q in frontier:
                 pareto_rows.append({"method": m, "K": k, "recall": r, "QPS": q})
     pareto_df = pd.DataFrame(pareto_rows)
+    dataset_pareto[dataset] = pareto_df  # 保存每个数据集的Pareto数据
     print(pareto_df.to_string(index=False))
     # if n == 1:
     #     axes = [[axes[0]], [axes[1]]]
@@ -218,3 +220,118 @@ anchors = [
         100:0.95
     }
 ]
+
+# ===== 新增：计算并输出锚点处的QPS值 =====
+def get_qps_at_recall(recalls, qps_list, target_recall):
+    """根据召回率列表和对应的QPS列表，获取目标召回率下的QPS值（插值或最近点）"""
+    if not recalls or not qps_list:
+        return None, None, "无数据"
+    
+    # 确保数据按召回率升序排列
+    sorted_pairs = sorted(zip(recalls, qps_list), key=lambda x: x[0])
+    recalls_sorted = [x[0] for x in sorted_pairs]
+    qps_sorted = [x[1] for x in sorted_pairs]
+    
+    # 情况1：所有召回率都小于目标值
+    if recalls_sorted[-1] < target_recall:
+        return qps_sorted[-1], recalls_sorted[-1], "最大召回率点"
+    
+    # 情况2：所有召回率都大于等于目标值
+    if recalls_sorted[0] >= target_recall:
+        return qps_sorted[0], recalls_sorted[0], "最小召回率点"
+    
+    # 情况3：需要线性插值
+    for i in range(1, len(recalls_sorted)):
+        if recalls_sorted[i] >= target_recall:
+            # 找到前后两个点
+            r_prev, q_prev = recalls_sorted[i-1], qps_sorted[i-1]
+            r_curr, q_curr = recalls_sorted[i], qps_sorted[i]
+            
+            # 线性插值计算QPS
+            if r_curr == r_prev:
+                qps = q_curr
+            else:
+                qps = q_prev + (target_recall - r_prev) * (q_curr - q_prev) / (r_curr - r_prev)
+            
+            return qps, target_recall, "线性插值"
+    
+    return None, None, "未找到"
+
+print("\n" + "="*80)
+print("锚点处QPS值查询结果（锚点与数据集一一对应）")
+print("="*80)
+
+# 获取数据集列表，确保顺序一致
+dataset_list = list(log_path.keys())
+
+for i, dataset in enumerate(dataset_list):
+    if i >= len(anchors):
+        print(f"\n【数据集：{dataset}】- 无对应的锚点配置")
+        continue
+    
+    anchor = anchors[i]
+    print(f"\n【数据集：{dataset}】- 使用锚点配置：{anchor}")
+    print("-"*60)
+    
+    pareto_df = dataset_pareto.get(dataset)
+    if pareto_df is None or pareto_df.empty:
+        print("  无Pareto数据")
+        continue
+    
+    for k in ks:
+        if k not in anchor:
+            continue
+            
+        target_recall = anchor[k]
+        print(f"\n  K={k}，目标召回率={target_recall}")
+        print("  " + "-"*40)
+        
+        # 获取该数据集和K的所有方法
+        df_k = pareto_df[pareto_df["K"] == k]
+        if df_k.empty:
+            print("    无数据")
+            continue
+        
+        # 创建结果表格
+        results_table = []
+        for method in sorted(df_k["method"].unique()):
+            df_method = df_k[df_k["method"] == method]
+            recalls = df_method["recall"].tolist()
+            qps_list = df_method["QPS"].tolist()
+            
+            qps, actual_recall, note = get_qps_at_recall(recalls, qps_list, target_recall)
+            
+            if qps is not None:
+                results_table.append({
+                    "方法": method,
+                    "目标召回率": target_recall,
+                    "实际召回率": f"{actual_recall:.4f}",
+                    "QPS": f"{qps:.4f}",
+                    "说明": note
+                })
+            else:
+                results_table.append({
+                    "方法": method,
+                    "目标召回率": target_recall,
+                    "实际召回率": "N/A",
+                    "QPS": "N/A",
+                    "说明": "无可用数据"
+                })
+        
+        # 打印结果表格
+        if results_table:
+            # 格式化输出表格
+            headers = ["方法", "目标召回率", "实际召回率", "QPS", "说明"]
+            col_widths = [max(len(str(row[h])) for row in results_table + [dict(zip(headers, headers))]) for h in headers]
+            
+            # 打印表头
+            header_line = "    " + " | ".join(f"{h:<{col_widths[i]}}" for i, h in enumerate(headers))
+            print(header_line)
+            print("    " + "-" * len(header_line.replace("    ", "")))
+            
+            # 打印数据行
+            for row in results_table:
+                data_line = "    " + " | ".join(f"{str(row[h]):<{col_widths[i]}}" for i, h in enumerate(headers))
+                print(data_line)
+
+print("\n" + "="*80)

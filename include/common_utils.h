@@ -254,68 +254,112 @@ protected:
 };
 
 class VisitedTableNUM : public VisitedTable {
+    static constexpr bool USE_HASH_CACHE = true;
+    static constexpr unsigned CACHE_BIT = 11;
+    static constexpr unsigned CACHE_MASK = (1 << CACHE_BIT) - 1;
 public:
     VisitedTableNUM(unsigned n, int socket) : VisitedTable(n), socket(socket) {
         assert(numa_available() >= 0);
         assert(socket <= numa_max_node());
         data = (uint8_t *) numa_alloc_onnode(n, socket);
         memset(data, 0, n);
+        if constexpr (USE_HASH_CACHE) {
+            cache = (unsigned *) numa_alloc_onnode((1 << CACHE_BIT) * 4, socket);
+            memset(cache, 0, (1 << CACHE_BIT) * 4);
+        }
     }
 
     VisitedTableNUM(const VisitedTableNUM &v) : VisitedTable(v), socket(v.socket) {
         data = (uint8_t *) numa_alloc_onnode(n, socket);
         memcpy(data, v.data, n);
+        if constexpr (USE_HASH_CACHE) {
+            cache = (unsigned *) numa_alloc_onnode((1 << CACHE_BIT) * 4, socket);
+            memcpy(cache, v.cache, (1 << CACHE_BIT) * 4);
+        }
     }
 
     ~VisitedTableNUM() {
         numa_free(data, n);
+        if constexpr (USE_HASH_CACHE) {
+            numa_free(cache, (1 << CACHE_BIT) * 4);
+        }
     }
 
     inline void set(unsigned x) override {
         data[x] = flag;
-        modified = true;
+//        if constexpr (USE_HASH_CACHE) {
+//            if (!(cache[x & CACHE_MASK] & (1 << 31))) {
+//                cache[x & CACHE_MASK] = x | (1 << 31);
+//            } else if (!(cache[(x + 1) & CACHE_MASK] & (1 << 31))) {
+//                cache[(x + 1) & CACHE_MASK] = x | (1 << 31);
+//            }
+//        }
     }
 
     inline bool isSet(unsigned x) const override {
+        if constexpr (USE_HASH_CACHE) {
+            if (cache[x & CACHE_MASK] == (x | (1 << 31)) || cache[(x + 1) & CACHE_MASK] == (x | (1 << 31))) {
+                return true;
+            }
+        }
         return data[x] == flag;
     }
 
     inline bool checkAndSet(unsigned x) override {
+        if constexpr (USE_HASH_CACHE) {
+            if (cache[x & CACHE_MASK] == (x | (1 << 31)) || cache[(x + 1) & CACHE_MASK] == (x | (1 << 31))) {
+                return true;
+            }
+        }
         if (data[x] == flag) {
             return true;
         } else {
-            data[x] = flag;
+            if constexpr (USE_HASH_CACHE) {
+                if (!(cache[x & CACHE_MASK] & (1 << 31))) {
+                    cache[x & CACHE_MASK] = x | (1 << 31);
+                } else if (!(cache[(x + 1) & CACHE_MASK] & (1 << 31))) {
+                    cache[(x + 1) & CACHE_MASK] = x | (1 << 31);
+                }else{
+                    data[x] = flag;
+                }
+            }else{
+                data[x] = flag;
+            }
             return false;
         }
     }
 
     inline void reset() override {
-        if (modified) {
+        {
             if (flag == std::numeric_limits<uint8_t>::max()) {
                 flag = 1;
                 memset(data, 0, n);
             } else {
                 ++flag;
             }
-            modified = false;
+            if constexpr (USE_HASH_CACHE) {
+                memset(cache, 0, (1 << CACHE_BIT) * 4);
+            }
         }
     }
 
     inline void forceReset() override {
         flag = 1;
         memset(data, 0, n);
-        modified = false;
+        if constexpr (USE_HASH_CACHE) {
+            memset(cache, 0, (1 << CACHE_BIT) * 4);
+        }
     }
 
     inline void prefetch(unsigned x) const {
-        __builtin_prefetch(data+x,1,3);
+        __builtin_prefetch(data + x, 1, 3);
     }
 
 protected:
-    bool modified = false;
     uint8_t flag = 1;
     int socket;
     uint8_t *data;
+    unsigned *cache = nullptr;
 };
 
 class VisitedTablePool;
