@@ -120,6 +120,7 @@ namespace final_ns {
 
     template<typename vec_t, typename res_t, DistanceType distanceType>
     class IndexSearcher {
+        static constexpr float eta=1.0f;
     public:
         IndexSearcher(const string &dataFilename, const string &indexFilename);
 

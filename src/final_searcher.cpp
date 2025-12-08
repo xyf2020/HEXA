@@ -619,9 +619,10 @@ namespace final_ns {
         vector<unsigned> tmp_vec2;
         tmp_vec2.reserve(out_degree);
         vector<pair<res_t, int>> tmp_vec;
-        tmp_vec.reserve(efSearch + 1);
+        tmp_vec.reserve(K + 1);
         std::priority_queue<pair<res_t, int>> glb_cdd(std::less<pair<res_t, int>>(), std::move(tmp_vec),
                                                       std::allocator<pair<res_t, int>>()); // 大顶堆
+        std::priority_queue<res_t> glb_tile;
         // tuple<res_t, int,int>: distance, idx in topDist, idx in graph
         vector<tuple<res_t, int, int>> tmp_vec_1;
         tmp_vec_1.reserve(efSearch);
@@ -631,6 +632,8 @@ namespace final_ns {
         __builtin_prefetch(data + (size_t) dim * graph_to_node_offset[fstGraph], 0, 3);
         vector<const vec_t *> gDatas;
         gDatas.reserve(topDist.size());
+        vector<pair<res_t, int>> glb_cdd_list;
+        glb_cdd_list.reserve(topDist.size() * out_degree * 10);
         typename distance_utils::QueryDistanceComputer<vec_t, res_t, distanceType>::Querier querier(dim, query);
         for (unsigned i = 0; i < topDist.size(); ++i) {
             auto g = topDist[i].second;
@@ -715,7 +718,7 @@ namespace final_ns {
                 }
                 ++reachBest;
                 e.second += s;
-                PRIORITY_QUEUE_MAINTAIN_TOP_K(glb_cdd, e, efSearch);
+                glb_cdd_list.emplace_back(e);
             }
         }
         for (unsigned i = 0; i < topDist.size(); ++i) {
@@ -723,11 +726,42 @@ namespace final_ns {
             auto &work = works[i];
             unsigned s = graph_to_node_offset[g];
             for (const auto &x: work) {
-                auto e = std::make_pair(x.first, x.second + s);
-                PRIORITY_QUEUE_MAINTAIN_TOP_K(glb_cdd, e, efSearch);
+                glb_cdd_list.emplace_back(x.first, x.second + s);
             }
         }
-        res_t lmt = glb_cdd.top().first;
+        if (glb_cdd_list.size() > efSearch) {
+            std::nth_element(glb_cdd_list.data(), glb_cdd_list.data() + efSearch,
+                             glb_cdd_list.data() + glb_cdd_list.size());
+            glb_cdd_list.resize(efSearch);
+        }
+        if (glb_cdd_list.size() > K) {
+            std::nth_element(glb_cdd_list.data(), glb_cdd_list.data() + K,
+                             glb_cdd_list.data() + glb_cdd_list.size());
+            for (unsigned i = 0; i < K; ++i) {
+                glb_cdd.emplace(glb_cdd_list[i]);
+            }
+            if (eta > 0) {
+                res_t r0 = glb_cdd.top().first * (1 + eta);
+                for (unsigned i = K; i < glb_cdd_list.size(); ++i) {
+                    if (glb_cdd_list[i].first < r0) { glb_tile.emplace(glb_cdd_list[i].first); }
+                }
+            } else {
+                for (unsigned i = K; i < glb_cdd_list.size(); ++i) {
+                    glb_tile.emplace(glb_cdd_list[i].first);
+                }
+            }
+        } else {
+            for (auto x: glb_cdd_list) {
+                glb_cdd.emplace(x);
+            }
+        }
+        res_t lmt = std::numeric_limits<res_t>::max();
+        if (eta > 0 && glb_cdd.size() >= K) {
+            lmt = glb_cdd.top().first * (1 + eta);
+        }
+        if (glb_tile.size() >= (int) efSearch - (int) K) {
+            lmt = std::min(lmt, (res_t) (glb_tile.top()));
+        }
         for (unsigned i = 0; i < topDist.size(); ++i) {
             auto g = topDist[i].second;
             auto &work = works[i];
@@ -740,7 +774,7 @@ namespace final_ns {
         }
         while (!glb_work.empty()) {
             auto e = glb_work.top();
-            if (std::get<0>(e) >= glb_cdd.top().first) { break; }
+            if (std::get<0>(e) >= lmt) { break; }
             glb_work.pop();
             unsigned l = std::get<1>(e);
             unsigned g = topDist[l].second;
@@ -779,10 +813,31 @@ namespace final_ns {
                     __builtin_prefetch(gDatas[l] + (size_t) tmp_vec2[j + 2] * dim, 0, 3);
                 }
                 res_t dst = querier(gDatas[l] + (size_t) nb * dim);
-                if (dst < glb_cdd.top().first) {
-                    auto e1 = std::make_pair(dst, nb + s);
-                    PRIORITY_QUEUE_MAINTAIN_TOP_K(glb_cdd, e1, efSearch);
-                    glb_work.emplace(dst, l, nb);
+                if(dst<lmt){
+                    if (glb_cdd.size() < K) {
+                        glb_cdd.emplace(dst, nb + s);
+                        glb_work.emplace(dst, l, nb);
+                        if (eta > 0 && glb_cdd.size() == K) {
+                            lmt = std::min(lmt, (res_t) ((1 + eta) * glb_cdd.top().first));
+                        }
+                    } else if (dst < glb_cdd.top().first) {
+                        glb_cdd.emplace(dst, nb + s);
+                        auto x = glb_cdd.top().first;
+                        glb_cdd.pop();
+                        if (eta > 0) {
+                            lmt = std::min(lmt, (res_t) ((1 + eta) * glb_cdd.top().first));
+                        }
+                        if (eta == 0 || x < lmt) {
+                            if (glb_tile.size() < efSearch - K) {
+                                glb_tile.emplace(x);
+                            } else if (x < glb_tile.top()) {
+                                glb_tile.emplace(x);
+                                glb_tile.pop();
+                                lmt = std::min(lmt, glb_tile.top());
+                            }
+                        }
+                        glb_work.emplace(dst, l, nb);
+                    }
                 }
             }
         }
