@@ -75,9 +75,25 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
     }
     omp_set_dynamic(0);
     final_ns::IndexSearcher<vec_t, res_t, distType> indexSearcher(dataFilename, indexFilename);
-    RecallEvaluator evaluator(gtFilename);
+//    RecallEvaluator evaluator(gtFilename);
+    std::unique_ptr<RecallEvaluatorInterface> evaluator;
+    {
+        int nq, mk;
+        std::ifstream in(gtFilename);
+        in.read((char *) &nq, 4);
+        in.read((char *) &mk, 4);
+        in.seekg(0, in.end);
+        auto fs = (size_t) in.tellg();
+        if (fs == 8 + 8ull * nq * mk) {
+            evaluator = std::make_unique<RecallDistEvaluator<res_t>>(gtFilename);
+        } else if(fs == 8 + 4ull * nq * mk) {
+            evaluator=std::make_unique<RecallEvaluator>(gtFilename);
+        }else {
+                std::cerr<<"Wrong gt file size"<<std::endl;
+        }
+    }
     {// warm up
-        auto t=triples.front();
+        auto t = triples.front();
         unsigned K = std::get<0>(t);
         unsigned efSearch = std::get<1>(t);
         unsigned glook = std::get<2>(t);
@@ -86,7 +102,7 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
         for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
         Timer timer;
         timer.start();
- #pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread) schedule(dynamic,1)
+#pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread) schedule(dynamic, 1)
         for (int iq = 0; iq < nq; ++iq) {
             __builtin_prefetch(queryVecs + iq * dim, 0, 3);
             indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq]);
@@ -103,7 +119,7 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
             for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
             Timer timer;
             timer.start();
- #pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread) schedule(dynamic,1)
+#pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread) schedule(dynamic, 1)
             for (int iq = 0; iq < nq; ++iq) {
                 __builtin_prefetch(queryVecs + iq * dim, 0, 3);
                 indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq]);
@@ -121,13 +137,13 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
             std::cout << "Graph search. efSearch: " << efSearch << ", glook: " << glook << ", time: "
                       << timer.formatted_time()
                       << ", QPS: " << (double) nq / timer.elapsed_seconds() << ", ";
-            evaluator.evaluate(K, ans, omp_get_max_threads(), nullptr, false);
+            evaluator->evaluate(K, ans, omp_get_max_threads(), nullptr, false);
             std::cout << std::endl;
         }
     }
-    std::cout<<"==============================================================================="<<std::endl;
+    std::cout << "===============================================================================" << std::endl;
     {// warm up
-        auto t=triples.front();
+        auto t = triples.front();
         unsigned K = std::get<0>(t);
         unsigned efSearch = std::get<1>(t);
         unsigned glook = std::get<2>(t);
@@ -173,7 +189,7 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
             std::cout << "Postlist_graph search. efSearch: " << efSearch << ", glook: " << glook << ", time: "
                       << timer.formatted_time()
                       << ", QPS: " << (double) nq / timer.elapsed_seconds() << ", ";
-            evaluator.evaluate(K, ans, omp_get_max_threads(), nullptr, false);
+            evaluator->evaluate(K, ans, omp_get_max_threads(), nullptr, false);
             std::cout << std::endl;
         }
     }

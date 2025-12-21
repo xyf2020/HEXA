@@ -93,14 +93,10 @@ def pareto(points):
 log_path = {
     "spacev1b": {
         "final": [
-            "/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120114818.log",
-            "/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120142811.log",
-            "/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120150935.log",
-            "/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120155540.log",
-            "/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120211343.log"
+            "/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251217191545.log",
         ],
         "hnsw": [
-            "/home/xuyifei/projects/bi_index/log/hnsw/spacev1b_search_20251120050739.err.log"
+            "/home/xuyifei/projects/bi_index/log/hnsw/spacev1b_search_20251217235658.err.log"
         ]
     },
     "bigann1b":{
@@ -210,9 +206,9 @@ plt.show()
 
 anchors = [
     { # K:recall
-        1:0.7,
-        10:0.85,
-        100:0.9
+        1:0.95,
+        10:0.95,
+        100:0.95
     },
     {
         1:0.95,

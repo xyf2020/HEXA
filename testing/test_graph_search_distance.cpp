@@ -167,7 +167,7 @@ void eval(int n, int m, const vector<int> &adj, const float *data) {
     for (int iq = 0; iq < nq; ++iq) {
         auto visitedTable = visitedTablePoolNum.getWrapperNoWait();
         std::priority_queue<pair<float, int>> res;
-        GraphSearcher::beamSearch<float, float, std::function<float(const float *, const float *, int)>>(200, 100, m, n,
+        GraphSearcher::beamSearch<float, float, std::function<float(const float *, const float *, int)>>(100, 100, m, n,
                                                                                                          dim, nullptr,
                                                                                                          adj, res,
                                                                                                          visitedTable,
@@ -197,6 +197,7 @@ void eval(int n, int m, const vector<int> &adj, const float *data) {
     for (int id = 0; id < nq; id += gap) {
         int iq=tmp[id].first;
         plt::figure();
+        plt::figure_size(500, 400);
         vector<float> distComputeCount;
         vector<float> bestDistCount;
         vector<float> worstDistCount;
@@ -219,11 +220,19 @@ void eval(int n, int m, const vector<int> &adj, const float *data) {
         vector<int> x;
         x.resize(bestDistCount.size());
         std::iota(x.begin(), x.end(), 0);
-        plt::title(std::to_string(iq) + " recall: " + std::to_string(detailRecall[iq]));
-        plt::named_plot("best distance", x, bestDistCount);
-        plt::named_plot("worst distance", x, worstDistCount);
+//        plt::title(std::to_string(iq) + " recall: " + std::to_string(detailRecall[iq]));
+        vector<float> bestDistCount_div = bestDistCount;
+        for (auto &v: bestDistCount_div) v /= 100000.0f;
+        vector<float> worstDistCount_div = worstDistCount;
+        for (auto &v: worstDistCount_div) v /= 100000.0f;
+        size_t sep_idx = 0;
+        for (size_t i = 1; i < bestDistCount_div.size(); ++i) {
+            if (bestDistCount_div[i] < bestDistCount_div[sep_idx]) sep_idx = i;
+        }
+        plt::named_plot("Nearest distance", x, bestDistCount_div);
+        plt::named_plot("K-th nearest distance", x, worstDistCount_div);
         x.erase(x.begin());
-        plt::scatter(x, distComputeCount,1,{{"color","cyan"}});
+        vector<int> x_scatter = x;
         int c = 0;
         x.clear();
         for (int i = 0; i < computePerCenter.size(); ++i) {
@@ -232,17 +241,33 @@ void eval(int n, int m, const vector<int> &adj, const float *data) {
         }
         vector<int> x1;
         vector<float> y1;
+        vector<float> centerDistCount_div = centerDistCount;
+        for (auto &v: centerDistCount_div) v /= 100000.0f;
         x1.emplace_back(x.front());
-        y1.emplace_back(centerDistCount.front());
+        y1.emplace_back(centerDistCount_div.front());
         for(int i=1;i<computePerCenter.size();++i){
             x1.emplace_back(x[i]-1);
             x1.emplace_back(x[i]);
-            y1.emplace_back(centerDistCount[i-1]);
-            y1.emplace_back(centerDistCount[i]);
+            y1.emplace_back(centerDistCount_div[i-1]);
+            y1.emplace_back(centerDistCount_div[i]);
         }
-        plt::named_plot("center distance", x1,y1);
+        plt::named_plot("Distance of the exploring node", x1,y1);
+        vector<float> distComputeCount_div = distComputeCount;
+        for (auto &v: distComputeCount_div) v /= 100000.0f;
+        plt::scatter(x_scatter, distComputeCount_div, 1, {{"color","cyan"},{"label","Computed distance"}});
+        float ymax = 0.0f;
+        for (auto v: bestDistCount_div) ymax = std::max(ymax, v);
+        for (auto v: worstDistCount_div) ymax = std::max(ymax, v);
+        for (auto v: y1) ymax = std::max(ymax, v);
+        for (auto v: distComputeCount_div) ymax = std::max(ymax, v);
+        vector<float> vx = {(float)sep_idx+64, (float)sep_idx+64};
+        vector<float> vy = {0.0f, ymax};
+        plt::plot(vx, vy, {{"color","orange"},{"linestyle","--"},{"label","Seperator of two phases"}});
 
-        plt::legend();
+        plt::xlabel("Step");
+        plt::ylabel("Distance/1e5");
+
+        plt::legend({{"fontsize","13"}});
         plt::tight_layout();
         plt::save("/home/xuyifei/projects/bi_index/test_data/images/" + std::to_string(id / gap) + ".png");
     }

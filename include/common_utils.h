@@ -254,7 +254,7 @@ protected:
 };
 
 class VisitedTableNUM : public VisitedTable {
-    static constexpr bool USE_HASH_CACHE = true;
+    static constexpr bool USE_HASH_CACHE = false;
     static constexpr unsigned CACHE_BIT = 11;
     static constexpr unsigned CACHE_MASK = (1 << CACHE_BIT) - 1;
 public:

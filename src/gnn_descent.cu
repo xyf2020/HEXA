@@ -3330,6 +3330,18 @@ The main steps are as follows:
         CHECK_CUDA_RETURN_CODE(cudaGetLastError());
     }
 
+//    void GNNDescent::nsgPruningBiased(const unsigned int *eps) {
+//        CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_id));
+//        unsigned *reverse_id_dev;
+//        unsigned *reverse_num_dev;
+//        float *reverse_distance_dev;
+//        cudaMalloc((void **) &reverse_id_dev, sizeof(unsigned) * RESERVENUM * points_num);
+//        cudaMalloc((void **) &reverse_num_dev, sizeof(unsigned) * points_num);
+//        cudaMalloc((void **) &reverse_distance_dev, sizeof(float) * RESERVENUM * points_num);
+//        find_path_biased<<<points_num, dim3(32, 2)>>>(out_degree, dim, eps_dev, graph_dev, data_power_dev, data_dev,
+//                                               path_id_dev, path_distance_dev);
+//    }
+
     void GNNDescent::nsgPruning(const unsigned *eps, unsigned times, bool async, bool is_make_ext) {
         if (needSyncNsgPruning) {
             nsgPruningSync();
