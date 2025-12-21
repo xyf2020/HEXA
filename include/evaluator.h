@@ -12,6 +12,8 @@
 #include <chrono>
 #include <unordered_set>
 #include <omp.h>
+#include <cmath>
+#include <type_traits>
 
 using std::string, std::vector;
 
@@ -92,7 +94,13 @@ private:
     bool running = false;
 };
 
-class RecallEvaluator {
+class RecallEvaluatorInterface {
+public:
+    virtual double evaluate(int k, const std::vector <std::vector<int>> &ans, int nThreads = omp_get_max_threads(),
+                    std::vector<float> *detailRecall = nullptr,bool verbose=true) = 0;
+};
+
+class RecallEvaluator : public RecallEvaluatorInterface {
 public:
     RecallEvaluator(const string &gtFilename) {
         if (!gtFilename.ends_with("bin")) {
@@ -189,7 +197,7 @@ public:
                 for (const auto &x: miss_gt) {
                     total_miss += x.size();
                 }
-            };
+            }
         };
         return ((double) total_hit) / (total_hit + total_miss);
     }
@@ -210,6 +218,116 @@ private:
         }
         return hit;
     }
+};
+template<typename res_t>
+class RecallDistEvaluator:public RecallEvaluatorInterface{
+public:
+    RecallDistEvaluator(const string &gtFilename){
+        std::ifstream in(gtFilename,std::ios::binary);
+        in.read((char *)&nq, sizeof(unsigned));
+        in.read((char *)&maxK, sizeof(unsigned));
+        gts.resize(nq * maxK);
+        in.read((char *)gts.data(), nq * maxK * sizeof(int));
+        gtDist.resize(nq * maxK);
+        in.read((char *)gtDist.data(), nq * maxK * sizeof(res_t));
+        if(in.fail() || in.eof()){
+            std::cerr<<"read nq failed"<<std::endl;
+            exit(1);
+        }
+    }
+    static inline bool eqDist(res_t a, res_t b) {
+        if constexpr (std::is_floating_point_v<res_t>) {
+            return std::fabs(static_cast<double>(a) - static_cast<double>(b)) <= 1e-8;
+        } else {
+            return a == b;
+        }
+    }
+    double evaluate(int k,const std::vector<std::vector<int>>& ans, int nThreads=omp_get_max_threads(),std::vector<float> *detailRecall = nullptr,bool verbose=true){
+        if(detailRecall){
+            std::cerr<<"detailRecall not supported"<<std::endl;
+            exit(1);
+        }
+        if(k>maxK){
+            std::cerr<<"k>maxK"<<std::endl;
+            exit(1);
+        }
+        std::vector<unsigned> hit(std::min<unsigned>(nq,ans.size()),0);
+        #pragma  omp parallel for num_threads(nThreads)
+        for(unsigned i=0;i<hit.size();++i){
+            unsigned h=0;
+            if(k<maxK && eqDist(gtDist[i*maxK+k-1], gtDist[i*maxK+k])){
+                unsigned pvt=k-1;
+                while(pvt>0 && eqDist(gtDist[i*maxK+pvt-1], gtDist[i*maxK+pvt])){
+                    pvt--;
+                }
+                for(unsigned j=0;j<pvt;++j){
+                    auto g=gts[i*maxK+j];
+                    for(unsigned t=0;t<std::min<int>(k,ans[i].size());++t){
+                        if(ans[i][t]==g){
+                            h++;
+                            break;
+                        }
+                    }
+                }
+                unsigned ed=k;
+                while(ed<maxK && eqDist(gtDist[i*maxK+ed-1], gtDist[i*maxK+ed])){
+                    ed++;
+                }
+                unsigned h1=0;
+                for(unsigned j=pvt;j<ed;++j){
+                    auto g=gts[i*maxK+j];
+                    for(unsigned t=0;t<std::min<int>(k,ans[i].size());++t){
+                        if(ans[i][t]==g){
+                            h1++;
+                            break;
+                        }
+                    }
+                }
+                h1=std::min(h1,(unsigned)k-pvt);
+                h+=h1;
+            }else{
+                for(unsigned j=0;j<k;++j){
+                    auto g=gts[i*maxK+j];
+                    for(unsigned t=0;t<std::min<int>(k,ans[i].size());++t){
+                        if(ans[i][t]==g){
+                            h++;
+                            break;
+                        }
+                    }
+                }
+            }
+            hit[i]=h;
+        }
+        
+        size_t t = hit.size();
+        int totalHit = std::accumulate(hit.begin(), hit.end(), 0);
+        double avgRecall = t ? (double) totalHit / (t * k) : 0.0;
+        std::sort(hit.begin(), hit.end(), std::greater<unsigned>());
+        float p50 = t ? (float) hit[t / 2] / k : 0.0f;
+        size_t idx90 = t ? std::min(static_cast<size_t>(t * 0.9), t - 1) : 0;
+        size_t idx95 = t ? std::min(static_cast<size_t>(t * 0.95), t - 1) : 0;
+        size_t idx99 = t ? std::min(static_cast<size_t>(t * 0.99), t - 1) : 0;
+        float p90 = t ? (float) hit[idx90] / k : 0.0f;
+        float p95 = t ? (float) hit[idx95] / k : 0.0f;
+        float p99 = t ? (float) hit[idx99] / k : 0.0f;
+        if(verbose) {
+            std::cout << "===== ANN Recall Evaluation =====" << std::endl;
+            std::cout << "Queries: " << t << ", Top-K: " << k  << ", Average Recall: " << avgRecall << std::endl;
+            std::cout << "50th Percentile: " << p50 << std::endl;
+            std::cout << "90th Percentile: " << p90 << std::endl;
+            std::cout << "95th Percentile: " << p95 << std::endl;
+            std::cout << "99th Percentile: " << p99 << std::endl;
+            std::cout << "===============================" << std::endl;
+        }else{
+            std::cout<<"recall@"<<k<<" = "<<avgRecall<<std::endl;
+        }
+        return avgRecall;
+    }
+protected:
+    unsigned nq;
+    unsigned maxK;
+    std::vector<int> gts;
+    std::vector<res_t> gtDist;
 };
 
 namespace distributionAnalysis_ns {

@@ -36,6 +36,8 @@ public:
 
     void nsgPruning(const unsigned *eps, unsigned times = 1, bool async = false,bool is_make_ext=false);
 
+//    void nsgPruningBiased(const unsigned *eps);
+
     void nsgPruningSync();
 
     // removeHead指的是，删除编号小于removeHead的节点的入边

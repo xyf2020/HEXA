@@ -7,3 +7,4 @@ sync
 sudo /bin/sh -c 'echo 3 > /proc/sys/vm/drop_caches'
 echo "drop cache done!"
 exec /home/xuyifei/projects/bi_index/cmake-build-debug/src/search --config /home/xuyifei/projects/bi_index/inis/sift10m.ini
+ini

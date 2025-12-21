@@ -86,32 +86,50 @@ def read_bin_vectors(file_path, dtype):
     _, float_vectors, _ = read_bin_chunk(file_path, dtype, n, 0)
     return float_vectors, n, dim
 
-def read_gt_bin(file_path):
-    """读取bin格式的groundtruth文件（元素类型为int）"""
+def read_gt_bin(file_path, vec_dtype):
     n, dim = read_bin_header(file_path)
-    element_size = get_element_size(np.int32)
-    vec_size = dim * element_size
-    data_start_offset = 8
-    total_bytes = n * vec_size
-
+    fs = os.path.getsize(file_path)
+    ids_bytes = 4 * n * dim
+    dist_bytes = 4 * n * dim
     with open(file_path, 'rb') as f:
-        f.seek(data_start_offset)
-        data_bytes = f.read(total_bytes)
-        if len(data_bytes) != total_bytes:
-            raise ValueError(f"groundtruth文件不完整，预期 {total_bytes} 字节，实际 {len(data_bytes)} 字节")
+        f.seek(8)
+        if fs == 8 + ids_bytes:
+            data_bytes = f.read(ids_bytes)
+            if len(data_bytes) != ids_bytes:
+                raise ValueError("groundtruth文件不完整")
+            gts = np.frombuffer(data_bytes, dtype=np.int32).reshape(n, dim)
+            return gts, None
+        elif fs == 8 + ids_bytes + dist_bytes:
+            ids_buf = f.read(ids_bytes)
+            if len(ids_buf) != ids_bytes:
+                raise ValueError("groundtruth文件不完整")
+            dists_buf = f.read(dist_bytes)
+            if len(dists_buf) != dist_bytes:
+                raise ValueError("groundtruth文件不完整")
+            gts = np.frombuffer(ids_buf, dtype=np.int32).reshape(n, dim)
+            dist_dtype = np.float32 if vec_dtype == np.float32 else np.int32
+            gt_dists = np.frombuffer(dists_buf, dtype=dist_dtype).reshape(n, dim)
+            return gts, gt_dists
+        else:
+            raise ValueError("不支持的groundtruth文件大小")
 
-        raw_data = np.frombuffer(data_bytes, dtype=np.int32)
-        groundtruth = raw_data.reshape(n, dim)
-
-    return groundtruth
-
-def build_hnsw_index(base_path, index_path, dtype, distance='l2', chunk_size=100000, M=16, efConstruction=200):
+def build_hnsw_index(base_path, index_path, dtype, distance='l2', chunk_size=100000, M=16, efConstruction=200, n=0):
     """构建HNSW索引：float32用IndexHNSWFlat，uint8/int8用IndexHNSWSQ（保留原始类型）"""
     if not os.path.exists(base_path):
         raise FileNotFoundError(f"基础向量文件不存在: {base_path}")
 
     total_n, dim = read_bin_header(base_path)
     print(f"基础向量信息: 数量={total_n}, 维度={dim}, 数据类型={dtype}, 距离类型={distance}")
+
+    try:
+        n_int = int(n) if n is not None else 0
+    except Exception:
+        n_int = 0
+    if n_int <= 0:
+        target_total = total_n
+    else:
+        target_total = min(n_int, total_n)
+    print(f"用于构建索引的基础向量数量: {target_total}")
 
     # 设置距离类型
     if distance == 'l2':
@@ -147,13 +165,15 @@ def build_hnsw_index(base_path, index_path, dtype, distance='l2', chunk_size=100
     # 整数索引需要先训练量化器（用第一块数据作为样本）
     if is_integer_index:
         print("训练量化器（整数类型索引）...")
-        _, train_vectors, _ = read_bin_chunk(base_path, dtype, min(100000, total_n), 0)
+        _, train_vectors, _ = read_bin_chunk(base_path, dtype, min(100000, target_total), 0)
         index.train(train_vectors)
 
-    with tqdm(total=total_n, unit='vec', desc='添加向量到索引') as pbar:
+    with tqdm(total=target_total, unit='vec', desc='添加向量到索引') as pbar:
         while True:
-            # 读取原始类型和float32类型向量
-            raw_vectors, float_vectors, count = read_bin_chunk(base_path, dtype, chunk_size, start_idx)
+            remaining = target_total - start_idx
+            if remaining <= 0:
+                break
+            raw_vectors, float_vectors, count = read_bin_chunk(base_path, dtype, min(chunk_size, remaining), start_idx)
 
             if count == 0:
                 break
@@ -168,7 +188,7 @@ def build_hnsw_index(base_path, index_path, dtype, distance='l2', chunk_size=100
             pbar.update(count)
 
     build_time = time.time() - start_time
-    print(f"索引构建完成，共添加 {total_count} 个向量（预期 {total_n} 个）")
+    print(f"索引构建完成，共添加 {total_count} 个向量（预期 {target_total} 个）")
     print(f"索引构建时间: {build_time:.2f} 秒")
 
     faiss.write_index(index, index_path)
@@ -199,15 +219,15 @@ def evaluate_index(index_path, query_path, groundtruth_path, dtype, distance, k_
     if distance == 'inner_product':
         faiss.normalize_L2(queries)
 
-    groundtruth = read_gt_bin(groundtruth_path)
-    print(f"读取到 {groundtruth.shape[0]} 个groundtruth条目，每个条目维度 {groundtruth.shape[1]}")
+    gt_ids, gt_dists = read_gt_bin(groundtruth_path, dtype)
+    print(f"读取到 {gt_ids.shape[0]} 个groundtruth条目，每个条目维度 {gt_ids.shape[1]}")
 
-    if query_n != groundtruth.shape[0]:
-        raise ValueError(f"查询数量与groundtruth数量不匹配: {query_n} vs {groundtruth.shape[0]}")
+    if query_n != gt_ids.shape[0]:
+        raise ValueError(f"查询数量与groundtruth数量不匹配: {query_n} vs {gt_ids.shape[0]}")
 
     for idx, (k, efSearch) in enumerate([(1, 1)] + k_efSearch_list):
-        if k > groundtruth.shape[1]:
-            logging.warning(f"k={k} 超过groundtruth的维度 {groundtruth.shape[1]}，跳过该配置")
+        if k > gt_ids.shape[1]:
+            logging.warning(f"k={k} 超过groundtruth的维度 {gt_ids.shape[1]}，跳过该配置")
             continue
 
         start_time = time.time()
@@ -215,13 +235,47 @@ def evaluate_index(index_path, query_path, groundtruth_path, dtype, distance, k_
         distances, predictions = index.search(queries, k)
         query_time = time.time() - start_time
 
-        recall = 0.0
+        def eq_dist(iq, a_idx, b_idx):
+            if gt_dists is None:
+                return False
+            if gt_dists.dtype == np.float32:
+                a = gt_dists[iq, a_idx]
+                b = gt_dists[iq, b_idx]
+                return abs(float(a) - float(b)) <= 1e-8
+            else:
+                a = gt_dists[iq, a_idx]
+                b = gt_dists[iq, b_idx]
+                return int(a) == int(b)
+
+        total_hit = 0
         for i in range(query_n):
-            pred_set = set(predictions[i])
-            gt_set = set(groundtruth[i, :k])
-            intersection = pred_set & gt_set
-            recall += len(intersection) / min(k, len(gt_set))
-        recall /= query_n
+            preds = predictions[i]
+            preds_set = set(preds[:k])
+            if gt_dists is not None and k < gt_ids.shape[1] and eq_dist(i, k-1, k):
+                pvt = k - 1
+                while pvt > 0 and eq_dist(i, pvt-1, pvt):
+                    pvt -= 1
+                h = 0
+                for j in range(pvt):
+                    if gt_ids[i, j] in preds_set:
+                        h += 1
+                ed = k
+                while ed < gt_ids.shape[1] and eq_dist(i, ed-1, ed):
+                    ed += 1
+                h1 = 0
+                for j in range(pvt, ed):
+                    if gt_ids[i, j] in preds_set:
+                        h1 += 1
+                h += min(h1, k - pvt)
+                total_hit += h
+            else:
+                h = 0
+                upto = min(k, gt_ids.shape[1])
+                for j in range(upto):
+                    if gt_ids[i, j] in preds_set:
+                        h += 1
+                total_hit += h
+        recall = total_hit / (query_n * k)
 
         dist_type = "float" if dtype == np.float32 else "int"
 
@@ -245,6 +299,7 @@ if __name__ == "__main__":
     parser.add_argument('--efConstruction', type=int, default=200, help='构建时的ef参数')
     parser.add_argument('--chunk_size', type=int, default=100000, help='分块读取数量')
     parser.add_argument('--threads', type=int, default=None, help='FAISS线程数（缺省为CPU核心数）')
+    parser.add_argument('--n', type=int, default=0, help='构建索引仅使用base的前n个向量（0表示全部）')
 
     parser.add_argument('--base_path', type=str, help='基础向量bin文件路径（构建时必填）')
     parser.add_argument('--query_path', type=str, help='查询向量bin文件路径（搜索时必填）')
@@ -335,7 +390,8 @@ if __name__ == "__main__":
             distance=args.distance,
             chunk_size=args.chunk_size,
             M=args.M,
-            efConstruction=args.efConstruction
+            efConstruction=args.efConstruction,
+            n=args.n
         )
         logging.info(f"索引构建完成: 耗时 {build_time:.2f} 秒, 大小 {index_size / (1024*1024):.2f} MB")
 

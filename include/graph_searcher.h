@@ -496,7 +496,7 @@ public:
         assert((!eps.empty()));
         typename distance_utils::QueryDistanceComputer<vec_t, res_t, distanceType>::Querier querier(dim,
                                                                                                     vecs + q * dim);
-        unsigned cnt=0;
+        unsigned cnt = 0;
         vector<int> trace(n, -1);
         std::priority_queue<std::pair<res_t, int>> candidates; // 大顶堆
         std::priority_queue<std::pair<res_t, int>, vector<std::pair<res_t, int>>, std::greater<std::pair<res_t, int>>> works; // 小顶堆
@@ -525,7 +525,6 @@ public:
                 trace[v] = u.second;
                 if (v == q) {
                     flag = true;
-                    break;
                 }
                 res_t d = querier(vecs + v * dim);
                 ++cnt;
@@ -544,9 +543,106 @@ public:
                 path.push_back(q);
             }
             std::reverse(path.begin(), path.end()); // 从ep到query
+
+            for(unsigned j=0;j<efSearch && !works.empty();++j){
+                auto u = works.top();
+                works.pop();
+                if (u.first > candidates.top().first) { break; }
+                auto nb = adj.data() + m * u.second;
+                for (int i = 0; i < m; ++i) {
+                    int v = nb[i];
+                    if (v < 0) { break; }
+                    if (trace[v] != -1) { continue; }
+                    trace[v] = u.second;
+                    res_t d = querier(vecs + v * dim);
+                    ++cnt;
+                    if (d <= candidates.top().first) {
+                        works.emplace(d, v);
+                        candidates.emplace(d, v);
+                        if (candidates.size() > efSearch) { candidates.pop(); }
+                    }
+                }
+            }
         }
         return cnt;
     }
+
+    template<typename vec_t, typename res_t, DistanceType distanceType>
+    static unsigned
+    beamSearchGetPath(int efSearch, int m, int n, int dim, const vector<int> &eps, int q, const vector<int> &adj,
+                      vector<int> &path, const vec_t *vecs, const vec_t *vq) {
+        assert((!eps.empty()));
+        typename distance_utils::QueryDistanceComputer<vec_t, res_t, distanceType>::Querier querier(dim, vq);
+        unsigned cnt = 0;
+        vector<int> trace(n, -1);
+        std::priority_queue<std::pair<res_t, int>> candidates; // 大顶堆
+        std::priority_queue<std::pair<res_t, int>, vector<std::pair<res_t, int>>, std::greater<std::pair<res_t, int>>> works; // 小顶堆
+        for (auto ep: eps) {
+            res_t d = querier(vecs + dim * ep);
+            ++cnt;
+            works.emplace(d, ep);
+            candidates.emplace(d, ep);
+            trace[ep] = std::numeric_limits<int>::max();
+            path.clear();
+            if (ep == q) {
+                path.push_back(ep);
+                return cnt;
+            }
+        }
+        bool flag = false;
+        while (!flag && !works.empty()) {
+            auto u = works.top();
+            works.pop();
+            if (u.first > candidates.top().first) { break; }
+            auto nb = adj.data() + m * u.second;
+            for (int i = 0; i < m; ++i) {
+                int v = nb[i];
+                if (v < 0) { break; }
+                if (trace[v] != -1) { continue; }
+                trace[v] = u.second;
+                if (v == q) {
+                    flag = true;
+                }
+                res_t d = querier(vecs + v * dim);
+                ++cnt;
+                if (d <= candidates.top().first) {
+                    works.emplace(d, v);
+                    candidates.emplace(d, v);
+                    if (candidates.size() > efSearch) { candidates.pop(); }
+                }
+            }
+        }
+        if (flag) {
+            path.emplace_back(q);
+            while (trace[q] < n) {
+                q = trace[q];
+                assert(q >= 0);
+                path.push_back(q);
+            }
+            std::reverse(path.begin(), path.end()); // 从ep到query
+            for(unsigned j=0;j<efSearch && !works.empty();++j){
+                auto u = works.top();
+                works.pop();
+                if (u.first > candidates.top().first) { break; }
+                auto nb = adj.data() + m * u.second;
+                for (int i = 0; i < m; ++i) {
+                    int v = nb[i];
+                    if (v < 0) { break; }
+                    if (trace[v] != -1) { continue; }
+                    trace[v] = u.second;
+                    res_t d = querier(vecs + v * dim);
+                    ++cnt;
+                    if (d <= candidates.top().first) {
+                        works.emplace(d, v);
+                        candidates.emplace(d, v);
+                        if (candidates.size() > efSearch) { candidates.pop(); }
+                    }
+                }
+            }
+        }
+        return cnt;
+    }
+
 };
 
 #endif //BI_INDEX_GRAPH_SEARCHER_H
