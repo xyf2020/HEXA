@@ -55,7 +55,7 @@ namespace final_ns {
     class IndexBuilder {
     public:
         IndexBuilder(const string &dataFilename, unsigned nGraph, unsigned elePerPostList, unsigned out_degree,
-                     const vector<unsigned> &dev_list, float maxAlpha);
+                     const vector<unsigned> &dev_list, float maxAlpha,unsigned limit_n=0);
 
         ~IndexBuilder() {
         }

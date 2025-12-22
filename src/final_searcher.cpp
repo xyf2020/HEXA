@@ -123,7 +123,7 @@ namespace final_ns {
                 unsigned t;
                 in.read((char *) &t, 4);
                 if (t != n) {
-                    throw std::runtime_error("n in index file does not match with data file");
+                    std::cout<<"n in index file: "<<t<<", n in data file: "<<n<<". We use "<<n<<std::endl;
                 }
                 in.read((char *) &t, 4);
                 if (t != dim) {
@@ -132,8 +132,8 @@ namespace final_ns {
                 unsigned bf = 256 * omp_get_max_threads();
                 vector<vec_t> buffer(bf * dim);
                 for (unsigned i = 0; i < n; i += bf) {
-                    in.read((char *) buffer.data(), sizeof(vec_t) * buffer.size());
                     unsigned s = std::min(n, i + bf);
+                    in.read((char *) buffer.data(), sizeof(vec_t) * (s-i) * dim);
 #pragma omp parallel for schedule(static, 256)
                     for (unsigned j = i; j < s; ++j) {
                         memcpy(data + (size_t) tmp[j] * dim, buffer.data() + (j - i) * dim, sizeof(vec_t) * dim);

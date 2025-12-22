@@ -36,7 +36,7 @@ namespace cg = cooperative_groups;
 #define SAMPLE 32
 #define INF_DIS 10000000
 #define SELECT_CAND 480
-#define MAX_PATH_L 20
+#define MAX_PATH_L 24
 
 // K
 #define MAX_K 96
@@ -2361,10 +2361,15 @@ The main steps are as follows:
                 }
                 float d = to_ins_power + data_power[inserted] -
                           2.0f * warp_ip_dist(threadIdx.x, dim, vec_shared, data + dim * inserted);
+#ifdef SIMPLE_RNG
+                if(d<dist_shared[i])
+#else
                 if (d < (dist_shared_2[j] + dist_shared[i]) / 2.0f || d < (dist_shared_2[j] + dist_shared[i]) &&
                                                                       (dist_shared_2[j] + dist_shared[i] - d) *
                                                                       (dist_shared_2[j] + dist_shared[i] - d) >
-                                                                      3.0f * dist_shared_2[j] * dist_shared[i]) {
+                                                                      3.0f * dist_shared_2[j] * dist_shared[i])
+#endif
+                {
                     if (threadIdx.x == 0) {
                         skip_shared = true;
                     }
@@ -2500,10 +2505,15 @@ The main steps are as follows:
                 }
                 float d = to_ins_power + data_power[inserted] -
                           2.0f * warp_ip_dist(threadIdx.x, dim, vec_shared, data + dim * inserted);
+#ifdef SIMPLE_RNG
+                if (d < dist_shared[i])
+#else
                 if (d < (dist_shared_2[j] + dist_shared[i]) / 2.0f || d < (dist_shared_2[j] + dist_shared[i]) &&
                                                                       (dist_shared_2[j] + dist_shared[i] - d) *
                                                                       (dist_shared_2[j] + dist_shared[i] - d) >
-                                                                      3.0f * dist_shared_2[j] * dist_shared[i]) {
+                                                                      3.0f * dist_shared_2[j] * dist_shared[i])
+#endif
+                {
                     if (threadIdx.x == 0) {
                         skip_shared = true;
                     }

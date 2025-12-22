@@ -211,7 +211,8 @@ int main(int argc, char *argv[]) {
             ("ele-per-postlist", po::value<unsigned>()->required(), "Elements per post list (positive integer)")
             ("out-degree", po::value<unsigned>()->required(), "Out degree (positive integer)")
             ("dev-list", po::value<string>()->default_value("0,1,2,3"),
-             "Comma-separated list of device indices (e.g., 0,1,2; default: 0,1,2,3)");
+             "Comma-separated list of device indices (e.g., 0,1,2; default: 0,1,2,3)")
+             ("limit-n", po::value<unsigned>()->default_value(0), "Limit number of vectors to build (default: 0, all)");
     po::options_description search_desc("Search options");
     search_desc.add_options()
             ("data", po::value<string>()->required(), "Path to data file")
@@ -254,6 +255,7 @@ int main(int argc, char *argv[]) {
         unsigned n_graph = vm["n-graph"].as<unsigned>();
         unsigned ele_per_postlist = vm["ele-per-postlist"].as<unsigned>();
         unsigned out_degree = vm["out-degree"].as<unsigned>();
+        unsigned limit_n = vm["limit-n"].as<unsigned>();
         string vec_type = vm["vec-type"].as<string>();
         DistanceType distType;
         if (vm["dist-type"].as<string>() == "l2") {
@@ -283,7 +285,7 @@ int main(int argc, char *argv[]) {
         if(vec_type==name){                           \
             Timer timer;                              \
             timer.start();\
-            final_ns::IndexBuilder<vec_t> indexBuilder(dataFilename, n_graph, ele_per_postlist, out_degree, dev_list, maxAlpha);\
+            final_ns::IndexBuilder<vec_t> indexBuilder(dataFilename, n_graph, ele_per_postlist, out_degree, dev_list, maxAlpha,limit_n);\
             timer.stop();                             \
             std::cout << "build index took: " << timer.formatted_time() << std::endl;                                             \
             timer.start();                                          \

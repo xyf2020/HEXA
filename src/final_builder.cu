@@ -19,12 +19,16 @@
 namespace final_ns {
     template<typename vec_t>
     IndexBuilder<vec_t>::IndexBuilder(const string &dataFilename, unsigned nGraph, unsigned elePerPostList,
-                                      unsigned out_degree, const vector<unsigned> &dev_list, float maxAlpha)
+                                      unsigned out_degree, const vector<unsigned> &dev_list, float maxAlpha,unsigned limit_n)
             : dataFilename(dataFilename), nGraph(nGraph), elePerPostList(elePerPostList), dev_list(dev_list),
               out_degree(out_degree) {
         FileVectorReader<vec_t> reader(dataFilename);
         dim = reader.getDim();
         n = reader.getN();
+        if(limit_n>0 && limit_n<n){
+            n=limit_n;
+            std::cout<<"limit_n: "<<n<<std::endl;
+        }
         vector<unsigned> secNearGraph(n);
         // 使用kmeans为graph分组，下面首先采样
         {
