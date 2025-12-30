@@ -38,7 +38,7 @@ def parse_final(log_name):
     log_lines = logs.split("\n")
 
     # 定义正则表达式：匹配搜索结果行（提取搜索方式、efSearch、glook、QPS、K、召回率）
-    search_pattern = r"(\w+_?\w+) search\. efSearch: (\d+), glook: (\d+), time: .*?, QPS: (\d+\.?\d*), recall@(\d+) = (\d+\.?\d*)"
+    search_pattern = r"(\w+_?\w+) search\. efSearch: (\d+), glook: (\d+), .*?time: .*?, QPS: (\d+\.?\d*), recall@(\d+) = (\d+\.?\d*)"
 
     # 存储提取结果
     results = []
@@ -106,9 +106,39 @@ log_path = {
         "hnsw":[
             "/home/xuyifei/projects/bi_index/log/hnsw/sift1b_search_20251129172045.err.log"
         ]
+    },
+    "ssnpp1b":{
+        "final":[
+            "/home/xuyifei/projects/bi_index/log/final/ssnpp500m_search_20251226014517.log"
+        ],
+        "hnsw":[
+            "/home/xuyifei/projects/bi_index/log/hnsw/ssnpp500m_search_20251222020631.err.log"
+        ]
+    },
+    "deep1b":{
+        "final":[
+            "/home/xuyifei/projects/bi_index/log/final/deep500m_search_20251227001559.log"
+        ],
+        "hnsw":[
+            "/home/xuyifei/projects/bi_index/log/hnsw/deep500m_search_20251228001007.err.log"
+        ]
     }
 }
 ks=[1,10,100]
+xlim_config = {
+    "spacev1b":{
+        "default":(0.5,1.0)
+    },
+    "bigann1b":{
+        "default":(0.5,1.0)
+    },
+    "ssnpp1b":{
+        "default":(0.0,0.7)
+    },
+    "deep1b":{
+        "default":(0.5,1.0)
+    }
+}
 dataset_pareto = {}
 
 # final_result=parse_final("/home/xuyifei/projects/bi_index/log/final/spacev1b_search_20251120114818.log")
@@ -119,7 +149,7 @@ dataset_pareto = {}
 # hnsw_result=parse_hnsw("/home/xuyifei/projects/bi_index/log/hnsw/spacev1b_search_20251120050739.err.log")
 
 n = len(ks)
-fig, axes = plt.subplots(len(log_path), n if n > 0 else 1, figsize=(6 * (n if n > 0 else 1), 8))
+fig, axes = plt.subplots(len(log_path), n if n > 0 else 1, figsize=(5 * (n if n > 0 else 1), 3*len(xlim_config) ))
 for i_dataset,dataset in enumerate(log_path.keys()):
     all_results=[]
     for mth in log_path[dataset]:
@@ -193,7 +223,14 @@ for i_dataset,dataset in enumerate(log_path.keys()):
         ax_log.set_title(f"{dataset}")
         ax_log.set_xlabel(f"recall@{k}")
         ax_log.set_ylabel("QPS")
-        ax_log.set_xlim(0.5, 1.0)
+        cfg = xlim_config.get(dataset)
+        if isinstance(cfg, tuple):
+            ax_log.set_xlim(cfg[0], cfg[1])
+        elif isinstance(cfg, dict):
+            lim = cfg.get(k, cfg.get("default", (0.5, 1.0)))
+            ax_log.set_xlim(lim[0], lim[1])
+        else:
+            ax_log.set_xlim(0.5, 1.0)
         ax_log.set_yscale("log")
         if min_qps is not None and min_qps > 0:
             ax_log.set_ylim(bottom=max(min_qps * 0.8, 1e-2))
@@ -209,6 +246,16 @@ anchors = [
         1:0.95,
         10:0.95,
         100:0.95
+    },
+    {
+        1:0.95,
+        10:0.95,
+        100:0.95
+    },
+    {
+        1:0.5,
+        10:0.5,
+        100:0.5
     },
     {
         1:0.95,

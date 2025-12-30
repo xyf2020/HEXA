@@ -1,6 +1,8 @@
 //
 // Created by xuyifei on 25-9-15.
 //
+//#define SIMPLE_RNG
+
 #include <thrust/reduce.h>
 #include <thrust/extrema.h>
 #include <thrust/device_vector.h>
@@ -2007,18 +2009,22 @@ The main steps are as follows:
     find_path(unsigned K, unsigned dim, const unsigned *__restrict__ eps, const unsigned *__restrict__ graph,
               const float *__restrict__ data_power, const half *__restrict__ data, int *path_id, float *path_distance) {
         __shared__ half qvec_shared[MAX_DIM];
-        __shared__ unsigned cdd_id_shared[MAX_PATH_L + MAX_K];
-        __shared__ float cdd_dist_shared[MAX_PATH_L + MAX_K];
-        __shared__ unsigned cdd_parent_shared[MAX_PATH_L + MAX_K]; // 这个记录的不是节点的id，而是parent在explored_id_shared中的下标
-        __shared__ unsigned explored_id_shared[MAX_PATH_L];
-        __shared__ unsigned explored_parend_shared[MAX_PATH_L];// 这个记录的不是节点的id，而是parent在explored_id_shared中的下标
-        __shared__ float explored_dist_shared[MAX_PATH_L];
+        __shared__ unsigned cdd_id_shared[MAX_PATH_L * 2 + MAX_K];
+        __shared__ float cdd_dist_shared[MAX_PATH_L * 2 + MAX_K];
+        __shared__ unsigned cdd_parent_shared[MAX_PATH_L * 2 + MAX_K]; // 这个记录的不是节点的id，而是parent在explored_id_shared中的下标
+        unsigned *const explored_id_shared = cdd_id_shared + MAX_PATH_L + MAX_K;
+        unsigned *const explored_parend_shared =
+                cdd_parent_shared + MAX_PATH_L + MAX_K;// 这个记录的不是节点的id，而是parent在explored_id_shared中的下标
+        float *const explored_dist_shared = cdd_dist_shared + MAX_PATH_L + MAX_K;
         __shared__ unsigned explored_num_shared;
         __shared__ unsigned cdd_num_shared;
         __shared__ unsigned to_explore_id_shared;
         __shared__ unsigned tmp_cnt_shared;
         __shared__ bool reachFlag;
-        unsigned tid = threadIdx.x + threadIdx.y * blockDim.x;
+        __shared__ unsigned back_points[8];
+        __shared__ float back_points_dist[8];
+        auto block = cg::this_thread_block();
+        unsigned tid = block.thread_rank();
         // load query vec
         float qvec_power = data_power[blockIdx.x];
         for (unsigned i = tid; i < dim; i += blockDim.x * blockDim.y) {
@@ -2123,7 +2129,7 @@ The main steps are as follows:
             cdd_num += tmp_cnt_shared;
             __syncthreads();
             bitonic_sort(cdd_num, tid, cdd_dist_shared, cdd_id_shared, cdd_parent_shared);
-            cdd_num = min(cdd_num, MAX_PATH_L);
+            cdd_num = min(cdd_num, MAX_PATH_L + 1);
             for (unsigned i = tid; i < MAX_PATH_L + K; i += blockDim.x * blockDim.y) {
                 if (i > cdd_num) {
                     cdd_id_shared[i] = -1;
@@ -2137,36 +2143,84 @@ The main steps are as follows:
             __syncthreads();
         }
         unsigned ep = eps[blockIdx.x];
-        if (tid == 0) {
-            if (to_explore_id_shared == ep) { // 这里对应tar位于ep的一阶邻居
-                cdd_num_shared = 0;
-            } else {
+        if (to_explore_id_shared == ep) { return; }
+        if (reachFlag) {
+            if (tid == 0) {
                 // 这里由0号线程,先暂时将path写入cdd_id_shared中，注意这里写入shared的顺序是从距离tar近到远，与最后写入global 的顺序相反
-                unsigned l;
-                unsigned next_explored_idx;
-                if (reachFlag) { // 从to_explore_id_shared开始向后回溯,to_explore_id_shared是一阶邻居
-                    next_explored_idx = explored_parend_shared[explored_num_shared - 1];
-                    l = 0;
-                } else {
-                    l = 1;
-                    next_explored_idx = cdd_parent_shared[0];
-                }
+                unsigned l = 0;
+                unsigned next_explored_idx = explored_parend_shared[explored_num_shared - 1];
                 do {
                     cdd_dist_shared[l] = explored_dist_shared[next_explored_idx];
+                    explored_dist_shared[next_explored_idx] = FLT_MAX;
                     cdd_id_shared[l++] = explored_id_shared[next_explored_idx];
+                    explored_id_shared[next_explored_idx] = -1;
                     next_explored_idx = explored_parend_shared[next_explored_idx];
                 } while (next_explored_idx != -1); // todo next_explored_idx>=0
                 cdd_num_shared = l; // l 记录在cdd_num_shared
             }
-        }
-        __syncthreads();
-        for (unsigned i = tid; i < MAX_PATH_L; i += blockDim.x * blockDim.y) {
-            if (i < cdd_num_shared) {
-                path_id[blockIdx.x * MAX_PATH_L + i] = cdd_id_shared[cdd_num_shared - i - 1];
-                path_distance[blockIdx.x * MAX_PATH_L + i] = cdd_dist_shared[cdd_num_shared - i - 1];
-            } else {
-                path_id[blockIdx.x * MAX_PATH_L + i] = -1;
-                path_distance[blockIdx.x * MAX_PATH_L + i] = std::numeric_limits<float>::max();
+            __syncthreads();
+            auto cdd_num = cdd_num_shared;
+            // 部分不在最有路径上的回溯点也要被添加，最多添加4个
+            for (unsigned i = tid; i < MAX_PATH_L; i += blockDim.x * blockDim.y) {
+                if (i < cdd_num) {
+                    path_id[blockIdx.x * MAX_PATH_L + i] = cdd_id_shared[cdd_num - i - 1];
+                    path_distance[blockIdx.x * MAX_PATH_L + i] = cdd_dist_shared[cdd_num - i - 1];
+                } else {
+                    path_id[blockIdx.x * MAX_PATH_L + i] = -1;
+                    path_distance[blockIdx.x * MAX_PATH_L + i] = FLT_MAX;
+                }
+            }
+            if (explored_num_shared > 1 && cdd_num < MAX_PATH_L) {
+                __syncthreads();
+                if (tid == 0) { cdd_num_shared = 0; }
+                __syncthreads();
+                for (unsigned i = tid; i < explored_num_shared - 1; i += blockDim.x * blockDim.y) {
+                    if (explored_id_shared[i] >= 0 && explored_parend_shared[i] >= 0 &&
+                        explored_id_shared[explored_parend_shared[i]] >= 0) {
+                        auto pos = atomicAdd(&cdd_num_shared, 1);
+                        cdd_id_shared[pos] = explored_id_shared[i];
+                        cdd_dist_shared[pos] = explored_dist_shared[i];
+                    }
+                }
+                __syncthreads();
+                if (cdd_num_shared) {
+                    bitonic_sort(cdd_num_shared, cdd_dist_shared, (unsigned *) cdd_id_shared, block);
+                    __syncthreads();
+                    if (tid < min(4, cdd_num_shared) && tid + cdd_num < MAX_PATH_L) {
+                        path_id[blockIdx.x * MAX_PATH_L + cdd_num + tid] = cdd_id_shared[tid];
+                        path_distance[blockIdx.x * MAX_PATH_L + cdd_num + tid] = cdd_dist_shared[tid];
+                    }
+                }
+            }
+        } else {
+            for (unsigned i = 0; i < explored_num_shared; i += block.size()) {
+                int id;
+                float dist;
+                if (i + tid < explored_num_shared) {
+                    id = explored_id_shared[i + tid];
+                    dist = explored_dist_shared[i + tid];
+                }
+                __syncthreads();
+                if (i + tid < explored_num_shared) {
+                    cdd_id_shared[cdd_num_shared + i + tid] = id;
+                    cdd_dist_shared[cdd_num_shared + i + tid] = dist;
+                }
+            }
+            __syncthreads();
+            if (tid == 0) {
+                cdd_num_shared += explored_num_shared;
+            }
+            __syncthreads();
+            bitonic_sort(cdd_num_shared, cdd_dist_shared, cdd_id_shared, block);
+            for (unsigned i = tid; i < MAX_PATH_L; i += block.size()) {
+                if (i < cdd_num_shared) {
+                    path_id[blockIdx.x * MAX_PATH_L + i] = cdd_id_shared[min(MAX_PATH_L, cdd_num_shared) - i - 1];
+                    path_distance[blockIdx.x * MAX_PATH_L + i] = cdd_dist_shared[min(MAX_PATH_L, cdd_num_shared) - i -
+                                                                                 1];
+                } else {
+                    path_id[blockIdx.x * MAX_PATH_L + i] = -1;
+                    path_distance[blockIdx.x * MAX_PATH_L + i] = FLT_MAX;
+                }
             }
         }
     }
@@ -2362,12 +2416,12 @@ The main steps are as follows:
                 float d = to_ins_power + data_power[inserted] -
                           2.0f * warp_ip_dist(threadIdx.x, dim, vec_shared, data + dim * inserted);
 #ifdef SIMPLE_RNG
-                if(d<dist_shared[i])
+                if (d < dist_shared[i])
 #else
-                if (d < (dist_shared_2[j] + dist_shared[i]) / 2.0f || d < (dist_shared_2[j] + dist_shared[i]) &&
-                                                                      (dist_shared_2[j] + dist_shared[i] - d) *
-                                                                      (dist_shared_2[j] + dist_shared[i] - d) >
-                                                                      3.0f * dist_shared_2[j] * dist_shared[i])
+                    if (d < (dist_shared_2[j] + dist_shared[i]) / 2.0f || d < (dist_shared_2[j] + dist_shared[i]) &&
+                                                                          (dist_shared_2[j] + dist_shared[i] - d) *
+                                                                          (dist_shared_2[j] + dist_shared[i] - d) >
+                                                                          3.0f * dist_shared_2[j] * dist_shared[i])
 #endif
                 {
                     if (threadIdx.x == 0) {
@@ -2396,6 +2450,12 @@ The main steps are as follows:
                 graph[blockIdx.x * K + i] = (i < new_nei_num) ? min(id_shared_2[i], ~id_shared_2[i]) : 0xffff'ffff;
             }
             nei_dist[blockIdx.x * K + i] = (i < new_nei_num) ? dist_shared_2[i] : FLT_MAX;
+        }
+        bitonic_sort(new_nei_num, id_shared_2, block);
+        for (unsigned i = tid; i < new_nei_num - 1; i += block.size()) {
+            if (min(~id_shared_2[i], id_shared_2[i]) == min(~id_shared_2[i + 1], id_shared_2[i + 1])) {
+                printf("$");
+            }
         }
     }
 
@@ -2506,12 +2566,13 @@ The main steps are as follows:
                 float d = to_ins_power + data_power[inserted] -
                           2.0f * warp_ip_dist(threadIdx.x, dim, vec_shared, data + dim * inserted);
 #ifdef SIMPLE_RNG
+#pragma message("using simple rng")
                 if (d < dist_shared[i])
 #else
-                if (d < (dist_shared_2[j] + dist_shared[i]) / 2.0f || d < (dist_shared_2[j] + dist_shared[i]) &&
-                                                                      (dist_shared_2[j] + dist_shared[i] - d) *
-                                                                      (dist_shared_2[j] + dist_shared[i] - d) >
-                                                                      3.0f * dist_shared_2[j] * dist_shared[i])
+                    if (d < (dist_shared_2[j] + dist_shared[i]) / 2.0f || d < (dist_shared_2[j] + dist_shared[i]) &&
+                                                                          (dist_shared_2[j] + dist_shared[i] - d) *
+                                                                          (dist_shared_2[j] + dist_shared[i] - d) >
+                                                                          3.0f * dist_shared_2[j] * dist_shared[i])
 #endif
                 {
                     if (threadIdx.x == 0) {
@@ -2538,6 +2599,12 @@ The main steps are as follows:
         for (unsigned i = tid; i < K; i += block.size()) {
             graph[blockIdx.x * K + i] = (i < new_nei_num) ? id_shared_2[i] : 0xffff'ffff;
             nei_dist[blockIdx.x * K + i] = (i < new_nei_num) ? dist_shared_2[i] : FLT_MAX;
+        }
+        bitonic_sort(new_nei_num, id_shared_2, block);
+        for (unsigned i = tid; i < new_nei_num - 1; i += block.size()) {
+            if (min(~id_shared_2[i], id_shared_2[i]) == min(~id_shared_2[i + 1], id_shared_2[i + 1])) {
+                printf("$");
+            }
         }
     }
 
@@ -3340,18 +3407,6 @@ The main steps are as follows:
         CHECK_CUDA_RETURN_CODE(cudaGetLastError());
     }
 
-//    void GNNDescent::nsgPruningBiased(const unsigned int *eps) {
-//        CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_id));
-//        unsigned *reverse_id_dev;
-//        unsigned *reverse_num_dev;
-//        float *reverse_distance_dev;
-//        cudaMalloc((void **) &reverse_id_dev, sizeof(unsigned) * RESERVENUM * points_num);
-//        cudaMalloc((void **) &reverse_num_dev, sizeof(unsigned) * points_num);
-//        cudaMalloc((void **) &reverse_distance_dev, sizeof(float) * RESERVENUM * points_num);
-//        find_path_biased<<<points_num, dim3(32, 2)>>>(out_degree, dim, eps_dev, graph_dev, data_power_dev, data_dev,
-//                                               path_id_dev, path_distance_dev);
-//    }
-
     void GNNDescent::nsgPruning(const unsigned *eps, unsigned times, bool async, bool is_make_ext) {
         if (needSyncNsgPruning) {
             nsgPruningSync();
@@ -3415,7 +3470,14 @@ The main steps are as follows:
                                                                reverse_distance_dev, reverse_num_dev, data_dev,
                                                                data_power_dev, alphas_dev);
         } else {
-            rng_update_increamental<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev,
+            // rng_update_increamental<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev,
+            //                                                                 nei_distance_dev,
+            //                                                                 reverse_id_dev,
+            //                                                                 reverse_distance_dev, reverse_num_dev,
+            //                                                                 data_dev,
+            //                                                                 data_power_dev);
+
+            rng_update_from_scratch<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev,
                                                                             nei_distance_dev,
                                                                             reverse_id_dev,
                                                                             reverse_distance_dev, reverse_num_dev,
@@ -3427,10 +3489,16 @@ The main steps are as follows:
                 cudaMemcpyAsync(eps_dev, eps, sizeof(unsigned) * points_num, cudaMemcpyHostToDevice, stream)
         );
         // nsg pruning
+//        CUDA_SYNC_STREAM(stream);
+//        CHECK_CUDA_RETURN_CODE(cudaGetLastError());
         for (unsigned it = 0; it < times; ++it) {
-//            fill<unsigned><<<2 * prop.multiProcessorCount, 1024, 0, stream>>>(points_num, 123742, eps_dev);
+//            CUDA_SYNC_STREAM(stream);
+//            CHECK_CUDA_RETURN_CODE(cudaGetLastError());
             find_path<<<points_num, dim3(32, 2)>>>(out_degree, dim, eps_dev, graph_dev, data_power_dev, data_dev,
                                                    path_id_dev, path_distance_dev);
+
+//            CUDA_SYNC_STREAM(stream);
+//            CHECK_CUDA_RETURN_CODE(cudaGetLastError());
             CHECK_CUDA_RETURN_CODE(cudaMemsetAsync(reverse_num_dev, 0, sizeof(unsigned) * points_num, stream));
             for (int i = MAX_PATH_L - 1; i >= 0; --i) {
                 path_to_reverse_candidates<<<2 * prop.multiProcessorCount, 1024, 0, stream>>>(i, points_num,
@@ -3446,11 +3514,17 @@ The main steps are as follows:
                                                                    reverse_num_dev,
                                                                    data_dev, data_power_dev, alphas_dev);
             } else {
-                rng_update_increamental<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev,
+                // rng_update_increamental<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev,
+                //                                                                 nei_distance_dev,
+                //                                                                 reverse_id_dev, reverse_distance_dev,
+                //                                                                 reverse_num_dev,
+                //                                                                 data_dev, data_power_dev);
+                rng_update_from_scratch<<<points_num, dim3(32, 2), 0, stream>>>(out_degree, dim, graph_dev,
                                                                                 nei_distance_dev,
-                                                                                reverse_id_dev, reverse_distance_dev,
-                                                                                reverse_num_dev,
-                                                                                data_dev, data_power_dev);
+                                                                                reverse_id_dev,
+                                                                                reverse_distance_dev, reverse_num_dev,
+                                                                                data_dev,
+                                                                                data_power_dev);
             }
         }
         if (is_make_ext) {

@@ -38,7 +38,7 @@ endif()
 set(CMAKE_CUDA_FLAGS_DEBUG "${CMAKE_CUDA_FLAGS_DEBUG} --ptxas-options=-v")
 
 # set(CMAKE_CUDA_FLAGS_RELWITHDEBINFO "-lineinfo -O2")
-set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -g -O2")
+#set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -g -O2")
 set(CMAKE_NVCC_FLAGS_DEBUG "${CMAKE_NVCC_FLAGS_DEBUG} -lineinfo -g -O2")
 
 link_libraries(numa)

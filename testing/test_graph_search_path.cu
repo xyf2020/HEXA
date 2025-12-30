@@ -1,6 +1,7 @@
 //
 // Created by xuyifei on 25-9-15.
 //
+
 #include <omp.h>
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
@@ -21,8 +22,9 @@
 #include "gnn_descent.cuh"
 #include "kmeans.cuh"
 
-//#define DISTURB
-//#define TAGORE
+
+#define DISTURB
+#define TAGORE
 
 using std::vector, std::string;
 using namespace nvcuda;
@@ -47,9 +49,11 @@ void build(const string &nnFilename, int dim, int n, const float *data) {
     std::cout << "start build graph" << std::endl;
     timer.start();
     gnn_descent::GNNDescent gnnDescent(m, n, dim, 0, data);
-    gnnDescent.buildGraph(10);
+    gnnDescent.buildGraph(15);
     vector<unsigned> eps(n);
-    std::fill(eps.begin(), eps.end(), 123742);
+    // 123742 sift1m
+//    419288 deep1m
+    std::fill(eps.begin(), eps.end(), 419288);
     gnnDescent.nsgPruning(eps.data(), 2, false, false);
     gnnDescent.getOffsetIndexedGraph(flattenedGraph, offset.data(), 0);
     timer.stop();
@@ -83,15 +87,21 @@ void build(const string &nnFilename, int dim, int n, const float *data) {
 
 int main() {
     constexpr unsigned efSearch = 50;
-    string baseFilename = "/home/xuyifei/ann_data/sift1m/base.fbin";
+    string baseFilename="/home/xuyifei/ann_data/deep1m/deep1m_base.fbin";
+//    string baseFilename = "/home/xuyifei/ann_data/sift1m/base.fbin";
+#ifndef DISTURB
     string queryFilename = "/data1/xuyifei/ann_data/sift1m/sift1m_query.fbin";
     string gtFilename = "/data1/xuyifei/ann_data/sift1m/sift1m_groundtruth.ibin";
-#ifdef TAGORE
-    string nnFilename = "/home/xuyifei/projects/Tagore/build/index.data";
-#else
-    string nnFilename = "/home/xuyifei/projects/bi_index/test_data/tmp_graph_sift1m.bin";
 #endif
-    string extNbFilename = "/home/xuyifei/projects/bi_index/test_data/sift1m_exact_nn_dists.fbin";
+#ifdef TAGORE
+    string nnFilename="/home/xuyifei/projects/Tagore/nsg_graph_deep1m.bin";
+//    string nnFilename = "/home/xuyifei/projects/Tagore/build/index.data";
+#else
+//    string nnFilename = "/home/xuyifei/projects/bi_index/test_data/tmp_graph_sift1m.bin";
+    string nnFilename = "/home/xuyifei/projects/bi_index/test_data/tmp_graph_deep1m.bin";
+#endif
+    string extNbFilename="/home/xuyifei/projects/bi_index/test_data/deep1m_exact_nn_dists.fbin";
+//    string extNbFilename = "/home/xuyifei/projects/bi_index/test_data/sift1m_exact_nn_dists.fbin";
     int dim, n;
     FileVectorReader<float> reader(baseFilename);
     dim = reader.getDim();
@@ -131,7 +141,7 @@ int main() {
     }
 #endif
 #ifndef TAGORE
-    //    build(nnFilename, dim, n, data.data());
+    build(nnFilename, dim, n, data.data());
 #endif
     int m = 0;
     vector<int> adj;
@@ -143,10 +153,12 @@ int main() {
         in.read((char *) (&m), 4);
         in.read((char *) (&ep_point), 4);
         std::cout << "m: " << m << ", ep: " << ep_point << ", n:" << n << std::endl;
+        size_t ne=0;
         adj.resize((size_t) m * n, -1);
         for (unsigned i = 0; i < n; ++i) {
             unsigned t;
             in.read((char *) (&t), 4);
+            ne+=t;
             in.read((char *) (adj.data() + i * m), t * 4);
         }
         unsigned t;
@@ -154,7 +166,7 @@ int main() {
         if (!in.eof()) {
             std::cout << "Err" << std::endl;
         } else {
-            std::cout << "read done" << std::endl;
+            std::cout << "read done, average out degree: "<<(double)ne/n << std::endl;
         }
     }
 #else
@@ -253,53 +265,53 @@ int main() {
 #ifdef DISTURB
         pathLength.resize(n);
         dist_cnt.resize(n);
+#ifdef TAGORE
+        for (unsigned _efSearch: {40,50})
+#else
+        for (unsigned _efSearch: {1,2,3,4,5,7,10,15,20,30})
+#endif
+        {
 #pragma omp parallel for num_threads(28) schedule(dynamic, 50)
-        for (int i = 0; i < n; ++i) {
-            vector<int> path;
-            vector<int> cur_eps;
-            cur_eps.emplace_back(ep_point);
-            std::mt19937 engin(i * n + i);
-            std::uniform_real_distribution<float> rd(-1.0f, 1.0f);
-            vector<float> vq(dim);
-            float len = 0;
-            for (unsigned j = 0; j < dim; ++j) {
-                vq[j] = rd(engin);
-                len += vq[j] * vq[j];
-            }
-            std::uniform_real_distribution<float> rd1(0.1f, 0.225f);
-            len = std::sqrt(rd1(engin) * dist_to_nn[i] / len);
-            for (unsigned j = 0; j < dim; ++j) {
-                vq[j] = len * vq[j] + data[(size_t) i * dim + j];
-            }
-            auto _d = GraphSearcher::beamSearchGetPath<float, float, DistanceType::l2>(efSearch, m, n, dim, cur_eps, i,
-                                                                                       adj, path, data.data(),
-                                                                                       vq.data());
+            for (int i = 0; i < n; ++i) {
+                vector<int> path;
+                vector<int> cur_eps;
+                cur_eps.emplace_back(ep_point);
+                std::mt19937 engin(i * n + i);
+                std::uniform_real_distribution<float> rd(-1.0f, 1.0f);
+                vector<float> vq(dim);
+                float len = 0;
+                for (unsigned j = 0; j < dim; ++j) {
+                    vq[j] = rd(engin);
+                    len += vq[j] * vq[j];
+                }
+                std::uniform_real_distribution<float> rd1(0.1f, 0.225f);
+                len = std::sqrt(rd1(engin) * dist_to_nn[i] / len);
+                for (unsigned j = 0; j < dim; ++j) {
+                    vq[j] = len * vq[j] + data[(size_t) i * dim + j];
+                }
+                auto _d = GraphSearcher::beamSearchGetPath<float, float, DistanceType::l2>(_efSearch, m, n, dim, cur_eps,
+                                                                                           i,
+                                                                                           adj, path, data.data(),
+                                                                                           vq.data());
 
-            pathLength[i] = ((int) path.size()) - 1;
-            dist_cnt[i] = _d;
-        }
-         for (unsigned i = 1; i < n; i *= 10) {
-            unsigned unreach = 0;
-            unsigned c = 0;
-            size_t l = 0;
-            size_t td = 0;
-            for (unsigned j = i - 1; j < i * 10; ++j) {
-                if (pathLength[j] == -1) {
-                    ++unreach;
-                } else {
-                    ++c;
-                    td += dist_cnt[j];
-                    l += pathLength[j];
+                pathLength[i] = ((int) path.size()) - 1;
+                dist_cnt[i] = _d;
+            }
+            size_t hit=0,tc=0;
+            for(unsigned i=0;i<n;++i){
+                if(pathLength[i]>0){
+                    ++hit;
+                    tc+=dist_cnt[i];
                 }
             }
-            std::cout << "(" << (double) l / c << ", " << (double) unreach / (i * 9) << ", " << (double) td / c
-                      << "), ";
+            std::cout<<"efSearch: "<<_efSearch<<", recall: "<<(double)hit/n<<", average dist: "<<(double)tc/hit<<std::endl;
         }
+
 #else
 #ifdef TAGORE
-        for (unsigned _efSearch: {1, 2, 3, 5, 10, 20, 30, 40, 50, 60, 70, 80, 100})
+        for (unsigned _efSearch: {1, 2, 3, 5, 10, 20, 30, 40, 50, 60, 70, 80, 100,110,120,130,140,150,160,170,180,190,200})
 #else
-            for(unsigned _efSearch:{1,2,3,4,5,10,20,30,40,50,60,70})
+            for(unsigned _efSearch:{1,5,10,20,30,40,50,60,70,80,90,100,120,130,140,150,160})
 #endif
         {
             pathLength.clear();

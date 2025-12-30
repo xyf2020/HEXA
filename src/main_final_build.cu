@@ -31,14 +31,21 @@ vector<unsigned> parse_dev_list(const string &s) {
     return devs;
 }
 
-bool parse_triple(const string &s, unsigned &K, unsigned &efSearch, unsigned &glook) {
+bool parse_triple(const string &s, unsigned &K, unsigned &efSearch, unsigned &glook, unsigned &reach_limit) {
     size_t pos1 = s.find(',');
-    size_t pos2 = s.find(',', pos1 + 1);
+    size_t pos2 = (pos1 == string::npos) ? string::npos : s.find(',', pos1 + 1);
     if (pos1 == string::npos || pos2 == string::npos) return false;
     try {
         K = std::stoul(s.substr(0, pos1));
         efSearch = std::stoul(s.substr(pos1 + 1, pos2 - pos1 - 1));
-        glook = std::stoul(s.substr(pos2 + 1));
+        size_t pos3 = s.find(',', pos2 + 1);
+        if (pos3 == string::npos) {
+            glook = std::stoul(s.substr(pos2 + 1));
+            reach_limit = 0;
+        } else {
+            glook = std::stoul(s.substr(pos2 + 1, pos3 - pos2 - 1));
+            reach_limit = std::stoul(s.substr(pos3 + 1));
+        }
     } catch (...) {
         return false;
     }
@@ -49,7 +56,7 @@ template<typename vec_t, typename res_t, DistanceType distType>
 void
 do_search(const string &dataFilename, const string &indexFilename, const string &queryFilename,
           const string &gtFilename,
-          const vector<std::tuple<unsigned, unsigned, unsigned>> &triples) {
+          const vector<std::tuple<unsigned, unsigned, unsigned, unsigned>> &triples) {
     unsigned nq, dim;
     vec_t *queryVecs;
     {
@@ -86,10 +93,10 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
         auto fs = (size_t) in.tellg();
         if (fs == 8 + 8ull * nq * mk) {
             evaluator = std::make_unique<RecallDistEvaluator<res_t>>(gtFilename);
-        } else if(fs == 8 + 4ull * nq * mk) {
-            evaluator=std::make_unique<RecallEvaluator>(gtFilename);
-        }else {
-                std::cerr<<"Wrong gt file size"<<std::endl;
+        } else if (fs == 8 + 4ull * nq * mk) {
+            evaluator = std::make_unique<RecallEvaluator>(gtFilename);
+        } else {
+            std::cerr << "Wrong gt file size" << std::endl;
         }
     }
     {// warm up
@@ -97,6 +104,7 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
         unsigned K = std::get<0>(t);
         unsigned efSearch = std::get<1>(t);
         unsigned glook = std::get<2>(t);
+        unsigned reach_limit = std::get<3>(t);
         vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
                 nq);
         for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
@@ -105,7 +113,7 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
 #pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread) schedule(dynamic, 1)
         for (int iq = 0; iq < nq; ++iq) {
             __builtin_prefetch(queryVecs + iq * dim, 0, 3);
-            indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq]);
+            indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq], reach_limit);
         }
         timer.stop();
     }
@@ -113,6 +121,7 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
         unsigned K = std::get<0>(t);
         unsigned efSearch = std::get<1>(t);
         unsigned glook = std::get<2>(t);
+        unsigned reach_limit = std::get<3>(t);
         {
             vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
                     nq);
@@ -122,7 +131,7 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
 #pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread) schedule(dynamic, 1)
             for (int iq = 0; iq < nq; ++iq) {
                 __builtin_prefetch(queryVecs + iq * dim, 0, 3);
-                indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq]);
+                indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq], reach_limit);
             }
             timer.stop();
 
@@ -134,8 +143,11 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
                     ans[iq].emplace_back(e.second);
                 });
             }
-            std::cout << "Graph search. efSearch: " << efSearch << ", glook: " << glook << ", time: "
-                      << timer.formatted_time()
+            std::cout << "Graph search. efSearch: " << efSearch << ", glook: " << glook;
+            if (reach_limit) {
+                std::cout << ", reach_limit: " << reach_limit;
+            }
+            std::cout << ", time: " << timer.formatted_time()
                       << ", QPS: " << (double) nq / timer.elapsed_seconds() << ", ";
             evaluator->evaluate(K, ans, omp_get_max_threads(), nullptr, false);
             std::cout << std::endl;
@@ -147,23 +159,28 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
         unsigned K = std::get<0>(t);
         unsigned efSearch = std::get<1>(t);
         unsigned glook = std::get<2>(t);
+        unsigned reach_limit = std::get<3>(t);
         auto plook = glook * 5;
         vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
                 nq);
         for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
+        // std::cout<<"start warm up for postlist search, threads: "<<omp_get_num_procs()<<std::endl;
         Timer timer;
         timer.start();
 #pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
         for (int iq = 0; iq < nq; ++iq) {
             __builtin_prefetch(queryVecs + iq * dim, 0, 3);
-            indexSearcher.postlistGraphSearch(queryVecs + iq * dim, K, glook, plook, efSearch, res_list[iq]);
+            indexSearcher.postlistGraphSearch(queryVecs + iq * dim, K, glook, plook, efSearch, res_list[iq],
+                                              reach_limit);
         }
         timer.stop();
+        // std::cout<<"warm up done, start searching"<<std::endl;
     }
     for (const auto &t: triples) {
         unsigned K = std::get<0>(t);
         unsigned efSearch = std::get<1>(t);
         unsigned glook = std::get<2>(t);
+        unsigned reach_limit = std::get<3>(t);
         {
             vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
                     nq);
@@ -174,7 +191,8 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
 #pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
             for (int iq = 0; iq < nq; ++iq) {
                 __builtin_prefetch(queryVecs + iq * dim, 0, 3);
-                indexSearcher.postlistGraphSearch(queryVecs + iq * dim, K, glook, plook, efSearch, res_list[iq]);
+                indexSearcher.postlistGraphSearch(queryVecs + iq * dim, K, glook, plook, efSearch, res_list[iq],
+                                                  reach_limit);
             }
             timer.stop();
 
@@ -186,9 +204,12 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
                     ans[iq].emplace_back(e.second);
                 });
             }
-            std::cout << "Postlist_graph search. efSearch: " << efSearch << ", glook: " << glook << ", time: "
-                      << timer.formatted_time()
-                      << ", QPS: " << (double) nq / timer.elapsed_seconds() << ", ";
+            std::cout << "Postlist_graph search. efSearch: " << efSearch << ", glook: " << glook;
+            if (reach_limit) {
+                std::cout << ", reach_limit: " << reach_limit;
+            }
+            std::cout << ", time: " << timer.formatted_time() << ", QPS: " << (double) nq / timer.elapsed_seconds()
+                      << ", ";
             evaluator->evaluate(K, ans, omp_get_max_threads(), nullptr, false);
             std::cout << std::endl;
         }
@@ -212,7 +233,8 @@ int main(int argc, char *argv[]) {
             ("out-degree", po::value<unsigned>()->required(), "Out degree (positive integer)")
             ("dev-list", po::value<string>()->default_value("0,1,2,3"),
              "Comma-separated list of device indices (e.g., 0,1,2; default: 0,1,2,3)")
-             ("limit-n", po::value<unsigned>()->default_value(0), "Limit number of vectors to build (default: 0, all)");
+            ("limit-n", po::value<unsigned>()->default_value(0),
+             "Limit number of vectors to build (default: 0, all)");
     po::options_description search_desc("Search options");
     search_desc.add_options()
             ("data", po::value<string>()->required(), "Path to data file")
@@ -222,7 +244,7 @@ int main(int argc, char *argv[]) {
             ("vec-type", po::value<string>()->required(), "Vector type (only 'float' supported)")
             ("dist-type", po::value<string>()->required(), "distance type: ('l2' and 'cosine')")
             ("triple", po::value<vector<string>>()->required(),
-             "Search triple (K,efSearch,glook), can specify multiple times");
+             "Search triple (K,efSearch,glook[,reach_limit]), can specify multiple times");
     po::options_description compress_desc("Compress options");
     compress_desc.add_options()
             ("index", po::value<string>()->required(), "Path to index file")
@@ -320,14 +342,15 @@ int main(int argc, char *argv[]) {
         string queryFilename = vm["query"].as<string>();
         string gtFilename = vm["gt"].as<string>();
         vector<string> triple_strs = vm["triple"].as<vector<string>>();
-        vector<std::tuple<unsigned, unsigned, unsigned>> triples;
+        vector<std::tuple<unsigned, unsigned, unsigned, unsigned>> triples;
         for (const auto &s: triple_strs) {
-            unsigned K, efSearch, glook;
-            if (!parse_triple(s, K, efSearch, glook)) {
-                std::cerr << "Error: Invalid triple format: " << s << " (should be K,efSearch,glook)\n";
+            unsigned K, efSearch, glook, reach_limit;
+            if (!parse_triple(s, K, efSearch, glook, reach_limit)) {
+                std::cerr << "Error: Invalid triple format: " << s
+                          << " (should be K,efSearch,glook[,reach_limit])\n";
                 return 1;
             }
-            triples.emplace_back(K, efSearch, glook);
+            triples.emplace_back(K, efSearch, glook, reach_limit);
         }
         // 使用统一解析，避免手写字符串比较失误
         DistanceType distType = getDistanceType(vm["dist-type"].as<string>());

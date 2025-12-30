@@ -3,12 +3,12 @@ import os
 from tqdm import tqdm
 import multiprocessing as mp
 
-baseFilename="/home/xuyifei/ann_data/deep1b/base.1B.fbin"
-queryFilename="/home/xuyifei/ann_data/deep1b/query.public.10K.fbin"
-gtFilename="/home/xuyifei/ann_data/deep500m/groundtruth.bin"
-gtDistFilename="/home/xuyifei/ann_data/deep500m/groundtruth_distance.bin"
+baseFilename="/data1/xuyifei/ann_data/ssnpp500m/ssnpp500m_base.u8bin"
+queryFilename="/data1/xuyifei/ann_data/ssnpp500m/ssnpp500m_query10k.bin"
+gtFilename="/data1/xuyifei/ann_data/ssnpp500m/ssnpp500m_10k_groundtruth.bin"
+gtDistFilename="/data1/xuyifei/ann_data/ssnpp500m/ssnpp500m_10k_groundtruth_distance.bin"
 dist_type="l2"
-vec_type="float"
+vec_type="uint8"
 
 def read_header(path):
     with open(path, "rb") as f:

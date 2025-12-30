@@ -120,7 +120,7 @@ namespace final_ns {
 
     template<typename vec_t, typename res_t, DistanceType distanceType>
     class IndexSearcher {
-        static constexpr float eta=1.0f;
+        static constexpr float eta=0.0f;
     public:
         IndexSearcher(const string &dataFilename, const string &indexFilename);
 
@@ -160,10 +160,10 @@ namespace final_ns {
 //                            std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans);
 
         void postlistGraphSearch(const vec_t *query, unsigned int K, unsigned gLook, unsigned pLook, unsigned efSearch,
-                                 std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans);
+                                 std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,unsigned reach_limit=0);
 
         void graphSearch(const vec_t *query, unsigned int K, unsigned efSearch, unsigned gLook,
-                         std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans);
+                         std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,unsigned reach_limit=0);
 
     protected:
         int is_compressed;
@@ -213,11 +213,18 @@ namespace final_ns {
 
         template<bool is_compressed>
         void _postlistGraphSearch(const vec_t *query, unsigned int K, unsigned gLook, unsigned pLook, unsigned efSearch,
-                                  std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans);
+                                  std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,unsigned reach_limit=0);
+        template<bool is_compressed>
+        void _postlistGraphSearchLargeLimit(const vec_t *query, unsigned int K, unsigned gLook, unsigned pLook, unsigned efSearch,
+                                  std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,unsigned reach_limit=0);
 
         template<bool is_compressed>
         void _graphSearch(const vec_t *query, unsigned int K, unsigned efSearch, unsigned gLook,
-                          std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans);
+                          std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,unsigned reach_limit=0);
+
+        template<bool is_compressed>
+        void _graphSearchLargeLimit(const vec_t *query, unsigned int K, unsigned efSearch, unsigned gLook,
+                          std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,unsigned reach_limit=0);
 
         // 调用的时候首先在函数外部解析第一个邻居，然后把剩下的编码传入
         inline void decode(unsigned start, const unsigned *codes, unsigned n_nb, vector<unsigned> &nb_list,
