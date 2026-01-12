@@ -91,34 +91,39 @@ ax2_max = max(faiss_time) * 1.03
 ax2_min = 0
 
 # 3. Create canvas and dual y-axis
-fig, ax1 = plt.subplots(figsize=(10, 6))
+fig, ax1 = plt.subplots(figsize=(5.6, 3.8))
 ax2 = ax1.twinx()
 
 # 4. Draw stacked bar chart (left y-axis ax1)
-rects1 = ax1.bar(x, assign_data, width, label='assign', color='#1f77b4')
-rects2 = ax1.bar(x, build_graph_data, width, bottom=assign_data, label='build graph', color='#ff7f0e')
+rects1 = ax1.bar(x, assign_data, width, label='Vector Partition', color='#1f77b4')
+rects2 = ax1.bar(x, build_graph_data, width, bottom=assign_data, label='Graph Construction', color='#ff7f0e')
 
 # 5. Draw FAISS line chart (right y-axis ax2)
-line = ax2.plot(faiss_x, faiss_time, color='#2ca02c', marker='o', linewidth=2, markersize=8, label='FAISS Build Time')
+line = ax2.plot(faiss_x, faiss_time, color='#2ca02c', marker='o', linewidth=2, markersize=8, label='HNSW Construction Time')
 
 # 6. Set left y-axis (ax1) style + range
 ax1.set_xticks(x)
+ax1.set_xlabel('Number of Vectors', fontsize=12)
 ax1.set_xticklabels(x_labels, fontsize=12)
 # 左侧y轴标题改为黑色
-ax1.set_ylabel('Time (sec)', fontsize=12, color='black')
+ax1.set_ylabel('\\myMethod Construction Time (sec)', fontsize=12, color='black')
 # 左侧y轴刻度文字改为黑色
 ax1.tick_params(axis='y', labelcolor='black')
 ax1.set_ylim(ax1_min, ax1_max)
-ax1.set_title('Time Comparison (Custom Method vs FAISS Method)', fontsize=14, pad=15)
+ax1.set_yticks([0,1000, 2000,3000,4000])
+ax1.set_yticklabels([0,1000,2000,3000,4000])
+# ax1.set_title('Time Comparison (Custom Method vs FAISS Method)', fontsize=14, pad=15)
 
 # 7. Set right y-axis (ax2) style + range
 # 右侧y轴标题改为折线同款绿色（#2ca02c）
-ax2.set_ylabel('FAISS Build Time (sec)', fontsize=12, color='#2ca02c')
+ax2.set_ylabel('FAISS Construction Time (sec)', fontsize=12, color='#2ca02c')
 # 右侧y轴刻度文字改为同款绿色
 ax2.tick_params(axis='y', labelcolor='#2ca02c',which='both',color='#2ca02c')
 ax2.spines['right'].set_color('#2ca02c')
 # 取消科学计数法：删除/注释掉之前的ticklabel_format配置行
 ax2.set_ylim(ax2_min, ax2_max)
+ax2.set_yticks([0,5e4, 1e5])
+ax2.set_yticklabels(['0','$5e4$', '$1e5$'])
 
 # 8. Label total time on top of bars
 for i, total in enumerate(total_data):

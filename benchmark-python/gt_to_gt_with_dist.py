@@ -3,10 +3,10 @@ import os
 from tqdm import tqdm
 import multiprocessing as mp
 
-baseFilename="/data1/xuyifei/ann_data/ssnpp500m/ssnpp500m_base.u8bin"
-queryFilename="/data1/xuyifei/ann_data/ssnpp500m/ssnpp500m_query10k.bin"
-gtFilename="/data1/xuyifei/ann_data/ssnpp500m/ssnpp500m_10k_groundtruth.bin"
-gtDistFilename="/data1/xuyifei/ann_data/ssnpp500m/ssnpp500m_10k_groundtruth_distance.bin"
+baseFilename="/data1/xuyifei/ann_data/sift1b/base.1B.u8bin"
+queryFilename="/data1/xuyifei/ann_data/sift1b/synth_query.10K.u8bin"
+gtFilename="/data1/xuyifei/ann_data/sift1b/synth_groundtruth.bin"
+gtDistFilename="/data1/xuyifei/ann_data/sift1b/synth_groundtruth_distance.bin"
 dist_type="l2"
 vec_type="uint8"
 

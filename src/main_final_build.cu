@@ -217,6 +217,30 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
     free(queryVecs);
 }
 
+template<typename vec_t, typename res_t, DistanceType distType>
+void doOptimize(const vector<std::pair<unsigned, final_ns::SearchSpace>> &parameters, const string &queryFilename,
+                const string &gtFilename, const string &indexFilename, const string &baseFilename) {
+    final_ns::ParameterOptimizer<vec_t, res_t, distType> optimizer(baseFilename, indexFilename, queryFilename,
+                                                                   gtFilename);
+    for (unsigned ig = 0; ig < parameters.size(); ++ig) {
+        unsigned K = parameters[ig].first;
+        const final_ns::SearchSpace &space = parameters[ig].second;
+        std::cout << "K: " << K << std::endl;
+        std::cout << "efSearch: ";
+        for (auto v: space.efSearchList) std::cout << v << " ";
+        std::cout << std::endl;
+        std::cout << "lookGraph: ";
+        for (auto v: space.lookGraphList) std::cout << v << " ";
+        std::cout << std::endl;
+        std::cout << "reachLimit: ";
+        for (auto v: space.reachLimitList) std::cout << v << " ";
+        std::cout << std::endl;
+        vector<float> targetRecall = {0.8,0.85, 0.9,0.95,0.97,0.99};
+        vector<std::tuple<float,unsigned, unsigned, unsigned>> ans;
+        optimizer.findParameter(K, targetRecall, space, ans);
+    }
+}
+
 int main(int argc, char *argv[]) {
     omp_set_schedule(omp_sched_static, 0);
     po::options_description desc("Allowed optiona");
@@ -251,6 +275,23 @@ int main(int argc, char *argv[]) {
             ("out", po::value<string>()->required(), "Path to compressed file")
             ("dev-list", po::value<string>()->default_value("0,1,2,3"), "Comma-separated list of device indices");
 
+    po::options_description optimize_desc("Optimize options");
+    optimize_desc.add_options()
+            ("data", po::value<string>()->required(), "Path to data file")
+            ("index", po::value<string>()->required(), "Path to index file")
+            ("query", po::value<string>()->required(), "Path to query file")
+            ("gt", po::value<string>()->required(), "Path to groundtruth file")
+            ("vec-type", po::value<string>()->required(), "Vector type (only 'float' supported)")
+            ("dist-type", po::value<string>()->required(), "distance type: ('l2' and 'cosine')");
+
+    po::options_description optimize_param_desc("Optimize parameter group");
+    optimize_param_desc.add_options()
+            ("param", "Parameter group separator")
+            ("K", po::value<unsigned>()->required(), "K value (single integer)")
+            ("efSearch", po::value<string>()->required(), "efSearch value(s)")
+            ("lookGraph", po::value<string>()->required(), "lookGraph value(s)")
+            ("reachLimit", po::value<string>()->required(), "reachLimit value(s)");
+
     // 全局帮助
     if (argc == 1 || (argc == 2 && (string(argv[1]) == "--help" || string(argv[1]) == "-h"))) {
         std::cout << "Usage:\n";
@@ -260,6 +301,9 @@ int main(int argc, char *argv[]) {
         std::cout << search_desc << "\n";
         std::cout << "  " << argv[0] << " compress [options]\n";
         std::cout << compress_desc << "\n";
+        std::cout << "  " << argv[0] << " optimize [options] --param [group_options] ...\n";
+        std::cout << optimize_desc << "\n";
+        std::cout << optimize_param_desc << "\n";
         return 0;
     }
 
@@ -394,11 +438,103 @@ int main(int argc, char *argv[]) {
             timer2.stop();
             std::cout << "Compressor saveIndex time: " << timer2.formatted_time() << std::endl;
         }
+    } else if (subcommand == "optimize") {
+        vector<string> global_args;
+        vector<vector<string>> param_groups;
+        vector<string> current_group;
+
+        bool in_group = false;
+        for (const auto &arg: subargs) {
+            if (arg == "--param") {
+                if (in_group) {
+                    param_groups.push_back(current_group);
+                    current_group.clear();
+                } else {
+                    in_group = true;
+                }
+            } else {
+                if (in_group) {
+                    current_group.push_back(arg);
+                } else {
+                    global_args.push_back(arg);
+                }
+            }
+        }
+        if (in_group && !current_group.empty()) {
+            param_groups.push_back(current_group);
+        } else if (!in_group && !global_args.empty()) {
+            // Case where no --param is present?
+            // "optimize" requires groups.
+        }
+
+        // Parse global args
+        po::store(po::command_line_parser(global_args).options(optimize_desc).run(), vm);
+        po::notify(vm);
+
+        string dataFilename = vm["data"].as<string>();
+        string indexFilename = vm["index"].as<string>();
+        string queryFilename = vm["query"].as<string>();
+        string gtFilename = vm["gt"].as<string>();
+        string vec_type = vm["vec-type"].as<string>();
+        DistanceType distType;
+        if (vm["dist-type"].as<string>() == "l2") {
+            distType = DistanceType::l2;
+        } else if (vm["dist-type"].as<string>() == "cosine") {
+            distType = DistanceType::cosine;
+        } else {
+            std::cerr << "wrong distance type" << std::endl;
+            return 1;
+        }
+
+        std::cout << "Optimize parameters. Data: " << dataFilename << ", Index: " << indexFilename << ", Query: "
+                  << queryFilename << ", GT: " << gtFilename << std::endl;
+        vector<std::pair<unsigned, final_ns::SearchSpace>> parameters;
+        for (size_t i = 0; i < param_groups.size(); ++i) {
+            po::variables_map vm_param;
+            try {
+                po::store(po::command_line_parser(param_groups[i]).options(optimize_param_desc).run(), vm_param);
+                po::notify(vm_param);
+            } catch (std::exception &e) {
+                std::cerr << "Error parsing group " << i << ": " << e.what() << std::endl;
+                return 1;
+            }
+
+            string efSearch_str = vm_param["efSearch"].as<string>();
+            string lookGraph_str = vm_param["lookGraph"].as<string>();
+            string reachLimit_str = vm_param["reachLimit"].as<string>();
+            unsigned K = vm_param["K"].as<unsigned>();
+
+            vector<unsigned> efSearch_list = parse_dev_list(efSearch_str);
+            vector<unsigned> lookGraph_list = parse_dev_list(lookGraph_str);
+            vector<unsigned> reachLimit_list = parse_dev_list(reachLimit_str);
+
+            // std::cout << "Group " << i << ":" << std::endl;
+            // std::cout << "  K: " << K << std::endl;
+            // std::cout << "  efSearch: ";
+            // for (auto v: efSearch_list) std::cout << v << " ";
+            // std::cout << std::endl;
+            // std::cout << "  lookGraph: "; for(auto v : lookGraph_list) std::cout << v << " "; std::cout << std::endl;
+            // std::cout << "  reachLimit: "; for(auto v : reachLimit_list) std::cout << v << " "; std::cout << std::endl;
+            parameters.push_back({K, {efSearch_list, lookGraph_list, reachLimit_list}});
+        }
+#define VECTOR_TYPE_RES_TYPE_DIST_TYPE_FUNC(name, vec_t, res_t, _distType) \
+        if((vec_type==(name)) && (distType==(_distType))){ \
+               doOptimize<vec_t,res_t,_distType>(parameters,queryFilename,gtFilename,indexFilename,dataFilename); \
+        } else
+
+#include "definition_list.h"
+
+#undef VECTOR_TYPE_RES_TYPE_DIST_TYPE_FUNC
+        {
+            std::cerr << "Error! wrong parameter base_vector_type" << std::endl;
+            return 1;
+        }
     } else {
         std::cerr << "Error: Unknown subcommand: " << subcommand << "\n";
         std::cerr << "Use 'build' or 'search' or 'compress'\n";
         return 1;
     }
+
 
 //    vector<unsigned> dev_list = {0, 1, 2, 3};
 //    string dataFilename = "/data1/xuyifei/ann_data/sift100m/base.fbin";

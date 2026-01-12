@@ -12,20 +12,22 @@
 #include <tuple>
 #include <numa.h>
 #include <sched.h>
+#include <cstdlib>
 #include "common_utils.h"
 #include "distance_utils.h"
+#include "evaluator.h"
 
 namespace final_ns {
     using std::string, std::vector;
     constexpr unsigned N_DIRECT_MAP = 12;
-    constexpr unsigned N_SECOND_MAP=4;
+    constexpr unsigned N_SECOND_MAP = 4;
     static_assert(N_DIRECT_MAP <= 16);
 // 如果当前HufNode不在直接映射数组中：
     // 如果is_leaf为1，表示已经走到了叶子节点，那么value就是实际的差分
     // 如果is_leaf为0，表示当前节点不是叶子，需要继续向下走。下一个bit如果是0，就走左孩子，反之走右孩子。左孩子就在当前节点的下一个
     struct HufNode {
         uint32_t is_leaf: 1;
-        uint32_t value_right:31;
+        uint32_t value_right: 31;
         // union {
         //     struct {
         //         uint32_t value: 31;
@@ -37,8 +39,8 @@ namespace final_ns {
     };
     struct HufDirectNode {
         uint64_t is_leaf: 1;
-        uint64_t consume_left:31;
-        uint64_t value_right:32;
+        uint64_t consume_left: 31;
+        uint64_t value_right: 32;
         // union {
         //     struct {
         //         uint64_t consume: 31;
@@ -55,7 +57,7 @@ namespace final_ns {
     class IndexBuilder {
     public:
         IndexBuilder(const string &dataFilename, unsigned nGraph, unsigned elePerPostList, unsigned out_degree,
-                     const vector<unsigned> &dev_list, float maxAlpha,unsigned limit_n=0);
+                     const vector<unsigned> &dev_list, float maxAlpha, unsigned limit_n = 0);
 
         ~IndexBuilder() {
         }
@@ -120,7 +122,7 @@ namespace final_ns {
 
     template<typename vec_t, typename res_t, DistanceType distanceType>
     class IndexSearcher {
-        static constexpr float eta=0.0f;
+        static constexpr float eta = 0.0f;
     public:
         IndexSearcher(const string &dataFilename, const string &indexFilename);
 
@@ -160,10 +162,12 @@ namespace final_ns {
 //                            std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans);
 
         void postlistGraphSearch(const vec_t *query, unsigned int K, unsigned gLook, unsigned pLook, unsigned efSearch,
-                                 std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,unsigned reach_limit=0);
+                                 std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,
+                                 unsigned reach_limit = 0);
 
         void graphSearch(const vec_t *query, unsigned int K, unsigned efSearch, unsigned gLook,
-                         std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,unsigned reach_limit=0);
+                         std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,
+                         unsigned reach_limit = 0);
 
     protected:
         int is_compressed;
@@ -213,18 +217,24 @@ namespace final_ns {
 
         template<bool is_compressed>
         void _postlistGraphSearch(const vec_t *query, unsigned int K, unsigned gLook, unsigned pLook, unsigned efSearch,
-                                  std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,unsigned reach_limit=0);
+                                  std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,
+                                  unsigned reach_limit = 0);
+
         template<bool is_compressed>
-        void _postlistGraphSearchLargeLimit(const vec_t *query, unsigned int K, unsigned gLook, unsigned pLook, unsigned efSearch,
-                                  std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,unsigned reach_limit=0);
+        void _postlistGraphSearchLargeLimit(const vec_t *query, unsigned int K, unsigned gLook, unsigned pLook,
+                                            unsigned efSearch,
+                                            std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,
+                                            unsigned reach_limit = 0);
 
         template<bool is_compressed>
         void _graphSearch(const vec_t *query, unsigned int K, unsigned efSearch, unsigned gLook,
-                          std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,unsigned reach_limit=0);
+                          std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,
+                          unsigned reach_limit = 0);
 
         template<bool is_compressed>
         void _graphSearchLargeLimit(const vec_t *query, unsigned int K, unsigned efSearch, unsigned gLook,
-                          std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,unsigned reach_limit=0);
+                                    std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,
+                                    unsigned reach_limit = 0);
 
         // 调用的时候首先在函数外部解析第一个邻居，然后把剩下的编码传入
         inline void decode(unsigned start, const unsigned *codes, unsigned n_nb, vector<unsigned> &nb_list,
@@ -291,6 +301,96 @@ namespace final_ns {
                 }
             }
         }
+    };
+
+        struct SearchSpace {
+            vector<unsigned> efSearchList;
+            vector<unsigned> lookGraphList;
+            vector<unsigned> reachLimitList;
+        };
+    template<typename vec_t, typename res_t, DistanceType distanceType>
+    class ParameterOptimizer : protected IndexSearcher<vec_t, res_t, distanceType> {
+    public:
+
+        ParameterOptimizer(const string &dataFilename, const string &indexFilename, const string &queryFilename,
+                           const string gtFilename) : IndexSearcher<vec_t, res_t, distanceType>(dataFilename,
+                                                                                                indexFilename) {
+            {
+                std::ifstream qf(queryFilename, std::ios::binary);
+                qf.read((char *) &nq, 4);
+                qf.read((char *) &dim, 4);
+                query = (vec_t *) std::aligned_alloc(64, nq * dim * sizeof(res_t));
+                qf.read((char *) query, nq * dim * sizeof(res_t));
+            }
+            size_t gtFSize = 0;
+            {
+                std::ifstream gtF(gtFilename, std::ios::binary);
+                unsigned t;
+                gtF.read((char *) &t, 4);
+                if (t != nq) {
+                    std::cerr << "nq not match: " << nq << " " << t << std::endl;
+                    nq = std::min(nq, t);
+                }
+                gtF.read((char *) &Kmax, 4);
+                gt = (int *) std::aligned_alloc(64, nq * Kmax * sizeof(int));
+                gtF.read((char *) gt, nq * Kmax * sizeof(int));
+                gtF.seekg(0, gtF.end);
+                gtFSize = gtF.tellg();
+            }
+            if (gtFSize == 8 + (4 + sizeof(res_t)) * nq * Kmax) {
+                evaluator = new RecallDistEvaluator<res_t>(gtFilename);
+            } else if (gtFSize == 8 + 4 * nq * Kmax) {
+                evaluator = new RecallEvaluator(gtFilename);
+            } else {
+                std::cerr << "Error file size: " << gtFilename << std::endl;
+                std::terminate();
+            }
+            std::cout<<"load data done"<<std::endl;
+        }
+
+        ~ParameterOptimizer() {
+            if (query) {
+                std::free(query);
+                query = 0;
+            }
+            if (gt) {
+                std::free(gt);
+                gt = 0;
+            }
+            if (evaluator) {
+                delete evaluator;
+                evaluator = 0;
+            }
+        }
+
+        // tuple: efSearch, lookGraph, reachLimit
+        void findParameter(unsigned K, const vector<float> &targetRecalls, const SearchSpace &searchSpace,
+                           vector<std::tuple<float,unsigned, unsigned, unsigned>> ans);
+
+        void save(const string &paramFilename);
+
+    protected:
+        unsigned dim, nq, Kmax;
+        vec_t *query;
+        int *gt;
+        RecallEvaluatorInterface *evaluator = 0;
+
+        struct State {
+            unsigned efSearchIdx, lookGraphIdx, reachLimitIdx;
+            float time, recall;
+
+            State() = default;
+
+            State(unsigned efSearchIdx, unsigned lookGraphIdx, unsigned reachLimitIdx)
+                    : efSearchIdx(efSearchIdx), lookGraphIdx(lookGraphIdx), reachLimitIdx(reachLimitIdx) {}
+
+            bool isValid(const SearchSpace &space) {
+                return efSearchIdx < space.efSearchList.size() && lookGraphIdx < space.lookGraphList.size() &&
+                       reachLimitIdx < space.reachLimitList.size();
+            }
+        };
+        // K (recall, efSearch, lookG, reachLimit)
+        vector<std::pair<unsigned,vector<std::tuple<float, unsigned int, unsigned int, unsigned int>>>> records;
     };
 }
 

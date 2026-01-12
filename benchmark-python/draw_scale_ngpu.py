@@ -8,13 +8,13 @@ build_time = [907, 457, 306, 233]
 inverse_time = 1 / np.array(build_time)
 
 # 2. 创建画布和双Y轴
-fig, ax1 = plt.subplots(figsize=(8, 5), dpi=100)
+fig, ax1 = plt.subplots(figsize=(5.6, 3.8), dpi=300)
 # 共享x轴，创建右侧y轴
 ax2 = ax1.twinx()
 
 # 3. 绘制左侧柱状图（build graph time）
 bar_color = '#1f77b4'
-bars = ax1.bar(nGPU, build_time, color=bar_color, width=0.5, label='Build Graph Time')
+bars = ax1.bar(nGPU, build_time, color=bar_color, width=0.5, label='Index Construction Time')
 # 给柱状图添加数值标签（保留）
 for bar in bars:
     height = bar.get_height()
@@ -24,20 +24,20 @@ for bar in bars:
 # 4. 绘制右侧折线图（1/build graph time）
 line_color = '#ff7f0e'
 line = ax2.plot(nGPU, inverse_time, color=line_color, marker='o', linewidth=2, 
-                markersize=6, label='1/Build Graph Time')
+                markersize=6, label='Index Construction Speed')
 # 移除折线图数值标签：删除/注释掉以下原有的数值标签绘制逻辑
 # for x, y in zip(nGPU, inverse_time):
 #     ax2.text(x, y + 0.0001, f'{y:.6f}', ha='center', va='bottom', fontsize=10)
 
 # 5. 设置坐标轴标签和标题
-ax1.set_xlabel('Number of GPU (nGPU)', fontsize=12, fontweight='bold')
-ax1.set_ylabel('Build Graph Time (sec)', fontsize=12, color=bar_color, fontweight='bold')
-ax2.set_ylabel('1/Build Graph Time (1/sec)', fontsize=12, color=line_color, fontweight='bold')
-plt.title('nGPU vs Build Graph Time & 1/Build Graph Time', fontsize=14, fontweight='bold')
+ax1.set_xlabel('Number of GPU', fontsize=12)
+ax1.set_ylabel('Index Construction Time (sec)', fontsize=12, color=bar_color)
+ax2.set_ylabel('Index Construction Speed (1/sec)', fontsize=12, color=line_color)
 
 # 6. 设置坐标轴刻度颜色和范围
-ax1.tick_params(axis='y', labelcolor=bar_color)
-ax2.tick_params(axis='y', labelcolor=line_color)
+ax1.tick_params(axis='y', labelcolor=bar_color,color=bar_color,which='both')
+ax2.tick_params(axis='y', labelcolor=line_color,color=line_color,which='both')
+
 # 设置x轴刻度为整数
 ax1.set_xticks(nGPU)
 
