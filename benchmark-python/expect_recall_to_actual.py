@@ -1,5 +1,6 @@
 import matplotlib.pyplot as plt
 
+plt.rcParams["font.size"] = 12
 # --- 1. 准备数据 ---
 # 第一组数据: Sift100m
 x_coords_sift = [0.8, 0.85, 0.87, 0.9, 0.92, 0.95, 0.97]
@@ -10,7 +11,7 @@ x_coords_deep = [0.8, 0.85, 0.87, 0.9, 0.92, 0.95, 0.97]
 y_coords_deep = [0.7636, 0.823, 0.8686, 0.8919, 0.9239, 0.9431, 0.9722]
 
 # --- 2. 创建图形并绘制 ---
-fig, ax = plt.subplots(figsize=(4.5, 4.2))
+fig, ax = plt.subplots(figsize=(4.4, 4.1))
 
 # 绘制第一组散点图 (Sift100m)
 ax.scatter(x=x_coords_sift, y=y_coords_sift, c='blue', s=100, alpha=0.7, label='SIFT100M')

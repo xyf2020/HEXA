@@ -22,27 +22,32 @@ tagore1_x = -np.log10(1 - tagore1_recall)
 mine2_x = -np.log10(1 - mine2_recall)
 tagore2_x = -np.log10(1 - tagore2_recall)
 
+mine1_dist /=100
+tagore1_dist/=100
+mine2_dist /=100
+tagore2_dist /=100
+
 # ---------------------- 3. 绘制包含两个子图的图片（sift1m与deep1m） ----------------------
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=fig_size)
 x_ticks = [1, 2, 3]
 x_tick_labels = ['$1-10^{-1}$', '$1-10^{-2}$', '$1-10^{-3}$']
 
-ax1.plot(mine1_x, mine1_dist, marker='o', linewidth=2, label='Mine', color='#1f77b4')
-ax1.plot(tagore1_x, tagore1_dist, marker='s', linewidth=2, label='Tagore', color='#ff7f0e')
+ax1.plot(mine1_x, mine1_dist,  linewidth=2, label='Mine', color='#1f77b4')
+ax1.plot(tagore1_x, tagore1_dist,  linewidth=2, label='Tagore-NSG', color='#ff7f0e')
 ax1.set_xticks(x_ticks)
-ax1.set_xticklabels(x_tick_labels, fontsize=12)
+ax1.set_xticklabels(x_tick_labels, fontsize=10)
 ax1.set_xlim(0.99, 3.01)
-ax1.set_ylabel('#Distance computation', fontsize=12,labelpad=2)
+ax1.set_ylabel(r'#Computation ($\times 10^2$)', fontsize=12,labelpad=2)
 ax1.set_xlabel('Recall@1', fontsize=12)
 ax1.grid(True, alpha=0.3)
 ax1.text(0.5, -0.22, '(a) SIFT1M', transform=ax1.transAxes, ha='center', va='top', fontsize=12, fontweight='bold')
 
-ax2.plot(mine2_x, mine2_dist, marker='o', linewidth=2, label='Mine', color='#1f77b4')
-ax2.plot(tagore2_x, tagore2_dist, marker='s', linewidth=2, label='Tagore', color='#ff7f0e')
+ax2.plot(mine2_x, mine2_dist,  linewidth=2, label='Mine', color='#1f77b4')
+ax2.plot(tagore2_x, tagore2_dist, linewidth=2, label='Tagore-NSG', color='#ff7f0e')
 ax2.set_xticks(x_ticks)
-ax2.set_xticklabels(x_tick_labels, fontsize=12)
+ax2.set_xticklabels(x_tick_labels, fontsize=10)
 ax2.set_xlim(0.99, 3.01)
-ax2.set_ylabel('#Distance computation', fontsize=12,labelpad=0.0)
+ax2.set_ylabel(r'#Computation ($\times 10^2$)', fontsize=12,labelpad=0.0)
 ax2.set_xlabel('Recall@1', fontsize=12)
 ax2.grid(True, alpha=0.3)
 ax2.text(0.5, -0.22, '(b) DEEP1M', transform=ax2.transAxes, ha='center', va='top', fontsize=12, fontweight='bold')

@@ -64,7 +64,7 @@ def plot_from_main_result(data):
 
     n_cols = len(datasets)
     n_rows = len(k_values)
-    fig, axes = get_axes_grid(n_rows, n_cols, figsize=(4.2 * n_rows, 2.4 * n_cols))
+    fig, axes = get_axes_grid(n_rows, n_cols, figsize=(4.0* n_rows, 2.3 * n_cols))
     letters = "abcdefghijklmnopqrstuvwxyz"
 
     colors = plt.cm.tab10.colors
@@ -199,7 +199,7 @@ def plot_from_main_result(data):
             loc="upper center",
             ncol=len(labels),
             framealpha=0.4,
-            bbox_to_anchor=(0.5, 0.94),
+            bbox_to_anchor=(0.5, 0.925),
             fontsize=10,
             prop={"weight": "bold"},
         )

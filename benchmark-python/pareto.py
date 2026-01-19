@@ -53,7 +53,7 @@ def plot_pareto(ax, filename, title):
     # 绘制蓝色散点（大部分数据）
     scatter1 = ax.scatter(blue_recall, blue_qps, c='blue', label='Random Parameters', alpha=0.7, s=25)
     # 绘制红色散点（最后7行数据）
-    scatter2 = ax.scatter(red_recall, red_qps, c='red', label='Selected Parameters', alpha=0.9, s=35, edgecolors='black')
+    scatter2 = ax.scatter(red_recall, red_qps, c='red', label='Recommended Parameters', alpha=0.9, s=35, edgecolors='black')
     # 绘制帕累托前沿（红色虚线）
     if pareto_points:
         ax.plot(pareto_recall, pareto_qps, 'r--', linewidth=2)
