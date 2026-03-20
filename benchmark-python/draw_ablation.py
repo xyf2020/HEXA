@@ -1,6 +1,6 @@
 data = {
     "(a) BigANN1B":{
-        "\\myMethod":{
+        "HEXA":{
             "recall": [0.50181, 0.57475, 0.68418, 0.73853, 0.80219, 0.86818, 0.87616, 0.9179, 0.95679, 0.95734, 0.96755, 0.96971, 0.96986, 0.97254, 0.97403, 0.97624, 0.97988, 0.98039, 0.98058, 0.98082, 0.98727, 0.9901],
             "QPS": [12660.5, 12259.7, 9161.59, 8649.94, 8290.82, 6840.75, 5642.52, 3840.21, 2884.02, 2853.4, 2489.91, 2282.96, 2202.92, 1932.14, 1867.87, 1834.48, 1612.58, 1406.14, 1393.5, 1291.25, 1079.68, 863.765]
         },
@@ -14,7 +14,7 @@ data = {
         }
     },
     "(b) DEEP1B":{
-        "\\myMethod":{
+        "HEXA":{
             "recall": [0.69794, 0.76326, 0.82259, 0.88317, 0.88956, 0.93352, 0.96554, 0.96594, 0.97054, 0.9757, 0.9759, 0.98021, 0.98051, 0.98075, 0.98225, 0.98408, 0.98449, 0.98625, 0.9863],
             "QPS": [12540.7, 11713.8, 9606.71, 7723.27, 6433.64, 5017.35, 2964.31, 2857.33, 2639.1, 2305.32, 2192.25, 1981.71, 1903.29, 1844.08, 1606.05, 1582.51, 1441.37, 1316.82, 1196.22]
         },
@@ -37,19 +37,19 @@ plt.rcParams["font.size"] = 12
 def plot_ablation():
     datasets = ["(a) BigANN1B", "(b) DEEP1B"]
     methods = [
-        "\\myMethod",
+        "HEXA",
         "wo_graph_selection",
         "wo_entry",
     ]
     labels = [
-        "\\myMethod",
-        "w/o Graph Selection",
-        "w/o Entry Selection",
+        "HEXA",
+        "w/o Subgraph Selection",
+        "w/o Entry Point Expansion",
     ]
     colors = ["tab:blue", "tab:orange", "tab:green"]
     markers = ["o", "s", "^"]
 
-    fig, axes = plt.subplots(1, 2, figsize=(7,4.2), sharey=True)
+    fig, axes = plt.subplots(1, 2, figsize=(7,3.8), sharey=True)
 
     for ax, dataset in zip(axes, datasets):
         for method, label, color, marker in zip(methods, labels, colors, markers):
@@ -81,7 +81,7 @@ def plot_ablation():
         legend_labels,
         loc="upper center",
         ncol=len(methods),
-        bbox_to_anchor=(0.5, 1.0),
+        bbox_to_anchor=(0.5, 0.97),
     )
 
     plt.tight_layout(rect=[0, 0.03, 1, 0.92])

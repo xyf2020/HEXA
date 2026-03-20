@@ -1,8 +1,8 @@
 import matplotlib.pyplot as plt
 import re
-from matplotlib.ticker import ScalarFormatter
+from matplotlib.ticker import ScalarFormatter, LogFormatter
 
-def plot_pareto(ax, filename, title):
+def plot_pareto(ax, filename, title, show_ylabel=True):
     """
     封装绘图逻辑的函数，用于生成单个子图
     参数:
@@ -20,7 +20,7 @@ def plot_pareto(ax, filename, title):
         match = re.match(r"Postlist_graph search. efSearch: (\d+), glook: (\d+), reach_limit: (\d+), time: (\d+\.?\d*) m?s, QPS: (\d+\.?\d*), recall@10 = (\d+\.\d+)", l)
         if match:
             efSearch, glook, reachLimit, time, QPS, recall = match.groups()
-            data.append((float(recall), float(QPS)))
+            data.append((float(recall), float(QPS) / 1e3))
     
     # --- 2. 分组数据 ---
     num_red_points = 7
@@ -51,16 +51,17 @@ def plot_pareto(ax, filename, title):
 
     # --- 4. 绘制图表 ---
     # 绘制蓝色散点（大部分数据）
-    scatter1 = ax.scatter(blue_recall, blue_qps, c='blue', label='Random Parameters', alpha=0.7, s=25)
+    scatter1 = ax.scatter(blue_recall, blue_qps, c='blue', label='Random', alpha=0.7, s=25)
     # 绘制红色散点（最后7行数据）
-    scatter2 = ax.scatter(red_recall, red_qps, c='red', label='Recommended Parameters', alpha=0.9, s=35, edgecolors='black')
+    scatter2 = ax.scatter(red_recall, red_qps, c='red', label='Recommended', alpha=0.9, s=35, edgecolors='black')
     # 绘制帕累托前沿（红色虚线）
     if pareto_points:
         ax.plot(pareto_recall, pareto_qps, 'r--', linewidth=2)
 
     # --- 5. 美化图表 ---
-    ax.set_xlabel('Recall@10', fontsize=12)
-    ax.set_ylabel('QPS ', fontsize=12,labelpad=-0.5)
+    ax.set_xlabel('Recall@10', fontsize=12,labelpad=-0.5)
+    if show_ylabel:
+        ax.set_ylabel(r'QPS ($10^3$)', fontsize=12,labelpad=-0.0)
     ax.set_xlim(0.7, 1.0)
     # 注释掉子图各自的图例，改用全局图例
     # ax.legend(fontsize=10)
@@ -69,9 +70,11 @@ def plot_pareto(ax, filename, title):
     ax.set_yscale('log')
     ax.yaxis.set_major_locator(plt.LogLocator(base=10.0, numticks=10))
     ax.yaxis.set_minor_locator(plt.LogLocator(base=10.0, subs='auto', numticks=100))
+    ax.yaxis.set_major_formatter(LogFormatter(base=10.0, labelOnlyBase=False))
+    ax.yaxis.set_minor_formatter(ScalarFormatter())
 
     # 设置子图标题在下方并加粗
-    ax.set_title(title, fontsize=12, y=-0.28, fontweight='bold')  # fontweight='bold' 实现加粗
+    ax.set_title(title, fontsize=12, y=-0.31, fontweight='bold')  # fontweight='bold' 实现加粗
 
 # --- 主程序 ---
 # 定义两个文件的路径
@@ -79,22 +82,23 @@ file1 = "/home/xuyifei/projects/bi_index/log/final/sift100m_search_2026010418144
 file2 = "/home/xuyifei/projects/bi_index/log/final/deep100m_search_20260104194643.log"
 
 # 创建1行2列的子图布局
-fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.0, 3.6))  # 宽度加倍，高度保持不变
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(4.6, 2.9))  # 宽度加倍，高度保持不变
+fig.subplots_adjust(wspace=0.0)
 
 # 绘制第一个子图（SIFT100M）
-plot_pareto(ax1, file1, '(a) SIFT100M')
+plot_pareto(ax1, file1, '(a) SIFT100M', show_ylabel=True)
 # 绘制第二个子图（DEEP100M）
-plot_pareto(ax2, file2, '(b) DEEP100M')
+plot_pareto(ax2, file2, '(b) DEEP100M', show_ylabel=False)
 
 # 添加全局共用图例，放在图表最上方中间位置
 handles, labels = ax1.get_legend_handles_labels()  # 获取图例的手柄和标签
-fig.legend(handles, labels, loc='upper center', bbox_to_anchor=(0.5, 1.04), ncol=2, fontsize=10)
+fig.legend(handles, labels, loc='upper center', bbox_to_anchor=(0.5, 1.07), ncol=2, fontsize=12)
 
 # 调整整体布局，避免标题/标签重叠（增加顶部间距以容纳图例）
 plt.tight_layout(rect=[0, 0, 1, 0.98])  # rect参数缩小顶部区域，给图例留空间
 
 # 保存图表（高分辨率）
-plt.savefig("pareto.png", dpi=300, bbox_inches='tight')  # bbox_inches='tight' 防止标题被裁剪
+plt.savefig("pareto.png", dpi=300, bbox_inches='tight',pad_inches=0.04)  # bbox_inches='tight' 防止标题被裁剪
 
 # 显示图表
 plt.show()

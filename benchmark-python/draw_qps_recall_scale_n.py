@@ -138,13 +138,13 @@ def add_vertical_ratio_markers(ax, x_positions, data_my, data_hnsw):
 
 
 def plot_scale_n():
-    fig, axes = plt.subplots(1, 2, figsize=(7.0,3.8))
+    fig, axes = plt.subplots(1, 2, figsize=(6.4, 3.6))
     ax1, ax2 = axes
 
     ax1.plot(
         final_sift100m_data["recall"],
         final_sift100m_data["QPS"],
-        label="\\myMethod",
+        label="HEXA",
         marker="o",
     )
     ax1.plot(
@@ -164,8 +164,8 @@ def plot_scale_n():
         va="top",
         fontweight="bold",
     )
-    ax1.set_xlabel("Recall@10")
-    ax1.set_ylabel("QPS")
+    ax1.set_xlabel("Recall@10", fontsize=12, labelpad=-0.2)
+    ax1.set_ylabel("QPS", fontsize=12, labelpad=-0.5)
     ax1.grid(True, axis="y")
     for x_pos in (0.8, 0.9, 0.95):
         ax1.axvline(x=x_pos, color="lightgray", linestyle="--", linewidth=0.8, zorder=0)
@@ -173,7 +173,7 @@ def plot_scale_n():
     ax2.plot(
         final_sift1b_data["recall"],
         final_sift1b_data["QPS"],
-        label="\\myMethod",
+        label="HEXA",
         marker="o",
     )
     ax2.plot(
@@ -193,8 +193,8 @@ def plot_scale_n():
         va="top",
         fontweight="bold",
     )
-    ax2.set_xlabel("Recall@10")
-    ax2.set_ylabel("QPS")
+    ax2.set_xlabel("Recall@10", fontsize=12, labelpad=-0.2)
+    ax2.set_ylabel("QPS", fontsize=12, labelpad=-0.5)
     ax2.grid(True, axis="y")
     for x_pos in (0.8, 0.9, 0.95):
         ax2.axvline(x=x_pos, color="lightgray", linestyle="--", linewidth=0.8, zorder=0)
@@ -221,14 +221,15 @@ def plot_scale_n():
         handles,
         labels,
         loc="upper center",
+        bbox_to_anchor=(0.5, 1.0),
         ncol=2,
         framealpha=0.4,
-        borderaxespad=0.2,
+        borderaxespad=0.05,
         handlelength=1.5,
     )
 
-    plt.tight_layout(rect=(0, 0, 1, 0.96))
-    plt.savefig("qps_recall_scale_n.png", dpi=300, bbox_inches="tight")
+    plt.tight_layout(rect=(0, 0, 1, 0.97))
+    plt.savefig("qps_recall_scale_n.png", dpi=300, bbox_inches="tight",pad_inches=0.05)
     plt.show()
 
 

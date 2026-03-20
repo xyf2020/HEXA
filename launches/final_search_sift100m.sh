@@ -6,20 +6,19 @@ echo -e "searching using original index: \n" | tee -a "$LOG_FILE"
 
 /home/xuyifei/projects/bi_index/cmake-build-release/src/final_build search \
     --data /data1/xuyifei/ann_data/sift100m/base.fbin \
-    --index /data1/xuyifei/ann_data/bi_index_data/final_sift100m/index1.bin \
+    --index /data1/xuyifei/ann_data/bi_index_data/final_sift100m/index1_sparse.bin \
     --query /data1/xuyifei/ann_data/sift100m/query.fbin \
     --gt /data1/xuyifei/ann_data/sift100m/groundtruth.ibin \
     --vec-type float \
     --dist-type l2 \
-    --triple 10,200,16,4 \
-    --triple 10,20,2,3\
-    --triple 10,20,3,3\
-    --triple 10,30,4,4\
-    --triple 10,40,5,4\
-    --triple 10,70,8,5\
-    --triple 10,100,10,6\
-    --triple 10,200,16,7\
-    --triple 10,400,16,8\
+    --triple 10,200,16,5 \
+    --triple 10,10,3,5\
+    --triple 10,20,3,5\
+    --triple 10,40,5,6\
+    --triple 10,100,6,6\
+    --triple 10,150,8,6\
+    --triple 10,200,12,9\
+    --triple 10,400,12,11\
     2> >(tee -a "$ERR_FILE" >&2) | tee -a "$LOG_FILE"
 
 # /home/xuyifei/projects/bi_index/cmake-build-release/src/final_build search \

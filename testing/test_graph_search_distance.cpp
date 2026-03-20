@@ -4,6 +4,9 @@
 #include <iostream>
 #include <vector>
 #include <queue>
+#include <sstream>
+#include <iomanip>
+#include <cmath>
 #include <string>
 #include <cassert>
 #include <Python.h>
@@ -33,7 +36,7 @@ beamSearchWithCount(int efSearch, int K, int m, int n, int dim, vector<pair<res_
     assert(visitedTable.getN() >= n);
     visitedTable.reset();
     std::priority_queue<pair<res_t, int>, vector<pair<res_t, int>>, std::greater<pair<res_t, int>>> work; // 小顶堆
-    std::priority_queue<pair<res_t, int>> candidates;// 大顶堆
+    std::priority_queue<pair<res_t, int>> candidates,cddK;// 大顶堆
     distComputeCount.clear();
     bestDistCount.clear();
     worstDistCount.clear();
@@ -44,6 +47,7 @@ beamSearchWithCount(int efSearch, int K, int m, int n, int dim, vector<pair<res_
             for (const auto &u: *entries) {
                 work.emplace(u);
                 candidates.emplace(u);
+                PRIORITY_QUEUE_MAINTAIN_TOP_K(cddK, u, K);
                 visitedTable.set(u.second);
                 best = std::min(best, u.first);
             }
@@ -54,6 +58,7 @@ beamSearchWithCount(int efSearch, int K, int m, int n, int dim, vector<pair<res_
                 auto u = pair<res_t, int>(distFunc(query, vecs + (size_t) i * dim, dim), i);
                 work.emplace(u);
                 candidates.emplace(u);
+                PRIORITY_QUEUE_MAINTAIN_TOP_K(cddK, u, K);
                 best = std::min(best, u.first);
             }
         }
@@ -63,12 +68,13 @@ beamSearchWithCount(int efSearch, int K, int m, int n, int dim, vector<pair<res_
             const auto &u = entries->at(i);
             work.emplace(u);
             candidates.emplace(u);
+            PRIORITY_QUEUE_MAINTAIN_TOP_K(cddK, u, K);
             visitedTable.set(u.second);
             best = std::min(best, u.first);
         }
     }
     bestDistCount.emplace_back(best);
-    worstDistCount.emplace_back(candidates.top().first);
+    worstDistCount.emplace_back(cddK.top().first);
     while (!work.empty()) {
         auto u = work.top();
         if (u.first > candidates.top().first) {
@@ -94,9 +100,11 @@ beamSearchWithCount(int efSearch, int K, int m, int n, int dim, vector<pair<res_
                     candidates.emplace(dist, v);
                     work.emplace(dist, v);
                     best = std::min(best, dist);
+                    auto tmp_e = std::make_pair(dist, v);
+                    PRIORITY_QUEUE_MAINTAIN_TOP_K(cddK, tmp_e, K);
                 }
                 bestDistCount.emplace_back(best);
-                worstDistCount.emplace_back(candidates.top().first);
+                worstDistCount.emplace_back(cddK.top().first);
             }
         }
         if (c) {
@@ -167,7 +175,7 @@ void eval(int n, int m, const vector<int> &adj, const float *data) {
     for (int iq = 0; iq < nq; ++iq) {
         auto visitedTable = visitedTablePoolNum.getWrapperNoWait();
         std::priority_queue<pair<float, int>> res;
-        GraphSearcher::beamSearch<float, float, std::function<float(const float *, const float *, int)>>(100, 100, m, n,
+        GraphSearcher::beamSearch<float, float, std::function<float(const float *, const float *, int)>>(30, 10, m, n,
                                                                                                          dim, nullptr,
                                                                                                          adj, res,
                                                                                                          visitedTable,
@@ -180,7 +188,7 @@ void eval(int n, int m, const vector<int> &adj, const float *data) {
     }
     RecallEvaluator evaluator(gtFilename);
     vector<float> detailRecall;
-    evaluator.evaluate(100, ans, omp_get_max_threads(), &detailRecall);
+    evaluator.evaluate(10, ans, omp_get_max_threads(), &detailRecall);
     vector<pair<int, float>> tmp;
     for (int i = 0; i < detailRecall.size(); ++i) {
         tmp.emplace_back(i, detailRecall[i]);
@@ -197,7 +205,7 @@ void eval(int n, int m, const vector<int> &adj, const float *data) {
     for (int id = 0; id < nq; id += gap) {
         int iq=tmp[id].first;
         plt::figure();
-        plt::figure_size(500, 400);
+        plt::figure_size(490, 360);
         vector<float> distComputeCount;
         vector<float> bestDistCount;
         vector<float> worstDistCount;
@@ -205,7 +213,7 @@ void eval(int n, int m, const vector<int> &adj, const float *data) {
         vector<int> computePerCenter;
         auto visitedTable = visitedTablePoolNum.getWrapperNoWait();
         std::priority_queue<pair<float, int>> res;
-        beamSearchWithCount<float, float, std::function<float(const float *, const float *, int)>>(200, 100, m, n,
+        beamSearchWithCount<float, float, std::function<float(const float *, const float *, int)>>(30, 10, m, n,
                                                                                                    dim, nullptr,
                                                                                                    adj, res,
                                                                                                    visitedTable,
@@ -229,8 +237,8 @@ void eval(int n, int m, const vector<int> &adj, const float *data) {
         for (size_t i = 1; i < bestDistCount_div.size(); ++i) {
             if (bestDistCount_div[i] < bestDistCount_div[sep_idx]) sep_idx = i;
         }
-        plt::named_plot("Nearest distance", x, bestDistCount_div);
-        plt::named_plot("K-th nearest distance", x, worstDistCount_div);
+        plt::named_plot("1-NN", x, bestDistCount_div);
+        plt::named_plot("10-NN", x, worstDistCount_div);
         x.erase(x.begin());
         vector<int> x_scatter = x;
         int c = 0;
@@ -251,25 +259,39 @@ void eval(int n, int m, const vector<int> &adj, const float *data) {
             y1.emplace_back(centerDistCount_div[i-1]);
             y1.emplace_back(centerDistCount_div[i]);
         }
-        plt::named_plot("Distance of the exploring node", x1,y1);
+        plt::named_plot("Exploring node", x1,y1);
         vector<float> distComputeCount_div = distComputeCount;
         for (auto &v: distComputeCount_div) v /= 100000.0f;
-        plt::scatter(x_scatter, distComputeCount_div, 1, {{"color","cyan"},{"label","Computed distance"}});
+        plt::scatter(x_scatter, distComputeCount_div, 2, {{"color","cyan"},{"label","Visiting node"}});
         float ymax = 0.0f;
-        for (auto v: bestDistCount_div) ymax = std::max(ymax, v);
-        for (auto v: worstDistCount_div) ymax = std::max(ymax, v);
-        for (auto v: y1) ymax = std::max(ymax, v);
-        for (auto v: distComputeCount_div) ymax = std::max(ymax, v);
+        float ymin = 1e9f;
+        for (auto v: bestDistCount_div) {ymax = std::max(ymax, v);ymin=std::min(ymin,v);}
+        for (auto v: worstDistCount_div) {ymax = std::max(ymax, v);ymin=std::min(ymin,v);}
+        for (auto v: y1) {ymax = std::max(ymax, v);ymin=std::min(ymin,v);}
+        for (auto v: distComputeCount_div) {ymax = std::max(ymax, v);ymin=std::min(ymin,v);}
         vector<float> vx = {(float)sep_idx+64, (float)sep_idx+64};
-        vector<float> vy = {0.0f, ymax};
+        vector<float> vy = {ymin * 0.8f, ymax};
         plt::plot(vx, vy, {{"color","orange"},{"linestyle","--"},{"label","Seperator of two phases"}});
 
-        plt::xlabel("Step");
-        plt::ylabel("Distance/1e5");
-
-        plt::legend({{"fontsize","13"}});
+        plt::xlabel("Step", {{"fontsize", "12"}});
+        plt::ylabel("$\\mathrm{Distance}(10^5)$", {{"fontsize", "13"}});
+        plt::legend({{"fontsize", "13"}});
+        plt::tick_params({{"labelsize", "13"}});
+        plt::ylim(ymin * 0.8f, ymax * 1.05f);
+        double y_start = std::ceil(static_cast<double>(ymin) * 2.0) / 2.0;
+        double y_end = std::ceil(static_cast<double>(ymax-0.5) * 2.0) / 2.0;
+        vector<double> y_ticks;
+        vector<string> y_labels;
+        for (double v = y_start; v <= y_end + 1e-9; v += 0.5) {
+            y_ticks.push_back(v);
+            std::ostringstream oss;
+            oss << std::fixed << std::setprecision(1) << v;
+            y_labels.emplace_back(oss.str());
+        }
+        plt::yticks(y_ticks, y_labels);
         plt::tight_layout();
-        plt::save("/home/xuyifei/projects/bi_index/test_data/images/" + std::to_string(id / gap) + ".png");
+        plt::subplots_adjust(std::map<std::string, double>{{"left", 0.16}, {"right", 0.99}, {"top", 0.99}, {"bottom", 0.14}});
+        plt::save("/home/xuyifei/projects/bi_index/test_data/images/" + std::to_string(id / gap) + ".png", 300);
     }
 }
 

@@ -64,13 +64,14 @@ def plot_from_main_result(data):
 
     n_cols = len(datasets)
     n_rows = len(k_values)
-    fig, axes = get_axes_grid(n_rows, n_cols, figsize=(4.0* n_rows, 2.3 * n_cols))
+    fig, axes = get_axes_grid(n_rows, n_cols, figsize=(4.0 * n_rows, 2.0 * n_cols))
+    fig.subplots_adjust(hspace=0.6)
     letters = "abcdefghijklmnopqrstuvwxyz"
 
     colors = plt.cm.tab10.colors
     preferred_order = [
-        "\\myMethod",
-        "\\myMethod(Compressed)",
+        "HEXA",
+        "HEXA(Compressed)",
         "HNSW",
         "CAGRA",
         "Tagore",
@@ -160,7 +161,7 @@ def plot_from_main_result(data):
 
             ax.set_title("")
             ax.set_xlabel(f"Recall@{k_val}")
-            ax.set_ylabel("Query per Second(QPS)")
+            ax.set_ylabel("QPS")
             ax.set_yscale("log")
             if dataset in xlim_config:
                 xmin, xmax = xlim_config[dataset]
@@ -232,7 +233,7 @@ def plot_from_main_result(data):
     plt.tight_layout(rect=(0, 0, 1, 0.9))
     base_dir = os.path.dirname(os.path.abspath(__file__))
     out_path = os.path.join(base_dir, "plot_main_result.png")
-    plt.savefig(out_path, dpi=300, bbox_inches="tight")
+    plt.savefig(out_path, dpi=300, bbox_inches="tight", pad_inches=0.07)
     plt.show()
 
 

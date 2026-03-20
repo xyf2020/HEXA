@@ -1,7 +1,7 @@
 import matplotlib.pyplot as plt
 import numpy as np
 
-fig_size=(7.0,3.8)
+fig_size=(7.0,3.6)
 
 # ---------------------- 1. 整理数据 ----------------------
 # 第一个图（sift1m）数据
@@ -32,29 +32,29 @@ fig, (ax1, ax2) = plt.subplots(1, 2, figsize=fig_size)
 x_ticks = [1, 2, 3]
 x_tick_labels = ['$1-10^{-1}$', '$1-10^{-2}$', '$1-10^{-3}$']
 
-ax1.plot(mine1_x, mine1_dist,  linewidth=2, label='Mine', color='#1f77b4')
+ax1.plot(mine1_x, mine1_dist,  linewidth=2, label='HEXA', color='#1f77b4')
 ax1.plot(tagore1_x, tagore1_dist,  linewidth=2, label='Tagore-NSG', color='#ff7f0e')
 ax1.set_xticks(x_ticks)
-ax1.set_xticklabels(x_tick_labels, fontsize=10)
+ax1.set_xticklabels(x_tick_labels, fontsize=12)
 ax1.set_xlim(0.99, 3.01)
-ax1.set_ylabel(r'#Computation ($\times 10^2$)', fontsize=12,labelpad=2)
+ax1.set_ylabel(r'Dist. Comp. ($\times 10^2$)', fontsize=12,labelpad=2)
 ax1.set_xlabel('Recall@1', fontsize=12)
 ax1.grid(True, alpha=0.3)
-ax1.text(0.5, -0.22, '(a) SIFT1M', transform=ax1.transAxes, ha='center', va='top', fontsize=12, fontweight='bold')
+ax1.text(0.5, -0.24, '(a) SIFT1M', transform=ax1.transAxes, ha='center', va='top', fontsize=12, fontweight='bold')
 
-ax2.plot(mine2_x, mine2_dist,  linewidth=2, label='Mine', color='#1f77b4')
+ax2.plot(mine2_x, mine2_dist,  linewidth=2, label='HEXA', color='#1f77b4')
 ax2.plot(tagore2_x, tagore2_dist, linewidth=2, label='Tagore-NSG', color='#ff7f0e')
 ax2.set_xticks(x_ticks)
-ax2.set_xticklabels(x_tick_labels, fontsize=10)
+ax2.set_xticklabels(x_tick_labels, fontsize=12)
 ax2.set_xlim(0.99, 3.01)
-ax2.set_ylabel(r'#Computation ($\times 10^2$)', fontsize=12,labelpad=0.0)
+ax2.set_ylabel(r'Dist. Comp. ($\times 10^2$)', fontsize=12,labelpad=0.0)
 ax2.set_xlabel('Recall@1', fontsize=12)
 ax2.grid(True, alpha=0.3)
-ax2.text(0.5, -0.22, '(b) DEEP1M', transform=ax2.transAxes, ha='center', va='top', fontsize=12, fontweight='bold')
+ax2.text(0.5, -0.24, '(b) DEEP1M', transform=ax2.transAxes, ha='center', va='top', fontsize=12, fontweight='bold')
 
 handles, labels = ax1.get_legend_handles_labels()
 fig.legend(handles, labels, loc='upper center', ncol=2, fontsize=12,
-           bbox_to_anchor=(0.5, 0.96), borderaxespad=0.2)
+           bbox_to_anchor=(0.5, 0.96), borderaxespad=0.3)
 fig.subplots_adjust(top=0.86, bottom=0.28, wspace=0.3)
 plt.savefig("cmp_on_nsg.png", dpi=300, bbox_inches='tight',pad_inches=0.02)
 plt.close(fig)

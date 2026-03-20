@@ -91,22 +91,22 @@ ax2_max = max(faiss_time) * 1.03
 ax2_min = 0
 
 # 3. Create canvas and dual y-axis
-fig, ax1 = plt.subplots(figsize=(5.6, 3.8))
+fig, ax1 = plt.subplots(figsize=(5.8, 3.4))
 ax2 = ax1.twinx()
 
 # 4. Draw stacked bar chart (left y-axis ax1)
-rects1 = ax1.bar(x, assign_data, width, label='Vector Partition', color='#1f77b4')
-rects2 = ax1.bar(x, build_graph_data, width, bottom=assign_data, label='Graph Construction', color='#ff7f0e')
+rects1 = ax1.bar(x, assign_data, width, label='Data Partition', color='#1f77b4')
+rects2 = ax1.bar(x, build_graph_data, width, bottom=assign_data, label='Subgraph Construction', color='#ff7f0e')
 
 # 5. Draw FAISS line chart (right y-axis ax2)
 line = ax2.plot(faiss_x, faiss_time, color='#2ca02c', marker='o', linewidth=2, markersize=8, label='HNSW Construction Time')
 
 # 6. Set left y-axis (ax1) style + range
 ax1.set_xticks(x)
-ax1.set_xlabel('Number of Vectors', fontsize=12)
+ax1.set_xlabel('Number of Vectors', fontsize=12, labelpad=-1)
 ax1.set_xticklabels(x_labels, fontsize=12)
 # 左侧y轴标题改为黑色
-ax1.set_ylabel('\\myMethod Construction Time (sec)', fontsize=12, color='black')
+ax1.set_ylabel('HEXA Construction Time (s)', fontsize=12, color='black')
 # 左侧y轴刻度文字改为黑色
 ax1.tick_params(axis='y', labelcolor='black')
 ax1.set_ylim(ax1_min, ax1_max)
@@ -116,18 +116,18 @@ ax1.set_yticklabels([0,1000,2000,3000,4000])
 
 # 7. Set right y-axis (ax2) style + range
 # 右侧y轴标题改为折线同款绿色（#2ca02c）
-ax2.set_ylabel('FAISS Construction Time (sec)', fontsize=12, color='#2ca02c')
+ax2.set_ylabel('HNSW Construction Time (s)', fontsize=12, color='#2ca02c')
 # 右侧y轴刻度文字改为同款绿色
 ax2.tick_params(axis='y', labelcolor='#2ca02c',which='both',color='#2ca02c')
 ax2.spines['right'].set_color('#2ca02c')
 # 取消科学计数法：删除/注释掉之前的ticklabel_format配置行
 ax2.set_ylim(ax2_min, ax2_max)
 ax2.set_yticks([0,5e4, 1e5])
-ax2.set_yticklabels(['0','$5e4$', '$1e5$'])
+ax2.set_yticklabels(['0','$5\\times 10^4$', '$1\\times 10^5$'])
 
 # 8. Label total time on top of bars
 for i, total in enumerate(total_data):
-    ax1.text(x[i], total + 80, f'{total} sec', ha='center', fontsize=10, fontweight='bold')
+    ax1.text(x[i], total + 80, f'{total} s', ha='center', fontsize=12, fontweight='bold')
 
 # 9. Label percentage in the center of orange bars
 build_percent = [round((bg / total) * 100, 1) for bg, total in zip(build_graph_data, total_data)]
@@ -148,4 +148,4 @@ fig.tight_layout()
 plt.show()
 
 # Optional: Save high-resolution image
-plt.savefig('scale-n.png', dpi=300, bbox_inches='tight')
+plt.savefig('scale-n.png', dpi=300, bbox_inches='tight',pad_inches=0.03)

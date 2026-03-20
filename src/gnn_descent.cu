@@ -1,7 +1,7 @@
 //
 // Created by xuyifei on 25-9-15.
 //
-//#define SIMPLE_RNG
+#define SIMPLE_RNG
 
 #include <thrust/reduce.h>
 #include <thrust/extrema.h>
@@ -2416,7 +2416,7 @@ The main steps are as follows:
                 float d = to_ins_power + data_power[inserted] -
                           2.0f * warp_ip_dist(threadIdx.x, dim, vec_shared, data + dim * inserted);
 #ifdef SIMPLE_RNG
-                if (d < dist_shared[i])
+                if (1.1*d < dist_shared[i])
 #else
                     if (d < (dist_shared_2[j] + dist_shared[i]) / 2.0f || d < (dist_shared_2[j] + dist_shared[i]) &&
                                                                           (dist_shared_2[j] + dist_shared[i] - d) *
@@ -2567,7 +2567,7 @@ The main steps are as follows:
                           2.0f * warp_ip_dist(threadIdx.x, dim, vec_shared, data + dim * inserted);
 #ifdef SIMPLE_RNG
 #pragma message("using simple rng")
-                if (d < dist_shared[i])
+                if (1.1 * d < dist_shared[i])
 #else
                     if (d < (dist_shared_2[j] + dist_shared[i]) / 2.0f || d < (dist_shared_2[j] + dist_shared[i]) &&
                                                                           (dist_shared_2[j] + dist_shared[i] - d) *
@@ -2712,7 +2712,13 @@ The main steps are as follows:
                 unsigned inserted = id_shared_2[j];
                 float d = to_ins_power + data_power[inserted] -
                           2.0f * warp_ip_dist(threadIdx.x, dim, vec_shared, data + dim * inserted);
-                if (d * alpha < (dist_shared[i] + dist_shared_2[j])) {
+#ifdef SIMPLE_RNG
+#pragma message("using simple rng")
+                if (1.1 * d < dist_shared[i])
+#else
+                if (d * alpha < (dist_shared[i] + dist_shared_2[j])/2)
+#endif
+                {
                     if (threadIdx.x == 0) {
                         skip_shared = true;
                     }
