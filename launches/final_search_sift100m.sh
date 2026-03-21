@@ -12,7 +12,7 @@ echo -e "searching using original index: \n" | tee -a "$LOG_FILE"
     --vec-type float \
     --dist-type l2 \
     --triple 10,200,16,5 \
-    --triple 10,10,3,5\
+    --triple 10,10,3,4\
     --triple 10,20,3,5\
     --triple 10,40,5,6\
     --triple 10,100,6,6\

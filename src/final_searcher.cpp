@@ -1,13 +1,21 @@
 //
 // Created by xuyifei on 25-9-30.
 //
+
+#include "final_configs.h"
+
 #define  __IMM__
 
 #include "distance_utils.h"
 
 #undef __IMM__
-
+#ifdef PAR_THREADS
+#pragma  message("使用多线程优化！！")
+#include "parallel.hpp"
+#else
 #include <omp.h>
+#endif
+
 #include <fstream>
 #include <immintrin.h>
 #include "final.h"
@@ -129,7 +137,12 @@ namespace final_ns {
                 if (t != dim) {
                     throw std::runtime_error("dim in index file does not match with data file");
                 }
-                unsigned bf = 256 * omp_get_max_threads();
+                unsigned bf;
+#ifdef PAR_THREADS
+                bf=256 *parallel_ns::num_workers();
+#else
+                bf=256 * omp_get_max_threads();
+#endif
                 vector<vec_t> buffer(bf * dim);
                 for (unsigned i = 0; i < n; i += bf) {
                     unsigned s = std::min(n, i + bf);
@@ -160,9 +173,17 @@ namespace final_ns {
         for (unsigned i = 0; i < nGraph; ++i) {
             maxGraph = std::max(maxGraph, graph_to_node_offset[i + 1] - graph_to_node_offset[i]);
         }
-        visitedTables = (VisitedTableNUM *) malloc(sizeof(VisitedTableNUM) * omp_get_num_procs());
-        for (unsigned i = 0; i < omp_get_max_threads(); ++i) {
-            new(visitedTables + i) VisitedTableNUM(n, numa_node_of_cpu(i)); // 这里是n
+        {
+            unsigned nt;
+#ifdef PAR_THREADS
+            nt=parallel_ns::num_workers();
+#else
+            nt=omp_get_num_procs();
+#endif
+            visitedTables = (VisitedTableNUM *) malloc(sizeof(VisitedTableNUM) * nt);
+            for (unsigned i = 0; i < nt; ++i) {
+                new(visitedTables + i) VisitedTableNUM(n, numa_node_of_cpu(i)); // 这里是n
+            }
         }
         timer.stop();
         std::cout << "load done, time: " << timer.formatted_time() << std::endl;

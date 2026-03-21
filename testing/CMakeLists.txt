@@ -303,3 +303,5 @@ add_test(NAME test_final_build COMMAND /home/xuyifei/projects/bi_index/cmake-bui
     --out-degree 64
     --dev-list 0,1,2,3
 )
+
+add_executable(test_parallel test_parallel.cpp ${SOURCE_FILES})

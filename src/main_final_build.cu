@@ -1,6 +1,14 @@
 //
 // Created by xuyifei on 25-9-24.
 //
+#include "final_configs.h"
+
+#ifdef PAR_THREADS
+
+#include "parallel.hpp"
+
+#endif
+
 #include <boost/program_options.hpp>
 #include <iostream>
 #include <string>
@@ -110,11 +118,18 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
         for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
         Timer timer;
         timer.start();
+#ifdef PAR_THREADS
+        parallel_ns::parallel_for(0, nq, [&](int iq) {
+            __builtin_prefetch(queryVecs + iq * dim, 0, 3);
+            indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq], reach_limit);
+        });
+#else
 #pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread) schedule(dynamic, 1)
         for (int iq = 0; iq < nq; ++iq) {
             __builtin_prefetch(queryVecs + iq * dim, 0, 3);
             indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq], reach_limit);
         }
+#endif
         timer.stop();
     }
     for (const auto &t: triples) {
@@ -128,15 +143,22 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
             for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
             Timer timer;
             timer.start();
+#ifdef PAR_THREADS
+            parallel_ns::parallel_for(0, nq, [&](int iq) {
+                __builtin_prefetch(queryVecs + iq * dim, 0, 3);
+                indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq], reach_limit);
+            });
+#else
 #pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread) schedule(dynamic, 1)
             for (int iq = 0; iq < nq; ++iq) {
                 __builtin_prefetch(queryVecs + iq * dim, 0, 3);
                 indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq], reach_limit);
             }
+#endif
             timer.stop();
 
             vector<vector<int>> ans(nq);
-#pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
+//#pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
             for (int iq = 0; iq < nq; ++iq) {
                 ans[iq].reserve(K);
                 PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res_list[iq], e, {
@@ -167,14 +189,21 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
         // std::cout<<"start warm up for postlist search, threads: "<<omp_get_num_procs()<<std::endl;
         Timer timer;
         timer.start();
+#ifdef PAR_THREADS
+        parallel_ns::parallel_for(0, nq, [&](int iq) {
+            __builtin_prefetch(queryVecs + iq * dim, 0, 3);
+            indexSearcher.postlistGraphSearch(queryVecs + iq * dim, K, glook, plook, efSearch, res_list[iq],
+                                              reach_limit);
+        });
+#else
 #pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
         for (int iq = 0; iq < nq; ++iq) {
             __builtin_prefetch(queryVecs + iq * dim, 0, 3);
             indexSearcher.postlistGraphSearch(queryVecs + iq * dim, K, glook, plook, efSearch, res_list[iq],
                                               reach_limit);
         }
+#endif
         timer.stop();
-        // std::cout<<"warm up done, start searching"<<std::endl;
     }
     for (const auto &t: triples) {
         unsigned K = std::get<0>(t);
@@ -188,16 +217,24 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
             auto plook = glook * 5;
             Timer timer;
             timer.start();
+#ifdef PAR_THREADS
+            parallel_ns::parallel_for(0,nq,[&](int iq){
+                __builtin_prefetch(queryVecs + iq * dim, 0, 3);
+                indexSearcher.postlistGraphSearch(queryVecs + iq * dim, K, glook, plook, efSearch, res_list[iq],
+                                                  reach_limit);
+            });
+#else
 #pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
             for (int iq = 0; iq < nq; ++iq) {
                 __builtin_prefetch(queryVecs + iq * dim, 0, 3);
                 indexSearcher.postlistGraphSearch(queryVecs + iq * dim, K, glook, plook, efSearch, res_list[iq],
                                                   reach_limit);
             }
+#endif
             timer.stop();
 
             vector<vector<int>> ans(nq);
-#pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
+//#pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
             for (int iq = 0; iq < nq; ++iq) {
                 ans[iq].reserve(K);
                 PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res_list[iq], e, {
@@ -235,8 +272,8 @@ void doOptimize(const vector<std::pair<unsigned, final_ns::SearchSpace>> &parame
         std::cout << "reachLimit: ";
         for (auto v: space.reachLimitList) std::cout << v << " ";
         std::cout << std::endl;
-        vector<float> targetRecall = {0.8,0.85, 0.9,0.95,0.97,0.99};
-        vector<std::tuple<float,unsigned, unsigned, unsigned>> ans;
+        vector<float> targetRecall = {0.8, 0.85, 0.9, 0.95, 0.97, 0.99};
+        vector<std::tuple<float, unsigned, unsigned, unsigned>> ans;
         optimizer.findParameter(K, targetRecall, space, ans);
     }
 }
