@@ -161,11 +161,11 @@ namespace final_ns {
 //        void postlistSearch(const vec_t *query, unsigned int K, unsigned efSearch, unsigned pLook,
 //                            std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans);
 
-        void postlistGraphSearch(const vec_t *query, unsigned int K, unsigned gLook, unsigned pLook, unsigned efSearch,
+        int postlistGraphSearch(const vec_t *query, unsigned int K, unsigned gLook, unsigned pLook, unsigned efSearch,
                                  std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,
                                  unsigned reach_limit = 0);
 
-        void graphSearch(const vec_t *query, unsigned int K, unsigned efSearch, unsigned gLook,
+        int graphSearch(const vec_t *query, unsigned int K, unsigned efSearch, unsigned gLook,
                          std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,
                          unsigned reach_limit = 0);
 
@@ -216,23 +216,23 @@ namespace final_ns {
         };
 
         template<bool is_compressed>
-        void _postlistGraphSearch(const vec_t *query, unsigned int K, unsigned gLook, unsigned pLook, unsigned efSearch,
+        int _postlistGraphSearch(const vec_t *query, unsigned int K, unsigned gLook, unsigned pLook, unsigned efSearch,
                                   std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,
                                   unsigned reach_limit = 0);
 
         template<bool is_compressed>
-        void _postlistGraphSearchLargeLimit(const vec_t *query, unsigned int K, unsigned gLook, unsigned pLook,
+        int _postlistGraphSearchLargeLimit(const vec_t *query, unsigned int K, unsigned gLook, unsigned pLook,
                                             unsigned efSearch,
                                             std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,
                                             unsigned reach_limit = 0);
 
         template<bool is_compressed>
-        void _graphSearch(const vec_t *query, unsigned int K, unsigned efSearch, unsigned gLook,
+        int _graphSearch(const vec_t *query, unsigned int K, unsigned efSearch, unsigned gLook,
                           std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,
                           unsigned reach_limit = 0);
 
         template<bool is_compressed>
-        void _graphSearchLargeLimit(const vec_t *query, unsigned int K, unsigned efSearch, unsigned gLook,
+        int _graphSearchLargeLimit(const vec_t *query, unsigned int K, unsigned efSearch, unsigned gLook,
                                     std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,
                                     unsigned reach_limit = 0);
 

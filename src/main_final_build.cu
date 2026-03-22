@@ -141,36 +141,48 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
             vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
                     nq);
             for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
+            size_t dist_counts[128];
+            memset(dist_counts,0,128*4);
             Timer timer;
             timer.start();
 #ifdef PAR_THREADS
             parallel_ns::parallel_for(0, nq, [&](int iq) {
                 __builtin_prefetch(queryVecs + iq * dim, 0, 3);
-                indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq], reach_limit);
+                auto c=indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq], reach_limit);
+                dist_counts[parallel_ns::worker_id()]+=c;
             });
 #else
 #pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread) schedule(dynamic, 1)
             for (int iq = 0; iq < nq; ++iq) {
                 __builtin_prefetch(queryVecs + iq * dim, 0, 3);
-                indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq], reach_limit);
+                auto c=indexSearcher.graphSearch(queryVecs + iq * dim, K, efSearch, glook, res_list[iq], reach_limit);
+                dist_counts[omp_get_thread_num()]+=c;
             }
 #endif
             timer.stop();
 
             vector<vector<int>> ans(nq);
-//#pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
             for (int iq = 0; iq < nq; ++iq) {
                 ans[iq].reserve(K);
                 PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res_list[iq], e, {
                     ans[iq].emplace_back(e.second);
                 });
             }
+#ifdef PAR_THREADS
+            for(unsigned i=1;i<parallel_ns::num_workers();++i){
+                dist_counts[0]+=dist_counts[i];
+            }
+#else
+            for(unsigned i=1;i<omp_get_num_threads();++i){
+                dist_counts[0]+=dist_counts[i];
+            }
+#endif
             std::cout << "Graph search. efSearch: " << efSearch << ", glook: " << glook;
             if (reach_limit) {
                 std::cout << ", reach_limit: " << reach_limit;
             }
             std::cout << ", time: " << timer.formatted_time()
-                      << ", QPS: " << (double) nq / timer.elapsed_seconds() << ", ";
+                      << ", QPS: " << (double) nq / timer.elapsed_seconds() << ", cmp: "<<(double)(dist_counts[0])/nq<<", ";
             evaluator->evaluate(K, ans, omp_get_max_threads(), nullptr, false);
             std::cout << std::endl;
         }
@@ -215,38 +227,49 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
                     nq);
             for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
             auto plook = glook * 5;
+            size_t dist_counts[128];
+            memset(dist_counts,0,128*4);
             Timer timer;
             timer.start();
 #ifdef PAR_THREADS
             parallel_ns::parallel_for(0,nq,[&](int iq){
                 __builtin_prefetch(queryVecs + iq * dim, 0, 3);
-                indexSearcher.postlistGraphSearch(queryVecs + iq * dim, K, glook, plook, efSearch, res_list[iq],
+                auto c=indexSearcher.postlistGraphSearch(queryVecs + iq * dim, K, glook, plook, efSearch, res_list[iq],
                                                   reach_limit);
+                dist_counts[parallel_ns::worker_id()]+=c;
             });
 #else
 #pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
             for (int iq = 0; iq < nq; ++iq) {
                 __builtin_prefetch(queryVecs + iq * dim, 0, 3);
-                indexSearcher.postlistGraphSearch(queryVecs + iq * dim, K, glook, plook, efSearch, res_list[iq],
+                auto c=indexSearcher.postlistGraphSearch(queryVecs + iq * dim, K, glook, plook, efSearch, res_list[iq],
                                                   reach_limit);
+                dist_counts[omp_get_thread_num()]+=c;
             }
 #endif
             timer.stop();
-
             vector<vector<int>> ans(nq);
-//#pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
             for (int iq = 0; iq < nq; ++iq) {
                 ans[iq].reserve(K);
                 PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res_list[iq], e, {
                     ans[iq].emplace_back(e.second);
                 });
             }
+#ifdef PAR_THREADS
+            for(unsigned i=1;i<parallel_ns::num_workers();++i){
+                dist_counts[0]+=dist_counts[i];
+            }
+#else
+            for(unsigned i=1;i<omp_get_num_threads();++i){
+                dist_counts[0]+=dist_counts[i];
+            }
+#endif
             std::cout << "Postlist_graph search. efSearch: " << efSearch << ", glook: " << glook;
             if (reach_limit) {
                 std::cout << ", reach_limit: " << reach_limit;
             }
             std::cout << ", time: " << timer.formatted_time() << ", QPS: " << (double) nq / timer.elapsed_seconds()
-                      << ", ";
+                      << ", cmp: "<<(double)(dist_counts[0])/nq<<", ";
             evaluator->evaluate(K, ans, omp_get_max_threads(), nullptr, false);
             std::cout << std::endl;
         }

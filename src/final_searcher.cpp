@@ -190,43 +190,43 @@ namespace final_ns {
     }
 
     template<typename vec_t, typename res_t, DistanceType distanceType>
-    void
+    int
     IndexSearcher<vec_t, res_t, distanceType>::postlistGraphSearch(const vec_t *query, unsigned int K, unsigned gLook,
                                                                    unsigned pLook, unsigned efSearch,
                                                                    std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,
                                                                    unsigned reach_limit) {
         if (reach_limit <= 2 * REACH_LIMIT) {
             if (is_compressed) {
-                _postlistGraphSearch<true>(query, K, gLook, pLook, efSearch, ans, reach_limit);
+                return _postlistGraphSearch<true>(query, K, gLook, pLook, efSearch, ans, reach_limit);
             } else {
-                _postlistGraphSearch<false>(query, K, gLook, pLook, efSearch, ans, reach_limit);
+                return _postlistGraphSearch<false>(query, K, gLook, pLook, efSearch, ans, reach_limit);
             }
         } else {
             if (is_compressed) {
-                _postlistGraphSearchLargeLimit<true>(query, K, gLook, pLook, efSearch, ans, reach_limit);
+                return _postlistGraphSearchLargeLimit<true>(query, K, gLook, pLook, efSearch, ans, reach_limit);
             } else {
-                _postlistGraphSearchLargeLimit<false>(query, K, gLook, pLook, efSearch, ans, reach_limit);
+                return _postlistGraphSearchLargeLimit<false>(query, K, gLook, pLook, efSearch, ans, reach_limit);
             }
         }
     }
 
 
     template<typename vec_t, typename res_t, DistanceType distanceType>
-    void IndexSearcher<vec_t, res_t, distanceType>::graphSearch(const vec_t *query, unsigned int K, unsigned efSearch,
+    int IndexSearcher<vec_t, res_t, distanceType>::graphSearch(const vec_t *query, unsigned int K, unsigned efSearch,
                                                                 unsigned gLook,
                                                                 std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,
                                                                 unsigned reach_limit) {
         if (reach_limit <= 2 * REACH_LIMIT) {
             if (is_compressed) {
-                _graphSearch<true>(query, K, efSearch, gLook, ans, reach_limit);
+                return _graphSearch<true>(query, K, efSearch, gLook, ans, reach_limit);
             } else {
-                _graphSearch<false>(query, K, efSearch, gLook, ans, reach_limit);
+                return _graphSearch<false>(query, K, efSearch, gLook, ans, reach_limit);
             }
         } else {
             if (is_compressed) {
-                _graphSearchLargeLimit<true>(query, K, efSearch, gLook, ans, reach_limit);
+                return _graphSearchLargeLimit<true>(query, K, efSearch, gLook, ans, reach_limit);
             } else {
-                _graphSearchLargeLimit<false>(query, K, efSearch, gLook, ans, reach_limit);
+                return _graphSearchLargeLimit<false>(query, K, efSearch, gLook, ans, reach_limit);
             }
         }
     }
@@ -234,7 +234,7 @@ namespace final_ns {
 
     template<typename vec_t, typename res_t, DistanceType distanceType>
     template<bool IS_COMPRESSED>
-    void
+    int
     IndexSearcher<vec_t, res_t, distanceType>::_postlistGraphSearch(const vec_t *query, unsigned int K, unsigned gLook,
                                                                     unsigned pLook, unsigned efSearch,
                                                                     std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,
@@ -242,6 +242,7 @@ namespace final_ns {
         if (reach_limit == 0) {
             reach_limit = REACH_LIMIT;
         }
+        int dist_count=0;
         __builtin_prefetch(graphCentroids, 0, 3);
         unsigned cpu = sched_getcpu();
         auto &visitedTable = visitedTables[cpu];
@@ -287,6 +288,7 @@ namespace final_ns {
             }
             topDist[i].second = i;
         }
+        dist_count+=nGraph;
 //        std::sort(topDist.begin(), topDist.end());
         if (gLook < nGraph) {
             std::nth_element(topDist.begin(), topDist.begin() + gLook - 1, topDist.end());
@@ -333,6 +335,7 @@ namespace final_ns {
             visitedTable.prefetch(s);
             auto &work = works[i];
             work.reserve(n_postlist_per_graph[g] + 200);
+            dist_count+=n_postlist_per_graph[g];
             for (unsigned j = 0; j < n_postlist_per_graph[g]; ++j) {
                 res_t dst = querier(data + (size_t) (j + s) * dim);
                 work.emplace_back(dst, j);
@@ -410,6 +413,7 @@ namespace final_ns {
                 }
                 if (ep != ~0u && !visitedTable.checkAndSet(ep + s)) {
                     res_t dst = querier(gData + ep * dim);
+                    ++dist_count;
                     if (dst < work.front().first) {
                         work.emplace_back(work.front());
                         work[0] = {dst, ep};
@@ -455,6 +459,7 @@ namespace final_ns {
                             __builtin_prefetch(gData + (size_t) dim * tmp_vec2[j + 2]);
                         }
                         res_t dst = querier(gData + (size_t) nb * dim);
+                        ++dist_count;
                         work.emplace_back(dst, nb);
                         if (dst < bestDist) {
                             bestDist = dst;
@@ -472,6 +477,7 @@ namespace final_ns {
                         }
                         if (!visitedTable.checkAndSet(nb + s)) {
                             res_t dst = querier(gData + (size_t) nb * dim);
+                            ++dist_count;
                             work.emplace_back(dst, nb);
                             if (dst < bestDist) {
                                 bestDist = dst;
@@ -547,6 +553,7 @@ namespace final_ns {
                     __builtin_prefetch(gDatas[l] + (size_t) dim * tmp_vec2[j + 2], 0, 3);
                 }
                 res_t dst = querier(gDatas[l] + (size_t) nb * dim);
+                ++dist_count;
                 if (dst < glb_cdd.top().first) {
                     auto e1 = std::make_pair(dst, nb + s);
                     PRIORITY_QUEUE_MAINTAIN_TOP_K(glb_cdd, e1, efSearch);
@@ -576,11 +583,12 @@ namespace final_ns {
             free(fQuery);
         }
         visitedTable.reset();
+        return dist_count;
     }
 
     template<typename vec_t, typename res_t, DistanceType distanceType>
     template<bool IS_COMPRESSED>
-    void
+    int
     IndexSearcher<vec_t, res_t, distanceType>::_postlistGraphSearchLargeLimit(const vec_t *query, unsigned int K,
                                                                               unsigned gLook,
                                                                               unsigned pLook, unsigned efSearch,
@@ -589,6 +597,7 @@ namespace final_ns {
         if (reach_limit == 0) {
             reach_limit = REACH_LIMIT;
         }
+        int dist_count=0;
         __builtin_prefetch(graphCentroids, 0, 3);
         unsigned cpu = sched_getcpu();
         auto &visitedTable = visitedTables[cpu];
@@ -618,6 +627,7 @@ namespace final_ns {
         }
         __builtin_prefetch(graphCentroidsPower.data(), 0, 3);
         vector<pair<float, unsigned >> topDist(nGraph);
+        dist_count+=nGraph;
         for (unsigned i = 0; i < nGraph; ++i) {
             __m128 r = _mm_setzero_ps();
             for (unsigned d = 0; d < dim; d += 4) {
@@ -680,6 +690,7 @@ namespace final_ns {
             visitedTable.prefetch(s);
             auto &work = works[i];
             work.reserve(n_postlist_per_graph[g] + 200);
+            dist_count+=n_postlist_per_graph[g];
             for (unsigned j = 0; j < n_postlist_per_graph[g]; ++j) {
                 res_t dst = querier(data + (size_t) (j + s) * dim);
                 work.emplace_back(dst, j);
@@ -766,6 +777,7 @@ namespace final_ns {
                 }
                 if (ep != ~0u && !visitedTable.checkAndSet(ep + s)) {
                     res_t dst = querier(gData + ep * dim);
+                    ++dist_count;
                     workq.emplace(dst, ep);
                 }
             }
@@ -801,6 +813,7 @@ namespace final_ns {
                             __builtin_prefetch(gData + (size_t) dim * tmp_vec2[j + 2]);
                         }
                         res_t dst = querier(gData + (size_t) nb * dim);
+                        ++dist_count;
                         if (expd.size() < 2 * reach_limit || dst < expd.top().first) {
                             workq.emplace(dst, nb);
                             if (dst < bestDist) {
@@ -831,6 +844,7 @@ namespace final_ns {
                         }
                         if (!visitedTable.checkAndSet(nb + s)) {
                             res_t dst = querier(gData + (size_t) nb * dim);
+                            ++dist_count;
                             if (expd.size() < 2 * reach_limit || dst < expd.top().first) {
                                 workq.emplace(dst, nb);
                                 if (dst < bestDist) {
@@ -937,6 +951,7 @@ namespace final_ns {
                     __builtin_prefetch(gDatas[l] + (size_t) dim * tmp_vec2[j + 2], 0, 3);
                 }
                 res_t dst = querier(gDatas[l] + (size_t) nb * dim);
+                ++dist_count;
                 if (glb_cdd.size() < efSearch || dst < glb_cdd.top().first) {
                     auto e1 = std::make_pair(dst, nb + s);
                     if (glb_cdd.size() >= efSearch) {
@@ -969,11 +984,12 @@ namespace final_ns {
             free(fQuery);
         }
         visitedTable.reset();
+        return dist_count;
     }
 
     template<typename vec_t, typename res_t, DistanceType distanceType>
     template<bool IS_COMPRESSED>
-    void
+    int
     IndexSearcher<vec_t, res_t, distanceType>::_graphSearch(const vec_t *query, unsigned int K, unsigned int efSearch,
                                                             unsigned int gLook,
                                                             std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,
@@ -981,6 +997,7 @@ namespace final_ns {
         if (reach_limit == 0) {
             reach_limit = REACH_LIMIT;
         }
+        int dist_count=0;
         __builtin_prefetch(graphCentroids, 0, 3);
         unsigned cpu = sched_getcpu();
         auto &visitedTable = visitedTables[cpu];
@@ -1011,6 +1028,7 @@ namespace final_ns {
         __builtin_prefetch(graphCentroidsPower.data(), 0, 3);
         distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier topQuerier(dim, fQuery);
         vector<pair<float, int>> topDist(nGraph);
+        dist_count+=nGraph;
         for (unsigned i = 0; i < nGraph; ++i) {
             __m128 r = _mm_setzero_ps();
             for (unsigned d = 0; d < dim; d += 4) {
@@ -1084,6 +1102,7 @@ namespace final_ns {
             work.reserve(n_postlist_per_graph[g] + 200);
             const auto adjVal = adjValues[g].data();
             const auto adjOff = adjOffsets[g].data();
+            dist_count+=n_postlist_per_graph[g];
             for (unsigned j = 0; j < n_postlist_per_graph[g]; ++j) {
                 float dst = querier(gData + (size_t) dim * j);
                 work.emplace_back(dst, j);
@@ -1105,6 +1124,7 @@ namespace final_ns {
                 }
                 if (ep != ~0u && !visitedTable.checkAndSet(ep + s)) {
                     res_t dst = querier(gData + ep * dim);
+                    ++dist_count;
                     work.emplace_back(dst, ep);
                 }
             }
@@ -1149,6 +1169,7 @@ namespace final_ns {
                         __builtin_prefetch((const char *) (gData + (size_t) tmp_vec2[j + 2] * dim), 0, 3);
                     }
                     res_t dst = querier(gData + (size_t) nb * dim);
+                    ++dist_count;
                     work.emplace_back(dst, nb);
                     if (dst < bestDist) {
                         bestDist = dst;
@@ -1222,6 +1243,7 @@ namespace final_ns {
                     __builtin_prefetch(gDatas[l] + (size_t) tmp_vec2[j + 2] * dim, 0, 3);
                 }
                 res_t dst = querier(gDatas[l] + (size_t) nb * dim);
+                ++dist_count;
                 if (dst < glb_cdd.top().first) {
                     auto e1 = std::make_pair(dst, nb + s);
                     PRIORITY_QUEUE_MAINTAIN_TOP_K(glb_cdd, e1, efSearch);
@@ -1251,17 +1273,18 @@ namespace final_ns {
             free(fQuery);
         }
         visitedTable.reset();
+        return dist_count;
     }
 
     template<typename vec_t, typename res_t, DistanceType distanceType>
     template<bool IS_COMPRESSED>
-    void
+    int
     IndexSearcher<vec_t, res_t, distanceType>::_graphSearchLargeLimit(const vec_t *query, unsigned int K,
                                                                       unsigned int efSearch,
                                                                       unsigned int gLook,
                                                                       std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,
                                                                       unsigned reach_limit) {
-        // todo
+        int dist_count=0;
         if (reach_limit == 0) {
             reach_limit = REACH_LIMIT;
         }
@@ -1295,6 +1318,7 @@ namespace final_ns {
         __builtin_prefetch(graphCentroidsPower.data(), 0, 3);
         distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier topQuerier(dim, fQuery);
         vector<pair<float, int>> topDist(nGraph);
+        dist_count+=nGraph;
         for (unsigned i = 0; i < nGraph; ++i) {
             __m128 r = _mm_setzero_ps();
             for (unsigned d = 0; d < dim; d += 4) {
@@ -1374,6 +1398,7 @@ namespace final_ns {
             auto &expd = local_explored[i];
             const auto adjVal = adjValues[g].data();
             const auto adjOff = adjOffsets[g].data();
+            dist_count+=n_postlist_per_graph[g];
             for (unsigned j = 0; j < n_postlist_per_graph[g]; ++j) {
                 auto e = std::make_pair(querier(gData + (size_t) dim * j), j);
                 work.emplace(e);
@@ -1394,6 +1419,7 @@ namespace final_ns {
                 }
                 if (ep != ~0u && !visitedTable.checkAndSet(ep + s)) {
                     auto e = std::make_pair(querier(gData + ep * dim), ep);
+                    dist_count++;
                     work.emplace(e);
                 }
             }
@@ -1442,6 +1468,7 @@ namespace final_ns {
                         __builtin_prefetch((const char *) (gData + (size_t) tmp_vec2[j + 2] * dim), 0, 3);
                     }
                     res_t dst = querier(gData + (size_t) nb * dim);
+                    dist_count++;
                     if (expd.size() < 2 * reach_limit || expd.top().first > dst) { // 添加local work
                         work.emplace(dst, nb);
                         if (dst < bestDist) {
@@ -1542,6 +1569,7 @@ namespace final_ns {
                     __builtin_prefetch(gDatas[l] + (size_t) tmp_vec2[j + 2] * dim, 0, 3);
                 }
                 res_t dst = querier(gDatas[l] + (size_t) nb * dim);
+                ++dist_count;
                 if (glb_cdd.size() < efSearch) {
                     glb_cdd.emplace(dst, nb + s);
                     glb_work.emplace(dst, l, nb);
@@ -1574,19 +1602,20 @@ namespace final_ns {
             free(fQuery);
         }
         visitedTable.reset();
+        return dist_count;
     }
 
 
 #define VECTOR_TYPE_RES_TYPE_DIST_TYPE_FUNC(name, vec_t, res_t, distType) \
     template class IndexSearcher<vec_t,res_t,distType>;                   \
-    template void  IndexSearcher<vec_t,res_t,distType>::_graphSearch<true>(const vec_t *query, unsigned int K, unsigned int efSearch, unsigned int gLook, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,unsigned reach_limit);\
-    template void  IndexSearcher<vec_t,res_t,distType>::_graphSearch<false>(const vec_t *query, unsigned int K, unsigned int efSearch, unsigned int gLook, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,unsigned reach_limit); \
-    template void  IndexSearcher<vec_t,res_t,distType>::_postlistGraphSearch<true>(const vec_t *query, unsigned int K, unsigned int gLook, unsigned int pLook, unsigned int efSearch, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,unsigned reach_limit); \
-    template void IndexSearcher<vec_t,res_t,distType>::_postlistGraphSearch<false>(const vec_t *query, unsigned int K, unsigned int gLook, unsigned int pLook, unsigned int efSearch, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,unsigned reach_limit);\
-    template void  IndexSearcher<vec_t,res_t,distType>::_graphSearchLargeLimit<true>(const vec_t *query, unsigned int K, unsigned int efSearch, unsigned int gLook, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,unsigned reach_limit);\
-    template void  IndexSearcher<vec_t,res_t,distType>::_graphSearchLargeLimit<false>(const vec_t *query, unsigned int K, unsigned int efSearch, unsigned int gLook, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,unsigned reach_limit);                  \
-    template void  IndexSearcher<vec_t,res_t,distType>::_postlistGraphSearchLargeLimit<true>(const vec_t *query, unsigned int K, unsigned int gLook, unsigned int pLook, unsigned int efSearch, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,unsigned reach_limit); \
-    template void IndexSearcher<vec_t,res_t,distType>::_postlistGraphSearchLargeLimit<false>(const vec_t *query, unsigned int K, unsigned int gLook, unsigned int pLook, unsigned int efSearch, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,unsigned reach_limit);
+    template int  IndexSearcher<vec_t,res_t,distType>::_graphSearch<true>(const vec_t *query, unsigned int K, unsigned int efSearch, unsigned int gLook, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,unsigned reach_limit);\
+    template int  IndexSearcher<vec_t,res_t,distType>::_graphSearch<false>(const vec_t *query, unsigned int K, unsigned int efSearch, unsigned int gLook, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,unsigned reach_limit); \
+    template int  IndexSearcher<vec_t,res_t,distType>::_postlistGraphSearch<true>(const vec_t *query, unsigned int K, unsigned int gLook, unsigned int pLook, unsigned int efSearch, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,unsigned reach_limit); \
+    template int IndexSearcher<vec_t,res_t,distType>::_postlistGraphSearch<false>(const vec_t *query, unsigned int K, unsigned int gLook, unsigned int pLook, unsigned int efSearch, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,unsigned reach_limit);\
+    template int  IndexSearcher<vec_t,res_t,distType>::_graphSearchLargeLimit<true>(const vec_t *query, unsigned int K, unsigned int efSearch, unsigned int gLook, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,unsigned reach_limit);\
+    template int  IndexSearcher<vec_t,res_t,distType>::_graphSearchLargeLimit<false>(const vec_t *query, unsigned int K, unsigned int efSearch, unsigned int gLook, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,unsigned reach_limit);                  \
+    template int  IndexSearcher<vec_t,res_t,distType>::_postlistGraphSearchLargeLimit<true>(const vec_t *query, unsigned int K, unsigned int gLook, unsigned int pLook, unsigned int efSearch, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,unsigned reach_limit); \
+    template int IndexSearcher<vec_t,res_t,distType>::_postlistGraphSearchLargeLimit<false>(const vec_t *query, unsigned int K, unsigned int gLook, unsigned int pLook, unsigned int efSearch, std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,unsigned reach_limit);
 
 #include "definition_list.h"
 
