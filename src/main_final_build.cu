@@ -88,7 +88,9 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
         std::cout << "load query file done: " << queryFilename << ", gtFilename: " << gtFilename << ", nq: " << nq
                   << ", dim: " << dim << std::endl;
     }
+#ifndef PAR_THREADS
     omp_set_dynamic(0);
+#endif
     final_ns::IndexSearcher<vec_t, res_t, distType> indexSearcher(dataFilename, indexFilename);
 //    RecallEvaluator evaluator(gtFilename);
     std::unique_ptr<RecallEvaluatorInterface> evaluator;
@@ -116,6 +118,7 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
         vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
                 nq);
         for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
+//        indexSearcher.reset();
         Timer timer;
         timer.start();
 #ifdef PAR_THREADS
@@ -143,6 +146,7 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
             for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
             size_t dist_counts[128];
             memset(dist_counts,0,128*4);
+//            indexSearcher.reset();
             Timer timer;
             timer.start();
 #ifdef PAR_THREADS
@@ -198,7 +202,7 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
         vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
                 nq);
         for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
-        // std::cout<<"start warm up for postlist search, threads: "<<omp_get_num_procs()<<std::endl;
+//        indexSearcher.reset();
         Timer timer;
         timer.start();
 #ifdef PAR_THREADS
@@ -229,6 +233,7 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
             auto plook = glook * 5;
             size_t dist_counts[128];
             memset(dist_counts,0,128*4);
+//            indexSearcher.reset();
             Timer timer;
             timer.start();
 #ifdef PAR_THREADS

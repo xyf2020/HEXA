@@ -18,6 +18,8 @@
 #include <climits>
 #include <type_traits>
 
+#define STANDALONE_ENABLE_CPU_BIND
+
 #ifdef STANDALONE_ENABLE_CPU_BIND
 #include <sched.h>
 #include <unistd.h>

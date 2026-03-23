@@ -158,8 +158,7 @@ namespace final_ns {
             }
         }
 
-//        void postlistSearch(const vec_t *query, unsigned int K, unsigned efSearch, unsigned pLook,
-//                            std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans);
+        void reset();
 
         int postlistGraphSearch(const vec_t *query, unsigned int K, unsigned gLook, unsigned pLook, unsigned efSearch,
                                  std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,

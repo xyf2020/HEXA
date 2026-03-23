@@ -1605,6 +1605,19 @@ namespace final_ns {
         return dist_count;
     }
 
+    template<typename vec_t, typename res_t, DistanceType distanceType>
+    void IndexSearcher<vec_t, res_t, distanceType>::reset() {
+        int nt;
+#ifdef PAR_THREADS
+        nt=parallel_ns::num_workers();
+#else
+        nt=omp_get_num_threads();
+#endif
+        for(unsigned i=0;i<nt;++i){
+            visitedTables[i].forceReset();
+        }
+    }
+
 
 #define VECTOR_TYPE_RES_TYPE_DIST_TYPE_FUNC(name, vec_t, res_t, distType) \
     template class IndexSearcher<vec_t,res_t,distType>;                   \
