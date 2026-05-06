@@ -2,7 +2,7 @@
 // Created by xuyifei on 25-9-30.
 //
 
-// #define ENTRY_POINT_FLAG
+#define ENTRY_POINT_FLAG
 
 #include "final_configs.h"
 
