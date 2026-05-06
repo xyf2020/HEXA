@@ -1,7 +1,7 @@
 //
 // Created by xuyifei on 25-9-15.
 //
-#define SIMPLE_RNG
+//#define SIMPLE_RNG
 
 #include <thrust/reduce.h>
 #include <thrust/extrema.h>

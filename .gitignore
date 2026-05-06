@@ -3,5 +3,10 @@ cmake-build-release/
 test_data/
 .idea/
 .vscode/
-log/final/*
-log/hnsw/*
+benchmark-python/
+build/
+data/
+docs/
+home/
+log/
+perf.data

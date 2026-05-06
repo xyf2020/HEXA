@@ -2,6 +2,8 @@
 // Created by xuyifei on 25-12-30.
 //
 #include<omp.h>
+#include "final_configs.h"
+#include "parallel.hpp"
 #include "final.h"
 #include"evaluator.h"
 
@@ -17,20 +19,27 @@ namespace final_ns {
         std::cout<<"starting working for K: "<<K<<std::endl;
         unsigned nr = targetRecalls.size();
         auto evalFunc = [&](unsigned efSearch, unsigned lookGraph, unsigned reachLimit) {
-            unsigned plook = lookGraph * 5;
+            unsigned plook = lookGraph * 4;
             vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
                     nq);
             for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
             Timer timer;
             timer.start();
+#ifdef PAR_THREADS
+            parallel_ns::parallel_for(0,nq,[&](int iq){
+                __builtin_prefetch(query + iq * dim, 0, 3);
+                this->postlistGraphSearch(query + iq * dim, K, lookGraph, plook, efSearch, res_list[iq],reachLimit);
+            });
+#else
 #pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
             for (int iq = 0; iq < (int) nq; ++iq) {
                 __builtin_prefetch(query + iq * dim, 0, 3);
-                this->postlistGraphSearch(query + iq * dim, K, lookGraph, plook, efSearch, res_list[iq]);
+                this->postlistGraphSearch(query + iq * dim, K, lookGraph, plook, efSearch, res_list[iq],reachLimit);
             }
+#endif
             timer.stop();
             vector<vector<int>> ans(nq);
-#pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
+//#pragma omp parallel for num_threads(omp_get_num_procs()) proc_bind(spread)
             for (int iq = 0; iq < (int) nq; ++iq) {
                 ans[iq].reserve(K);
                 PRIORITY_QUEUE_TRAVERSE_AND_DELETE(res_list[iq], e, {

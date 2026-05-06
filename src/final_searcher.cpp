@@ -2,6 +2,8 @@
 // Created by xuyifei on 25-9-30.
 //
 
+// #define ENTRY_POINT_FLAG
+
 #include "final_configs.h"
 
 #define  __IMM__
@@ -11,7 +13,9 @@
 #undef __IMM__
 #ifdef PAR_THREADS
 #pragma  message("使用多线程优化！！")
+
 #include "parallel.hpp"
+
 #else
 #include <omp.h>
 #endif
@@ -139,7 +143,7 @@ namespace final_ns {
                 }
                 unsigned bf;
 #ifdef PAR_THREADS
-                bf=256 *parallel_ns::num_workers();
+                bf = 256 * parallel_ns::num_workers();
 #else
                 bf=256 * omp_get_max_threads();
 #endif
@@ -176,7 +180,7 @@ namespace final_ns {
         {
             unsigned nt;
 #ifdef PAR_THREADS
-            nt=parallel_ns::num_workers();
+            nt = parallel_ns::num_workers();
 #else
             nt=omp_get_num_procs();
 #endif
@@ -195,7 +199,9 @@ namespace final_ns {
                                                                    unsigned pLook, unsigned efSearch,
                                                                    std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,
                                                                    unsigned reach_limit) {
-        if (reach_limit <= 2 * REACH_LIMIT) {
+        if(gLook<=3){
+            return graphSearch(query,K,efSearch,gLook,ans,reach_limit);
+        }else if (reach_limit <= 2 * REACH_LIMIT) {
             if (is_compressed) {
                 return _postlistGraphSearch<true>(query, K, gLook, pLook, efSearch, ans, reach_limit);
             } else {
@@ -213,9 +219,9 @@ namespace final_ns {
 
     template<typename vec_t, typename res_t, DistanceType distanceType>
     int IndexSearcher<vec_t, res_t, distanceType>::graphSearch(const vec_t *query, unsigned int K, unsigned efSearch,
-                                                                unsigned gLook,
-                                                                std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,
-                                                                unsigned reach_limit) {
+                                                               unsigned gLook,
+                                                               std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>> &ans,
+                                                               unsigned reach_limit) {
         if (reach_limit <= 2 * REACH_LIMIT) {
             if (is_compressed) {
                 return _graphSearch<true>(query, K, efSearch, gLook, ans, reach_limit);
@@ -242,7 +248,7 @@ namespace final_ns {
         if (reach_limit == 0) {
             reach_limit = REACH_LIMIT;
         }
-        int dist_count=0;
+        int dist_count = 0;
         __builtin_prefetch(graphCentroids, 0, 3);
         unsigned cpu = sched_getcpu();
         auto &visitedTable = visitedTables[cpu];
@@ -271,7 +277,8 @@ namespace final_ns {
             fQuery = const_cast<float *>(query);
         }
         __builtin_prefetch(graphCentroidsPower.data(), 0, 3);
-        vector<pair<float, unsigned >> topDist(nGraph);
+        thread_local vector<pair<float, unsigned >> topDist(nGraph);
+        topDist.resize(nGraph);
         for (unsigned i = 0; i < nGraph; ++i) {
             __m128 r = _mm_setzero_ps();
             for (unsigned d = 0; d < dim; d += 4) {
@@ -288,7 +295,7 @@ namespace final_ns {
             }
             topDist[i].second = i;
         }
-        dist_count+=nGraph;
+        dist_count += nGraph;
 //        std::sort(topDist.begin(), topDist.end());
         if (gLook < nGraph) {
             std::nth_element(topDist.begin(), topDist.begin() + gLook - 1, topDist.end());
@@ -323,9 +330,12 @@ namespace final_ns {
         }
         auto fstGraph = topDist.front().second;
         unsigned scdGraph = 0;
-        if(topDist.size()>0){scdGraph=topDist[1].second;}
+        if (topDist.size() > 0) { scdGraph = topDist[1].second; }
         if (gLook < nGraph) { topDist.resize(gLook); }
-        vector<vector<pair<res_t, int>>> works(topDist.size()); // 记录graph中的local id
+        thread_local vector<vector<pair<res_t, int>>> works(topDist.size()); // 记录graph中的local id
+        if (works.size() < topDist.size()) {
+            works.resize(topDist.size());
+        }
         // 下面首先计算每个graph中的postlist的距离,记录在每个works中
         typename distance_utils::QueryDistanceComputer<vec_t, res_t, distanceType>::Querier querier(dim, query);
         unsigned t = 0;
@@ -334,8 +344,9 @@ namespace final_ns {
             unsigned s = graph_to_node_offset[g];
             visitedTable.prefetch(s);
             auto &work = works[i];
-            work.reserve(n_postlist_per_graph[g] + 200);
-            dist_count+=n_postlist_per_graph[g];
+            work.clear();
+//            work.reserve(n_postlist_per_graph[g] + 200);
+            dist_count += n_postlist_per_graph[g];
             for (unsigned j = 0; j < n_postlist_per_graph[g]; ++j) {
                 res_t dst = querier(data + (size_t) (j + s) * dim);
                 work.emplace_back(dst, j);
@@ -376,15 +387,18 @@ namespace final_ns {
             topDist.resize(j);
         }
 
-        std::priority_queue<pair<res_t, int>> glb_cdd; // 大顶堆
-        PRIORITY_QUEUE_RESERVE(glb_cdd, efSearch);
+        thread_local std::priority_queue<pair<res_t, int>> glb_cdd; // 大顶堆
+        CLEAR_PRIORITY_QUEUE(glb_cdd);
+//        PRIORITY_QUEUE_RESERVE(glb_cdd, efSearch);
         // tuple<res_t, int,int>: distance, idx in topDist, idx in graph
-        std::priority_queue<tuple<res_t, int, int>, vector<tuple<res_t, int, int>>, std::greater<tuple<res_t, int, int>>> glb_work; // 小顶堆
-        PRIORITY_QUEUE_RESERVE(glb_work, efSearch);
+        thread_local std::priority_queue<tuple<res_t, int, int>, vector<tuple<res_t, int, int>>, std::greater<tuple<res_t, int, int>>> glb_work; // 小顶堆
+        CLEAR_PRIORITY_QUEUE(glb_work);
+//        PRIORITY_QUEUE_RESERVE(glb_work, efSearch);
         vector<unsigned> tmp_vec2;
         tmp_vec2.reserve(out_degree + 1);
-        vector<const vec_t *> gDatas;
-        gDatas.reserve(topDist.size());
+        thread_local vector<const vec_t *> gDatas;
+        gDatas.clear();
+//        gDatas.reserve(topDist.size());
         for (unsigned i = 0; i < topDist.size(); ++i) {
             auto g = topDist[i].second;
             const auto *gData = data + (size_t) dim * graph_to_node_offset[g];
@@ -394,10 +408,11 @@ namespace final_ns {
             const auto adjOff = adjOffsets[g].data();
             unsigned s = graph_to_node_offset[g];
             // 此时work按照距离升序排列
-            if(topDist.size()>1){
+#ifdef ENTRY_POINT_FLAG
+            if (topDist.size() > 1) {
                 unsigned ep;
                 if (g == fstGraph) {
-                     ep = eps_by_sec_graph[g * nGraph + scdGraph];
+                    ep = eps_by_sec_graph[g * nGraph + scdGraph];
                 } else {
                     ep = eps_by_sec_graph[g * nGraph + fstGraph];
                     if (ep == ~0u && g != scdGraph) {
@@ -422,6 +437,7 @@ namespace final_ns {
                     }
                 }
             }
+#endif
             res_t bestDist;
             unsigned reachBest = 0;
             bool firstExplore = true;
@@ -597,7 +613,7 @@ namespace final_ns {
         if (reach_limit == 0) {
             reach_limit = REACH_LIMIT;
         }
-        int dist_count=0;
+        int dist_count = 0;
         __builtin_prefetch(graphCentroids, 0, 3);
         unsigned cpu = sched_getcpu();
         auto &visitedTable = visitedTables[cpu];
@@ -627,7 +643,7 @@ namespace final_ns {
         }
         __builtin_prefetch(graphCentroidsPower.data(), 0, 3);
         vector<pair<float, unsigned >> topDist(nGraph);
-        dist_count+=nGraph;
+        dist_count += nGraph;
         for (unsigned i = 0; i < nGraph; ++i) {
             __m128 r = _mm_setzero_ps();
             for (unsigned d = 0; d < dim; d += 4) {
@@ -678,7 +694,7 @@ namespace final_ns {
         }
         auto fstGraph = topDist.front().second;
         unsigned scdGraph = 0;
-        if(topDist.size()>1){scdGraph=topDist[1].second;}
+        if (topDist.size() > 1) { scdGraph = topDist[1].second; }
         if (gLook < nGraph) { topDist.resize(gLook); }
         vector<vector<pair<res_t, int>>> works(topDist.size()); // 记录graph中的local id
         // 下面首先计算每个graph中的postlist的距离,记录在每个works中
@@ -690,7 +706,7 @@ namespace final_ns {
             visitedTable.prefetch(s);
             auto &work = works[i];
             work.reserve(n_postlist_per_graph[g] + 200);
-            dist_count+=n_postlist_per_graph[g];
+            dist_count += n_postlist_per_graph[g];
             for (unsigned j = 0; j < n_postlist_per_graph[g]; ++j) {
                 res_t dst = querier(data + (size_t) (j + s) * dim);
                 work.emplace_back(dst, j);
@@ -758,7 +774,8 @@ namespace final_ns {
             const auto adjOff = adjOffsets[g].data();
             unsigned s = graph_to_node_offset[g];
             // 此时work按照距离升序排列
-            if(topDist.size()>1){
+#ifdef ENTRY_POINT_FLAG
+            if (topDist.size() > 1) {
                 unsigned ep;
                 if (g == fstGraph) {
                     ep = eps_by_sec_graph[g * nGraph + scdGraph];
@@ -781,6 +798,7 @@ namespace final_ns {
                     workq.emplace(dst, ep);
                 }
             }
+#endif
             res_t bestDist = workq.top().first;
             unsigned reachBest = 0;
             while (!workq.empty() && reachBest < reach_limit) {
@@ -997,7 +1015,7 @@ namespace final_ns {
         if (reach_limit == 0) {
             reach_limit = REACH_LIMIT;
         }
-        int dist_count=0;
+        int dist_count = 0;
         __builtin_prefetch(graphCentroids, 0, 3);
         unsigned cpu = sched_getcpu();
         auto &visitedTable = visitedTables[cpu];
@@ -1028,7 +1046,7 @@ namespace final_ns {
         __builtin_prefetch(graphCentroidsPower.data(), 0, 3);
         distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier topQuerier(dim, fQuery);
         vector<pair<float, int>> topDist(nGraph);
-        dist_count+=nGraph;
+        dist_count += nGraph;
         for (unsigned i = 0; i < nGraph; ++i) {
             __m128 r = _mm_setzero_ps();
             for (unsigned d = 0; d < dim; d += 4) {
@@ -1102,7 +1120,7 @@ namespace final_ns {
             work.reserve(n_postlist_per_graph[g] + 200);
             const auto adjVal = adjValues[g].data();
             const auto adjOff = adjOffsets[g].data();
-            dist_count+=n_postlist_per_graph[g];
+            dist_count += n_postlist_per_graph[g];
             for (unsigned j = 0; j < n_postlist_per_graph[g]; ++j) {
                 float dst = querier(gData + (size_t) dim * j);
                 work.emplace_back(dst, j);
@@ -1284,7 +1302,7 @@ namespace final_ns {
                                                                       unsigned int gLook,
                                                                       std::priority_queue<std::pair<res_t, unsigned int>, std::vector<std::pair<res_t, unsigned int>>, std::less<std::pair<res_t, unsigned int>>> &ans,
                                                                       unsigned reach_limit) {
-        int dist_count=0;
+        int dist_count = 0;
         if (reach_limit == 0) {
             reach_limit = REACH_LIMIT;
         }
@@ -1318,7 +1336,7 @@ namespace final_ns {
         __builtin_prefetch(graphCentroidsPower.data(), 0, 3);
         distance_utils::QueryDistanceComputer<float, float, DistanceType::l2>::Querier topQuerier(dim, fQuery);
         vector<pair<float, int>> topDist(nGraph);
-        dist_count+=nGraph;
+        dist_count += nGraph;
         for (unsigned i = 0; i < nGraph; ++i) {
             __m128 r = _mm_setzero_ps();
             for (unsigned d = 0; d < dim; d += 4) {
@@ -1364,7 +1382,7 @@ namespace final_ns {
         }
         auto fstGraph = topDist.front().second;
         unsigned scdGraph = 0;
-        if(topDist.size()>1){scdGraph=topDist[1].second;}
+        if (topDist.size() > 1) { scdGraph = topDist[1].second; }
         vector<std::priority_queue<pair<res_t, int>, vector<pair<res_t, int>>, std::greater<>>> local_works(
                 topDist.size()); // 小顶堆
         vector<std::priority_queue<pair<res_t, int>>> local_explored(topDist.size()); // 大顶堆
@@ -1398,7 +1416,7 @@ namespace final_ns {
             auto &expd = local_explored[i];
             const auto adjVal = adjValues[g].data();
             const auto adjOff = adjOffsets[g].data();
-            dist_count+=n_postlist_per_graph[g];
+            dist_count += n_postlist_per_graph[g];
             for (unsigned j = 0; j < n_postlist_per_graph[g]; ++j) {
                 auto e = std::make_pair(querier(gData + (size_t) dim * j), j);
                 work.emplace(e);
@@ -1407,7 +1425,7 @@ namespace final_ns {
             {
                 unsigned ep;
                 if (i == 0) {
-                    if(topDist.size()>1){ ep = eps_by_sec_graph[g * nGraph + scdGraph]; }
+                    if (topDist.size() > 1) { ep = eps_by_sec_graph[g * nGraph + scdGraph]; }
                 } else {
                     ep = eps_by_sec_graph[g * nGraph + fstGraph];
                     if (ep == ~0u && i > 1) {
@@ -1609,11 +1627,11 @@ namespace final_ns {
     void IndexSearcher<vec_t, res_t, distanceType>::reset() {
         int nt;
 #ifdef PAR_THREADS
-        nt=parallel_ns::num_workers();
+        nt = parallel_ns::num_workers();
 #else
         nt=omp_get_num_threads();
 #endif
-        for(unsigned i=0;i<nt;++i){
+        for (unsigned i = 0; i < nt; ++i) {
             visitedTables[i].forceReset();
         }
     }

@@ -4,6 +4,7 @@
 
 #ifndef BI_INDEX_EVALUATOR_H
 #define BI_INDEX_EVALUATOR_H
+#include "final_configs.h"
 #include <cassert>
 #include <vector>
 #include <string>
@@ -122,7 +123,6 @@ public:
         assert(k <= maxK);
         hits.resize(nq);
         int t = std::min(nq, (int) ans.size());
-#pragma omp parallel for num_threads(nThreads)
         for (int i = 0; i < t; ++i) {
             hits[i] = getHit(k, data.data() + i * maxK, ans[i]);
         }

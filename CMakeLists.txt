@@ -19,15 +19,15 @@ add_compile_options(-w)
 
 # --- 全局编译优化 (直接设置全局变量，不要在 target 里重复加) ---
 # 【关键】定义一个通用的指令集变量，Release 和 Debug 都用
-set(CPU_ARCH_FLAGS "-march=native -msse3 -mssse3 -msse4.1 -mfma -mavx2")
+set(CPU_ARCH_FLAGS "-march=native -msse3 -mssse3 -msse4.1 -mfma -mavx2 -fopenmp")
 
 set(CMAKE_CXX_FLAGS_RELEASE "-O3 ${CPU_ARCH_FLAGS} -finline-functions -finline-limit=100000 -fno-semantic-interposition -DNDEBUG")
 set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --extended-lambda --expt-relaxed-constexpr --use_fast_math -lineinfo")
-set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -Xcompiler=-O3,-msse3,-mssse3,-msse4.1,-mfma,-mavx2,-finline-functions,-finline-limit=100000")
+set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} ${CPU_ARCH_FLAGS} -Xcompiler=-O3,-msse3,-mssse3,-msse4.1,-mfma,-mavx2,-finline-functions,-finline-limit=100000")
 
 # 【关键修复】Debug 模式也加上 CPU 指令集，否则无法编译 AVX/FMA 代码
-set(CMAKE_CXX_FLAGS_DEBUG "-g -O2 ${CPU_ARCH_FLAGS} -w")
-set(CMAKE_CUDA_FLAGS_DEBUG "-G -g -O2 --ptxas-options=-v")
+set(CMAKE_CXX_FLAGS_DEBUG "-g -O1 ${CPU_ARCH_FLAGS} -w")
+set(CMAKE_CUDA_FLAGS_DEBUG "-G -g -O1 ${CPU_ARCH_FLAGS} --ptxas-options=-v")
 
 # ==========================================
 # 4. 依赖库处理 (先做这个)

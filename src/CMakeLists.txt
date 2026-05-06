@@ -23,3 +23,7 @@ add_executable(final_analysis main_final_analysis.cu ${SOURCE_FILES})
 target_link_libraries(final_analysis PRIVATE Python::Python)
 target_include_directories(final_analysis PRIVATE ${Python_INCLUDE_DIRS} ${NUMPY_INCLUDE_DIR})
 add_executable(make_gt main_make_gt.cu ${SOURCE_FILES})
+
+add_executable(lid_lrc main_lid_lrc.cu ${SOURCE_FILES})
+
+add_executable(router_analysis main_router_analysis.cpp ${SOURCE_FILES})

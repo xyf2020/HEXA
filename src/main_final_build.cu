@@ -198,7 +198,7 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
         unsigned efSearch = std::get<1>(t);
         unsigned glook = std::get<2>(t);
         unsigned reach_limit = std::get<3>(t);
-        auto plook = glook * 5;
+        auto plook = glook * 4;
         vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
                 nq);
         for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
@@ -230,7 +230,7 @@ do_search(const string &dataFilename, const string &indexFilename, const string 
             vector<std::priority_queue<std::pair<res_t, unsigned>, std::vector<std::pair<res_t, unsigned>>, std::less<std::pair<res_t, unsigned>>>> res_list(
                     nq);
             for (auto &x: res_list) { PRIORITY_QUEUE_RESERVE(x, K + 1); }
-            auto plook = glook * 5;
+            auto plook = glook * 4;
             size_t dist_counts[128];
             memset(dist_counts,0,128*4);
 //            indexSearcher.reset();

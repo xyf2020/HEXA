@@ -1162,9 +1162,9 @@ double LargeKmeans<vec_t>::iterate(int it) {
             unsigned len = std::min(32u, n_sample - i);
             reader.readVectors(omp_get_thread_num(), len, indices.data() + i, data.data() + (size_t) dim * i);
         }
-    };
-    std::cout << "sample done" << std::endl;
+    }
     reader.batchDeregister();
+    std::cout << "sample done" << std::endl;
     double avg = 0.0;
     unsigned n_avg = 0;
 #pragma omp parallel reduction(+:avg, n_avg)
@@ -1195,6 +1195,7 @@ double LargeKmeans<vec_t>::iterate(int it) {
         coe *= 2.0;
         avg *= 2.0;
     }
+    std::cout<<"shrink done"<<__FILE__<<__LINE__<<std::endl;
     float rev_coe_squ = 1.0 / ((double) coe * coe);
     vector<vec_t *> devDataRaw_list(dev_list.size());
     vector<half *> devDataHalf_list(dev_list.size());
@@ -1208,49 +1209,43 @@ double LargeKmeans<vec_t>::iterate(int it) {
     vector<unsigned *> hstClsSize_list(dev_list.size());
     vector<cudaDeviceProp> prop_list(dev_list.size());
     vector<float *> hstCtr_list(dev_list.size());
-    omp_set_nested(1);
-#pragma omp parallel sections
-    {
-#pragma omp section
-        {
-            for (unsigned i = 0; i < curK; ++i) {
-                for (unsigned d = 0; d < dim; ++d) {
-                    float f = static_cast<float>(data[i * dim + d]);
-                    centroids[i * dim + d] = f;
-                }
-            }
-        }
-#pragma omp section
-        {
-#pragma omp parallel num_threads(dev_list.size())
-            {
-                unsigned tid = dev_list[omp_get_thread_num()];
-                CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[tid]));
-                cudaGetDeviceProperties(&prop_list[tid], dev_list[tid]);
-                unsigned start = m * tid, end = std::min(n_sample, m * (tid + 1));
-                CHECK_CUDA_RETURN_CODE(cudaMalloc(&(devCtrHalf_list[tid]), sizeof(half) * K * dim));
-                CHECK_CUDA_RETURN_CODE(cudaMalloc(&(devCtrPower_list[tid]), sizeof(float) * K));
-                CHECK_CUDA_RETURN_CODE(cudaMalloc(&(devCtr_list[tid]), sizeof(float) * K * dim));
-                CHECK_CUDA_RETURN_CODE(cudaMalloc(&devDataRaw_list[tid], sizeof(vec_t) * m * dim));
-                CHECK_CUDA_RETURN_CODE(cudaMalloc(&devDataHalf_list[tid], sizeof(half) * m * dim));
-                CHECK_CUDA_RETURN_CODE(cudaMalloc(&devDataPower_list[tid], sizeof(float) * m));
-                CHECK_CUDA_RETURN_CODE(cudaMalloc(&devAssign_list[tid], sizeof(unsigned) * m));
-                CHECK_CUDA_RETURN_CODE(cudaMalloc(&devDist_list[tid], sizeof(float) * m));
-                CHECK_CUDA_RETURN_CODE(cudaMalloc(&devClsSize_list[tid], sizeof(unsigned) * K));
-                CHECK_CUDA_RETURN_CODE(cudaMallocHost(&hstClsSize_list[tid], sizeof(unsigned) * K));
-                CHECK_CUDA_RETURN_CODE(cudaMallocHost(&hstCtr_list[tid], sizeof(float) * dim * K));
-                CHECK_CUDA_RETURN_CODE(
-                        cudaMemcpy(devDataRaw_list[tid], data.data() + (size_t) start * dim,
-                                   sizeof(vec_t) * (end - start) * dim,
-                                   cudaMemcpyHostToDevice));
-                large_kmeans_kernel_ns::transfer_and_power<<<prop_list[tid].multiProcessorCount * 2, dim3(32,
-                                                                                                          32), 0, 0>>>(devDataRaw_list[tid], devDataHalf_list[tid], devDataPower_list[tid], dim,
-                        end - start, coe);
-                CUDA_SYNC_STREAM(0);
-            }
+    for (unsigned i = 0; i < curK; ++i) {
+        for (unsigned d = 0; d < dim; ++d) {
+            float f = static_cast<float>(data[i * dim + d]);
+            centroids[i * dim + d] = f;
         }
     }
+//    std::cout<<dev_list.size()<<std::endl;
+//    std::cout<<omp_get_max_threads()<<" "<<omp_in_parallel()<<" "<<omp_get_dynamic()<<std::endl;
+#pragma omp parallel num_threads(dev_list.size())
+    {
+        unsigned tid = dev_list[omp_get_thread_num()];
+//        std::cout<<tid<<"/"<<omp_get_num_threads()<<std::endl;
+        CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[tid]));
+        cudaGetDeviceProperties(&prop_list[tid], dev_list[tid]);
+        unsigned start = m * tid, end = std::min(n_sample, m * (tid + 1));
+        CHECK_CUDA_RETURN_CODE(cudaMalloc(&(devCtrHalf_list[tid]), sizeof(half) * K * dim));
+        CHECK_CUDA_RETURN_CODE(cudaMalloc(&(devCtrPower_list[tid]), sizeof(float) * K));
+        CHECK_CUDA_RETURN_CODE(cudaMalloc(&(devCtr_list[tid]), sizeof(float) * K * dim));
+        CHECK_CUDA_RETURN_CODE(cudaMalloc(&devDataRaw_list[tid], sizeof(vec_t) * m * dim));
+        CHECK_CUDA_RETURN_CODE(cudaMalloc(&devDataHalf_list[tid], sizeof(half) * m * dim));
+        CHECK_CUDA_RETURN_CODE(cudaMalloc(&devDataPower_list[tid], sizeof(float) * m));
+        CHECK_CUDA_RETURN_CODE(cudaMalloc(&devAssign_list[tid], sizeof(unsigned) * m));
+        CHECK_CUDA_RETURN_CODE(cudaMalloc(&devDist_list[tid], sizeof(float) * m));
+        CHECK_CUDA_RETURN_CODE(cudaMalloc(&devClsSize_list[tid], sizeof(unsigned) * K));
+        CHECK_CUDA_RETURN_CODE(cudaMallocHost(&hstClsSize_list[tid], sizeof(unsigned) * K));
+        CHECK_CUDA_RETURN_CODE(cudaMallocHost(&hstCtr_list[tid], sizeof(float) * dim * K));
+        CHECK_CUDA_RETURN_CODE(
+                cudaMemcpy(devDataRaw_list[tid], data.data() + (size_t) start * dim,
+                           sizeof(vec_t) * (end - start) * dim,
+                           cudaMemcpyHostToDevice));
+        large_kmeans_kernel_ns::transfer_and_power<<<prop_list[tid].multiProcessorCount * 2, dim3(32,
+                                                                                                  32), 0, 0>>>(devDataRaw_list[tid], devDataHalf_list[tid], devDataPower_list[tid], dim,
+                end - start, coe);
+        CUDA_SYNC_STREAM(0);
+    }
     // 下面执行kmeans聚类
+    std::cout<<"start cluster: "<<__FILE__<<", "<<__LINE__<<std::endl;
     {
         CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[0]));
         CHECK_CUDA_RETURN_CODE(
@@ -1270,6 +1265,7 @@ double LargeKmeans<vec_t>::iterate(int it) {
         CHECK_CUDA_RETURN_CODE(
                 cudaMemcpy(hstClsSize_list[0], devClsSize_list[0], curK * sizeof(unsigned), cudaMemcpyDeviceToHost));
     }
+    std::cout<<__FILE__<<", "<<__LINE__<<", "<<curK<<", "<<K<<", "<<dev_list.size()<<std::endl;
     for (unsigned rd = 0; curK < K && rd < round; ++rd) {
         // 计算size
 #pragma omp parallel num_threads(dev_list.size())
@@ -1279,6 +1275,7 @@ double LargeKmeans<vec_t>::iterate(int it) {
             CHECK_CUDA_RETURN_CODE(cudaSetDevice(dev_list[tid]));
             CHECK_CUDA_RETURN_CODE(
                     cudaMemcpy(devCtr_list[tid], centroids, sizeof(float) * curK * dim, cudaMemcpyHostToDevice));
+            // std::cout<<tid<<" "<<std::flush;
             fastKmeans_ns::makePowerAndHalf<<<NUM_ITER(curK, 8), dim3(8,
                                                                       8), 0, 0>>>(devCtr_list[tid], devCtrHalf_list[tid], devCtrPower_list[tid], dim, curK, coe);
             fastKmeans_ns::getNearest<<<NUM_ITER(end - start,

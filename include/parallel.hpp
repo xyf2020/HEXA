@@ -45,7 +45,7 @@
 #endif
 
 #ifndef STANDALONE_ELASTIC_STEAL_TIMEOUT
-#define STANDALONE_ELASTIC_STEAL_TIMEOUT 10000
+#define STANDALONE_ELASTIC_STEAL_TIMEOUT 20000
 #endif
 
 // ============================================================================

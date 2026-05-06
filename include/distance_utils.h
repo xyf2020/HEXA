@@ -53,6 +53,7 @@ namespace distance_utils {
                 if constexpr (std::is_same_v<res_t, float> && std::is_same_v<vec_t, float>) {
                     f128 = reinterpret_cast<uintptr_t>(query) % 16 == 0;
 #ifdef __IMM__
+#pragma message("use f256 for distance utils")
                     f256 = reinterpret_cast<uintptr_t>(query) % 32 == 0 && dim % 8 == 0;
 #endif
                 } else if constexpr (std::is_same_v<vec_t, uint8_t> && std::is_same_v<res_t, int>) {
